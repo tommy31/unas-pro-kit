@@ -174,7 +174,7 @@ func TestRun(t *testing.T) {
 	if err != nil || node.GetNodeId() != testNode {
 		t.Fatalf("NodeGetInfo through gRPC: %+v, %v", node, err)
 	}
-	_, err = csi.NewControllerClient(conn).CreateSnapshot(call, &csi.CreateSnapshotRequest{})
+	_, err = csi.NewControllerClient(conn).ControllerExpandVolume(call, &csi.ControllerExpandVolumeRequest{})
 	wantCode(t, err, codes.Unimplemented)
 
 	cancel()

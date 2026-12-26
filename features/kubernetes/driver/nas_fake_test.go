@@ -9,6 +9,7 @@ import (
 	"path/filepath"
 	"sync"
 	"testing"
+	"time"
 )
 
 // fakeToken is the bearer token the fake NAS accepts. It guards nothing real.
@@ -25,20 +26,24 @@ type forcedAnswer struct {
 type fakeNAS struct {
 	mu      sync.Mutex
 	volumes map[string]*volume
-	specs   map[string]volumeSpec
-	calls   []string
-	forced  map[string]forcedAnswer
-	server  *httptest.Server
+	// snapshots holds the snapshots taken for Kubernetes, by name.
+	snapshots map[string]snapshot
+	specs     map[string]volumeSpec
+	calls     []string
+	forced    map[string]forcedAnswer
+	server    *httptest.Server
 }
 
 // newFakeNAS starts a fake NAS over TLS and stops it with the test.
 func newFakeNAS(t *testing.T) *fakeNAS {
 	t.Helper()
-	f := &fakeNAS{volumes: map[string]*volume{}, specs: map[string]volumeSpec{}, forced: map[string]forcedAnswer{}}
+	f := &fakeNAS{volumes: map[string]*volume{}, snapshots: map[string]snapshot{}, specs: map[string]volumeSpec{}, forced: map[string]forcedAnswer{}}
 	mux := http.NewServeMux()
 	mux.HandleFunc("PUT /volumes/{name}", f.put)
 	mux.HandleFunc("GET /volumes/{name}", f.get)
 	mux.HandleFunc("DELETE /volumes/{name}", f.remove)
+	mux.HandleFunc("PUT /volumes/{name}/snapshots/{snap}", f.snap)
+	mux.HandleFunc("DELETE /volumes/{name}/snapshots/{snap}", f.unsnap)
 	mux.HandleFunc("PUT /volumes/{name}/initiators/{iqn}", f.allow)
 	mux.HandleFunc("DELETE /volumes/{name}/initiators/{iqn}", f.deny)
 	f.server = httptest.NewTLSServer(f.guard(mux))
@@ -152,6 +157,17 @@ func (f *fakeNAS) put(w http.ResponseWriter, req *http.Request) {
 		fakeJSON(w, vol)
 		return
 	}
+	if spec.Source != nil {
+		source, found := f.snapshots[spec.Source.Snapshot]
+		if !found || source.Volume != spec.Source.Volume {
+			fakeError(w, http.StatusNotFound, codeNotFound, "no snapshot with this identifier")
+			return
+		}
+		if source.SizeBytes != spec.SizeBytes {
+			fakeError(w, http.StatusBadRequest, codeBadRequest, "a volume made from this snapshot has its size")
+			return
+		}
+	}
 	f.volumes[name] = &volume{Name: name, SizeBytes: spec.SizeBytes, TargetIQN: "iqn.2026-12.lan.unas:" + name, Initiators: []string{}, ActiveInitiators: []string{}}
 	f.specs[name] = spec
 	fakeJSON(w, f.volumes[name])
@@ -181,6 +197,12 @@ func (f *fakeNAS) remove(w http.ResponseWriter, req *http.Request) {
 	if len(vol.ActiveInitiators) > 0 {
 		fakeError(w, http.StatusConflict, codeConflict, "volume is in use: disconnect it first")
 		return
+	}
+	for _, taken := range f.snapshots {
+		if taken.Volume == vol.Name {
+			fakeError(w, http.StatusConflict, codeConflict, "volume has snapshots taken by Kubernetes")
+			return
+		}
 	}
 	delete(f.volumes, vol.Name)
 	fakeJSON(w, struct{}{})
@@ -227,4 +249,47 @@ func (f *fakeNAS) deny(w http.ResponseWriter, req *http.Request) {
 	}
 	vol.Initiators = kept
 	fakeJSON(w, vol)
+}
+
+// fakeSnapshotTime is when the fake NAS takes every snapshot.
+var fakeSnapshotTime = time.Date(2026, 12, 24, 12, 0, 0, 0, time.UTC)
+
+// snap answers PUT /volumes/{name}/snapshots/{snap}: take the snapshot, or
+// return the one already taken under that name.
+func (f *fakeNAS) snap(w http.ResponseWriter, req *http.Request) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	name := req.PathValue("snap")
+	vol, found := f.volumes[req.PathValue("name")]
+	if !found {
+		fakeError(w, http.StatusNotFound, codeNotFound, "no volume with this identifier")
+		return
+	}
+	if !snapshotNamePattern.MatchString(name) {
+		fakeError(w, http.StatusBadRequest, codeBadRequest, "bad snapshot name")
+		return
+	}
+	taken, exists := f.snapshots[name]
+	if exists && taken.Volume != vol.Name {
+		fakeError(w, http.StatusConflict, codeConflict, "snapshot already exists, of volume "+taken.Volume)
+		return
+	}
+	if !exists {
+		taken = snapshot{Name: name, Volume: vol.Name, CreatedAt: fakeSnapshotTime, SizeBytes: vol.SizeBytes}
+		f.snapshots[name] = taken
+	}
+	fakeJSON(w, taken)
+}
+
+// unsnap answers DELETE /volumes/{name}/snapshots/{snap}.
+func (f *fakeNAS) unsnap(w http.ResponseWriter, req *http.Request) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	taken, found := f.snapshots[req.PathValue("snap")]
+	if !found || taken.Volume != req.PathValue("name") {
+		fakeError(w, http.StatusNotFound, codeNotFound, "no snapshot with this identifier")
+		return
+	}
+	delete(f.snapshots, taken.Name)
+	fakeJSON(w, struct{}{})
 }

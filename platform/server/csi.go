@@ -44,11 +44,13 @@ type volumeJSON struct {
 	ActiveInitiators []string `json:"activeInitiators"`
 }
 
-// volumeRequest is the body of PUT /volumes/{name}.
+// volumeRequest is the body of PUT /volumes/{name}. With a source, the
+// volume starts with the data of a snapshot and not blank.
 type volumeRequest struct {
-	SizeBytes  int64 `json:"sizeBytes"`
-	Thick      bool  `json:"thick"`
-	WriteCache bool  `json:"writeCache"`
+	SizeBytes  int64         `json:"sizeBytes"`
+	Thick      bool          `json:"thick"`
+	WriteCache bool          `json:"writeCache"`
+	Source     *volumeSource `json:"source,omitempty"`
 }
 
 // csiAPI answers the Kubernetes CSI driver. It shares the writer of the Drive
@@ -89,6 +91,8 @@ func newCSIServer(addr string, c csiAPI) *http.Server {
 	mux.HandleFunc("GET "+csiPrefix+"volumes/{name}", c.getVolume)
 	mux.HandleFunc("PUT "+csiPrefix+"volumes/{name}", c.handle(c.putVolume))
 	mux.HandleFunc("DELETE "+csiPrefix+"volumes/{name}", c.handle(c.deleteVolume))
+	mux.HandleFunc("PUT "+csiPrefix+"volumes/{name}/snapshots/{snap}", c.handle(c.putSnapshot))
+	mux.HandleFunc("DELETE "+csiPrefix+"volumes/{name}/snapshots/{snap}", c.handle(c.deleteSnapshot))
 	mux.HandleFunc("PUT "+csiPrefix+"volumes/{name}/initiators/{iqn}", c.handle(c.changeInitiator(true)))
 	mux.HandleFunc("DELETE "+csiPrefix+"volumes/{name}/initiators/{iqn}", c.handle(c.changeInitiator(false)))
 	return &http.Server{
@@ -247,21 +251,21 @@ func (c csiAPI) putVolume(ctx context.Context, req *http.Request, body json.RawM
 	return c.volume(name)
 }
 
-// createStore creates the image of a volume and its LIO storage object.
+// createStore creates the image of a volume, blank or from a snapshot, and
+// its LIO storage object.
 func (c csiAPI) createStore(ctx context.Context, name string, in volumeRequest) error {
 	dir := c.wr.lunDir
 	if err := c.wr.checkDir(dir); err != nil {
 		return &refusal{http.StatusServiceUnavailable, "ErrUnavailable", err.Error()}
 	}
-	free, err := freeBytes(dir)
-	if err != nil {
-		return err
-	}
-	if in.SizeBytes > free {
-		return badRequest("not enough free space: %d bytes asked, %d free", in.SizeBytes, free)
-	}
 	file := filepath.Join(dir, name+".img")
-	if err := createImage(file, in.SizeBytes, in.Thick); err != nil {
+	var err error
+	if in.Source != nil {
+		err = c.imageFromSnapshot(file, in)
+	} else {
+		err = blankImage(file, in)
+	}
+	if err != nil {
 		return err
 	}
 	params := map[string]any{"name": name, "file": file, "size": in.SizeBytes, "write_back": in.WriteCache, "targets": []string{}}
@@ -272,8 +276,21 @@ func (c csiAPI) createStore(ctx context.Context, name string, in volumeRequest) 
 	return nil
 }
 
+// blankImage creates the empty image of a new volume, if the pool has room.
+func blankImage(file string, in volumeRequest) error {
+	free, err := freeBytes(filepath.Dir(file))
+	if err != nil {
+		return err
+	}
+	if in.SizeBytes > free {
+		return badRequest("not enough free space: %d bytes asked, %d free", in.SizeBytes, free)
+	}
+	return createImage(file, in.SizeBytes, in.Thick)
+}
+
 // deleteVolume answers DELETE /volumes/{name}: the target, then the storage
 // object and its image. A volume left half-made by a failure is removed too.
+// A volume whose snapshots the cluster still holds is refused whole.
 func (c csiAPI) deleteVolume(ctx context.Context, req *http.Request, _ json.RawMessage) (any, error) {
 	name := req.PathValue("name")
 	if !volumeNamePattern.MatchString(name) {
@@ -286,6 +303,11 @@ func (c csiAPI) deleteVolume(ctx context.Context, req *http.Request, _ json.RawM
 	t, store := findTarget(state.targets, c.targetIQN(name)), findStore(state.stores, name)
 	if t == nil && store == nil {
 		return nil, notFound("volume")
+	}
+	if store != nil {
+		if err := checkNotHeld(*store); err != nil {
+			return nil, err
+		}
 	}
 	if t != nil {
 		if hosts := activeHosts(*t); len(hosts) > 0 {

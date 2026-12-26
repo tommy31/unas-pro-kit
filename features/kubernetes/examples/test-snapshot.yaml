@@ -1,0 +1,84 @@
+# A volume of the CSI driver, a snapshot of it, and a new volume with the data of that snapshot.
+# It needs the chart installed with snapshots.enabled=true.
+# Apply this file once: the writer fills the volume. Apply test-snapshot-restore.yaml after it.
+# Apply:   kubectl apply -f test-snapshot.yaml
+# Result:  kubectl -n unas-snapshot-test logs deploy/writer
+# Remove:  kubectl delete -f test-snapshot-restore.yaml -f test-snapshot.yaml
+#          With reclaimPolicy: Retain, the two LUNs stay on the NAS: delete their PersistentVolume, then the LUNs in Drive.
+---
+apiVersion: v1
+kind: Namespace
+metadata:
+  name: unas-snapshot-test
+  labels:
+    app.kubernetes.io/part-of: unas-iscsi
+    pod-security.kubernetes.io/enforce: restricted
+---
+apiVersion: v1
+kind: PersistentVolumeClaim
+metadata:
+  name: source
+  namespace: unas-snapshot-test
+  labels:
+    app.kubernetes.io/part-of: unas-iscsi
+spec:
+  accessModes:
+    - ReadWriteOnce
+  storageClassName: unas-iscsi
+  resources:
+    requests:
+      storage: 1Gi
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: writer
+  namespace: unas-snapshot-test
+  labels:
+    app.kubernetes.io/name: writer
+    app.kubernetes.io/part-of: unas-iscsi
+spec:
+  replicas: 1
+  # One pod at a time: the volume is ReadWriteOnce.
+  strategy:
+    type: Recreate
+  selector:
+    matchLabels:
+      app.kubernetes.io/name: writer
+  template:
+    metadata:
+      labels:
+        app.kubernetes.io/name: writer
+        app.kubernetes.io/part-of: unas-iscsi
+    spec:
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 1000
+        runAsGroup: 1000
+        fsGroup: 1000
+        seccompProfile:
+          type: RuntimeDefault
+      containers:
+        - name: writer
+          image: busybox:1.37
+          # Written and flushed before the snapshot: a snapshot holds what is on the disk.
+          command: ["sh", "-c", "echo 'written BEFORE the snapshot' > /data/marker && sync && cat /data/marker && sleep infinity"]
+          securityContext:
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            capabilities:
+              drop: ["ALL"]
+          resources:
+            requests:
+              cpu: 5m
+              memory: 8Mi
+            limits:
+              cpu: 100m
+              memory: 32Mi
+          volumeMounts:
+            - name: data
+              mountPath: /data
+      volumes:
+        - name: data
+          persistentVolumeClaim:
+            claimName: source

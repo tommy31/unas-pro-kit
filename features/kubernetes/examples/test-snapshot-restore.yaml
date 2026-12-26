@@ -1,0 +1,88 @@
+# A snapshot of the volume of test-snapshot.yaml, and a new volume with its data, read by a pod.
+# Apply:   kubectl apply -f test-snapshot-restore.yaml
+# Result:  kubectl -n unas-snapshot-test get volumesnapshot,pvc
+#          kubectl -n unas-snapshot-test logs deploy/reader     # written BEFORE the snapshot
+---
+apiVersion: snapshot.storage.k8s.io/v1
+kind: VolumeSnapshot
+metadata:
+  name: source
+  namespace: unas-snapshot-test
+  labels:
+    app.kubernetes.io/part-of: unas-iscsi
+spec:
+  volumeSnapshotClassName: unas-iscsi
+  source:
+    persistentVolumeClaimName: source
+---
+apiVersion: v1
+kind: PersistentVolumeClaim
+metadata:
+  name: restored
+  namespace: unas-snapshot-test
+  labels:
+    app.kubernetes.io/part-of: unas-iscsi
+spec:
+  accessModes:
+    - ReadWriteOnce
+  storageClassName: unas-iscsi
+  # The size of the snapshot: the driver refuses another.
+  resources:
+    requests:
+      storage: 1Gi
+  dataSource:
+    apiGroup: snapshot.storage.k8s.io
+    kind: VolumeSnapshot
+    name: source
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: reader
+  namespace: unas-snapshot-test
+  labels:
+    app.kubernetes.io/name: reader
+    app.kubernetes.io/part-of: unas-iscsi
+spec:
+  replicas: 1
+  strategy:
+    type: Recreate
+  selector:
+    matchLabels:
+      app.kubernetes.io/name: reader
+  template:
+    metadata:
+      labels:
+        app.kubernetes.io/name: reader
+        app.kubernetes.io/part-of: unas-iscsi
+    spec:
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 1000
+        runAsGroup: 1000
+        fsGroup: 1000
+        seccompProfile:
+          type: RuntimeDefault
+      containers:
+        - name: reader
+          image: busybox:1.37
+          command: ["sh", "-c", "cat /data/marker && sleep infinity"]
+          securityContext:
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            capabilities:
+              drop: ["ALL"]
+          resources:
+            requests:
+              cpu: 5m
+              memory: 8Mi
+            limits:
+              cpu: 100m
+              memory: 32Mi
+          volumeMounts:
+            - name: data
+              mountPath: /data
+      volumes:
+        - name: data
+          persistentVolumeClaim:
+            claimName: restored

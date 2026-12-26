@@ -8,6 +8,7 @@ import (
 	"log"
 	"os"
 	"path/filepath"
+	"slices"
 	"strconv"
 	"time"
 
@@ -131,8 +132,18 @@ func stageRequest(req *csi.NodeStageVolumeRequest) (staging, error) {
 	}
 	return staging{
 		id: req.GetVolumeId(), path: req.GetStagingTargetPath(), fsType: fsType,
-		flags: req.GetVolumeCapability().GetMount().GetMountFlags(), session: s,
+		flags: mountFlags(fsType, req.GetVolumeCapability().GetMount().GetMountFlags()), session: s,
 	}, nil
+}
+
+// mountFlags returns the options to mount a volume with. A volume made from
+// a snapshot keeps the file system identifier of its source, and XFS refuses
+// to mount two with the same one on a node unless told not to compare them.
+func mountFlags(fsType string, asked []string) []string {
+	if fsType != "xfs" || slices.Contains(asked, "nouuid") {
+		return asked
+	}
+	return append(slices.Clone(asked), "nouuid")
 }
 
 // sessionFromContext reads the portal, target and LUN of a volume from its context.

@@ -1,6 +1,6 @@
 # Rules of external-provisioner v6.4.1 (deploy/kubernetes/rbac.yaml), without
-# those it only needs for snapshots, topology and storage capacity, which this
-# driver does not have.
+# those it only needs for topology and storage capacity, which this driver
+# does not have. Those for snapshots come with snapshots.enabled.
 apiVersion: rbac.authorization.k8s.io/v1
 kind: ClusterRole
 metadata:
@@ -26,6 +26,16 @@ rules:
   - apiGroups: ["storage.k8s.io"]
     resources: ["volumeattachments"]
     verbs: ["get", "list", "watch"]
+  {{- if .Values.snapshots.enabled }}
+  # To create a volume from a snapshot, and to keep that snapshot until the
+  # volume is made.
+  - apiGroups: ["snapshot.storage.k8s.io"]
+    resources: ["volumesnapshots"]
+    verbs: ["get", "list", "watch", "update"]
+  - apiGroups: ["snapshot.storage.k8s.io"]
+    resources: ["volumesnapshotcontents"]
+    verbs: ["get", "list"]
+  {{- end }}
 ---
 apiVersion: rbac.authorization.k8s.io/v1
 kind: ClusterRoleBinding
@@ -81,7 +91,49 @@ roleRef:
   kind: ClusterRole
   name: {{ include "unas-csi.fullname" . }}-attacher
 ---
-# Leader election of the two sidecars, in the namespace of the release only.
+{{- if .Values.snapshots.enabled }}
+# Rules of external-snapshotter v8.6.0
+# (deploy/kubernetes/csi-snapshotter/rbac-csi-snapshotter.yaml), without those
+# for group snapshots, which this driver does not have.
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRole
+metadata:
+  name: {{ include "unas-csi.fullname" . }}-snapshotter
+  labels:
+    {{- include "unas-csi.labels" . | nindent 4 }}
+    app.kubernetes.io/component: controller
+rules:
+  - apiGroups: [""]
+    resources: ["events"]
+    verbs: ["list", "watch", "create", "update", "patch"]
+  - apiGroups: ["snapshot.storage.k8s.io"]
+    resources: ["volumesnapshotclasses"]
+    verbs: ["get", "list", "watch"]
+  - apiGroups: ["snapshot.storage.k8s.io"]
+    resources: ["volumesnapshotcontents"]
+    verbs: ["get", "list", "watch", "update", "patch"]
+  - apiGroups: ["snapshot.storage.k8s.io"]
+    resources: ["volumesnapshotcontents/status"]
+    verbs: ["update", "patch"]
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRoleBinding
+metadata:
+  name: {{ include "unas-csi.fullname" . }}-snapshotter
+  labels:
+    {{- include "unas-csi.labels" . | nindent 4 }}
+    app.kubernetes.io/component: controller
+subjects:
+  - kind: ServiceAccount
+    name: {{ include "unas-csi.fullname" . }}-controller
+    namespace: {{ .Release.Namespace }}
+roleRef:
+  apiGroup: rbac.authorization.k8s.io
+  kind: ClusterRole
+  name: {{ include "unas-csi.fullname" . }}-snapshotter
+---
+{{- end }}
+# Leader election of the sidecars, in the namespace of the release only.
 apiVersion: rbac.authorization.k8s.io/v1
 kind: Role
 metadata:
