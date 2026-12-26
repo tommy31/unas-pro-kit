@@ -98,8 +98,8 @@ func TestDeclareAlarms(t *testing.T) {
 			t.Errorf("manifest without %s: %s", want, calls[0])
 		}
 	}
-	if !strings.Contains(calls[2], `"id":"unas-kit:lun.backup.failed"`) || !strings.Contains(calls[2], `"receivers":["`+testOwner+`"]`) || !strings.Contains(calls[2], `"id":"unas-kit:notify"`) {
-		t.Errorf("first alarm: %s, want the trigger and the owner as receiver", calls[2])
+	if !strings.HasPrefix(calls[2], "POST /api/v1/alarms drive ") || !strings.Contains(calls[2], `"id":"unas-kit:lun.backup.failed"`) || !strings.Contains(calls[2], `"receivers":["`+testOwner+`"]`) || !strings.Contains(calls[2], `"id":"unas-kit:notify"`) {
+		t.Errorf("first alarm: %s, want it among the alarms of Drive, with the trigger and the owner as receiver", calls[2])
 	}
 	n.run(context.Background())
 	if calls := f.asked(""); len(calls) != 1 || !strings.Contains(calls[0], "/alarms/manifest") {
