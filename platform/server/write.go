@@ -145,6 +145,7 @@ type change func(ctx context.Context, id string, body json.RawMessage) (any, err
 // routes registers the changes the service can apply.
 func (wr *writer) routes(mux *http.ServeMux) {
 	mux.HandleFunc("GET "+spaceRoute, wr.getSpace)
+	mux.HandleFunc("POST "+beforeStopRoute, wr.handle(wr.snapshotBeforeStop))
 	mux.HandleFunc("POST "+apiPrefix+"luns", wr.handle(wr.createLUN))
 	mux.HandleFunc("PATCH "+apiPrefix+"luns/{id}", wr.handle(wr.updateLUN))
 	mux.HandleFunc("DELETE "+apiPrefix+"luns/{id}", wr.handle(wr.deleteLUN))

@@ -11,7 +11,7 @@ UUID=11111111-2222-3333-4444-555555555555
 IMAGE=/var/tmp/unas-iscsi-test-pool.img
 CHECK=/run/unas-iscsi-test-check
 PACKAGES="targetcli-fb python3-rtslib-fb python3-configshell-fb python3-pyparsing python3-pyudev python3-six"
-UNITS="unas-kit-nginx.service unas-kit-drive-watch.path unas-kit-drive-watch.service unas-kitd.service unas-iscsi-backup.path unas-iscsi-backup.service unas-iscsi-modules.service mnt-iscsi.mount"
+UNITS="unas-kit-nginx.service unas-kit-drive-watch.path unas-kit-stop-snapshot.service unas-kit-drive-watch.service unas-kitd.service unas-iscsi-backup.path unas-iscsi-backup.service unas-iscsi-modules.service mnt-iscsi.mount"
 LOOP=
 failures=0
 

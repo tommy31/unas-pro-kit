@@ -190,7 +190,7 @@ kit.override("drive/iscsi/EditLunPanel", function (drive) {
     var taken = snapshots.map(function (snapshot) {
       var day = dateText(snapshot.createdAt);
       return {
-        label: day + (snapshot.scheduled ? " (Scheduled)" : ""),
+        label: day + (snapshot.scheduled ? " (Scheduled)" : snapshot.beforeStop ? " (Before a Stop of the NAS)" : ""),
         value: create(ui.Row, { gap: "8px" },
           own[snapshot.id] === undefined ? null : create(ui.Text, { variant: "body-secondary" }, sizeText(own[snapshot.id])),
           create(ui.Link, { isDisabled: change.busy, onClick: function () { opened[1](snapshot.id); } }, "Restore"),

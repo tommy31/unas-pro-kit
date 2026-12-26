@@ -7,8 +7,9 @@
 // next backup. A row opens the side panel of Drive on the task (pages/backup/TaskDetails.js). "Create
 // Backup Task" and "Edit" go to the screen of a task, /drive/lun-backups/new and /drive/lun-backups/edit/<id>.
 // "Restore from Folder" opens the side panel on the copies of any folder (pages/backup/FolderRestore.js).
-// Above the table, an alert while a volume is under its reserve of free space.
-// Reads: GET ext/backup-tasks, again every 3 seconds while a backup or a restore runs; GET ext/space.
+// Above the table, an alert per check of the kit that an update left broken, and one while a volume is
+// under its reserve of free space.
+// Reads: GET ext/backup-tasks, again every 3 seconds while a backup or a restore runs; GET ext/space; GET ext/health.
 // Writes: POST ext/backup-copies/restore/cancel.
 // Used by: pages/backup/BackupPage.js.
 kit.define("pages/backup/BackupBrowser", function (drive) {
@@ -57,6 +58,7 @@ kit.define("pages/backup/BackupBrowser", function (drive) {
   return function BackupBrowser() {
     var listed = drive.useLoad(readTasks, "");
     var space = drive.useLoad(function () { return drive.api.read("ext/space"); }, "");
+    var health = drive.useLoad(function () { return drive.api.read("ext/health"); }, "");
     var navigate = parts.useNavigate();
     var search = React.useState("");
     var filter = React.useState("all");
@@ -139,6 +141,9 @@ kit.define("pages/backup/BackupBrowser", function (drive) {
     if (panel[0] === FROM_FOLDER) side = create(FolderRestore, { busy: busy, onClose: close, onRestored: function () { close(); refresh(); } });
     return create(layout.Layout, { file: drive.id, left: left, right: [
       create(parts.SidePanel, { key: "panel", in: Boolean(side), onClose: close, header: open ? open.name : "Restore from Folder" }, side),
+      create(React.Fragment, { key: "health" }, texts.healthAlerts(health.value).map(function (alert, index) {
+        return create(parts.Alert, { key: index, type: alert.type, text: alert.text });
+      })),
       full ? create(parts.Alert, { key: "space", type: full.type, text: full.text }) : null,
       failed[0] ? create(parts.Alert, { key: "failed", type: "danger", text: failed[0] }) : null,
       restore ? create(RestoreNotice, {

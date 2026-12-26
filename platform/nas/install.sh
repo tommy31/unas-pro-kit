@@ -11,7 +11,7 @@ SETTINGS=$BASE/settings.env
 UNITDIR=/etc/systemd/system
 DROPIN_DIR=$UNITDIR/rtslib-fb-targetctl.service.d
 SAVECONFIG=/etc/rtslib-fb-target/saveconfig.json
-UNITS="unas-iscsi-modules.service mnt-iscsi.mount unas-iscsi-backup.path unas-iscsi-backup.service unas-kitd.service unas-kit-nginx.service unas-kit-drive-watch.path unas-kit-drive-watch.service"
+UNITS="unas-iscsi-modules.service mnt-iscsi.mount unas-iscsi-backup.path unas-iscsi-backup.service unas-kitd.service unas-kit-nginx.service unas-kit-drive-watch.path unas-kit-drive-watch.service unas-kit-stop-snapshot.service"
 # What nginx-apply.sh installs: the rules, and the interface override that the extension rule serves.
 NGINX_FILES="shared-runnable-iscsi-flag.conf shared-runnable-iscsi-api.conf shared-runnable-kit-override.conf shared-runnable-iscsi-csi.conf"
 UI_FILES="unas-kit-override.js unas-kit-override.js.sha256"
@@ -20,7 +20,7 @@ NGINX_STATE=/run/unas-kit-nginx.state
 # Started, never restarted: stopping rtslib-fb-targetctl.service clears every target from LIO.
 # mnt-iscsi.mount is deliberately absent: it must only start through rtslib-fb-targetctl.service,
 # after Ubiquiti's storage daemon has mounted the Drive volume.
-STARTED="unas-iscsi-modules.service unas-iscsi-backup.path unas-kit-drive-watch.path rtslib-fb-targetctl.service"
+STARTED="unas-iscsi-modules.service unas-iscsi-backup.path unas-kit-drive-watch.path rtslib-fb-targetctl.service unas-kit-stop-snapshot.service"
 # Stateless: restarted so that a new binary or new nginx rules take effect.
 RESTARTED="unas-kitd.service unas-kit-nginx.service"
 

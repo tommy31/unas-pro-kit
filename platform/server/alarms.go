@@ -13,6 +13,7 @@ import (
 	"log"
 	"net/http"
 	"os"
+	"strings"
 	"sync"
 	"time"
 )
@@ -34,6 +35,7 @@ const (
 	alarmSnapshotFailed = "lun.snapshot.failed"
 	alarmVolumeLow      = "lun.volume.low"
 	alarmVolumeFull     = "lun.volume.full"
+	alarmKitBroken      = "kit.broken"
 )
 
 // alarmTriggers are what the kit tells the Alarm Manager of UniFi OS, in the
@@ -43,6 +45,7 @@ var alarmTriggers = []struct{ id, title string }{
 	{alarmSnapshotFailed, "Scheduled LUN Snapshot Failed"},
 	{alarmVolumeLow, "LUN Volume Almost Full"},
 	{alarmVolumeFull, "LUN Volume Full"},
+	{alarmKitBroken, "unas-pro-kit Needs Attention"},
 }
 
 // notifier tells the owner of the NAS what goes wrong with the LUNs. The
@@ -54,7 +57,7 @@ type notifier struct {
 	core    string // API of UniFi OS that sends a push
 	self    string // address the Alarm Manager calls back
 	token   string
-	marker  string // file that tells the first alarms were created
+	marker  string // file that lists the triggers whose alarm was created
 	client  *http.Client
 	pending sync.WaitGroup
 }
@@ -170,40 +173,58 @@ func (n *notifier) manifest() map[string]any {
 	}
 }
 
-// declare gives the Alarm Manager the triggers of the kit and, the first
-// time only, one alarm per trigger that tells the owner. The alarms are
-// created among those of Drive, whose Alarm Manager page then lists them;
-// alarms the owner deleted since are not created again.
+// declare gives the Alarm Manager the triggers of the kit and, once per
+// trigger, an alarm that tells the owner. The alarms are created among those
+// of Drive, whose Alarm Manager page then lists them; an alarm the owner
+// deleted since is not created again, and a trigger a newer kit adds gets
+// its alarm.
 func (n *notifier) declare(ctx context.Context) error {
 	if err := n.call(ctx, http.MethodPost, n.agent+"/api/v1/alarms/manifest", n.manifest(), nil); err != nil {
 		return err
 	}
-	if _, err := os.Stat(n.marker); err == nil {
-		return nil
-	} else if !errors.Is(err, os.ErrNotExist) {
+	raw, err := os.ReadFile(n.marker)
+	if err != nil && !errors.Is(err, os.ErrNotExist) {
 		return err
 	}
-	var users []coreUser
-	if err := n.call(ctx, http.MethodGet, n.core+"/api/users", nil, &users); err != nil {
-		return err
-	}
-	for _, u := range users {
-		if !u.IsOwner {
+	created := strings.Fields(string(raw))
+	owner := ""
+	for _, t := range alarmTriggers {
+		if contains(created, t.id) {
 			continue
 		}
-		for _, t := range alarmTriggers {
-			alarm := map[string]any{
-				"title":         t.title,
-				"triggers_data": [][]map[string]any{{{"id": alarmSource + ":" + t.id}}},
-				"actions_data":  [][]map[string]any{{{"id": alarmSource + ":notify", "data": map[string]any{"receivers": []string{u.ID}}}}},
-			}
-			if err := n.callAs(ctx, alarmHome, alarmCall{method: http.MethodPost, url: n.agent + "/api/v1/alarms", in: alarm}); err != nil {
+		if owner == "" {
+			if owner, err = n.owner(ctx); err != nil {
 				return err
 			}
 		}
-		return os.WriteFile(n.marker, []byte(time.Now().UTC().Format(time.RFC3339)+"\n"), 0o600)
+		alarm := map[string]any{
+			"title":         t.title,
+			"triggers_data": [][]map[string]any{{{"id": alarmSource + ":" + t.id}}},
+			"actions_data":  [][]map[string]any{{{"id": alarmSource + ":notify", "data": map[string]any{"receivers": []string{owner}}}}},
+		}
+		if err := n.callAs(ctx, alarmHome, alarmCall{method: http.MethodPost, url: n.agent + "/api/v1/alarms", in: alarm}); err != nil {
+			return err
+		}
+		created = append(created, t.id)
+		if err := os.WriteFile(n.marker, []byte(strings.Join(created, "\n")+"\n"), 0o600); err != nil {
+			return err
+		}
 	}
-	return errors.New("UniFi OS names no owner to tell")
+	return nil
+}
+
+// owner returns the user of UniFi OS who owns the NAS.
+func (n *notifier) owner(ctx context.Context) (string, error) {
+	var users []coreUser
+	if err := n.call(ctx, http.MethodGet, n.core+"/api/users", nil, &users); err != nil {
+		return "", err
+	}
+	for _, u := range users {
+		if u.IsOwner {
+			return u.ID, nil
+		}
+	}
+	return "", errors.New("UniFi OS names no owner to tell")
 }
 
 // run declares the kit to the Alarm Manager, which may start after the

@@ -32,15 +32,17 @@ const (
 	ficlone         = 0x40049409 // FICLONE on Linux
 )
 
-var snapshotIDPattern = regexp.MustCompile(`^[0-9]{8}T[0-9]{6}Z(` + scheduledSuffix + `)?$`)
+var snapshotIDPattern = regexp.MustCompile(`^[0-9]{8}T[0-9]{6}Z(` + scheduledSuffix + `|` + beforeStopSuffix + `)?$`)
 
 // snapshotJSON is one point-in-time copy of a LUN image. Scheduled tells
-// whether a schedule took it, and may therefore delete it.
+// whether a schedule took it, and BeforeStop whether the stop of the NAS
+// did: what took a snapshot may delete it.
 type snapshotJSON struct {
-	ID        string    `json:"id"`
-	CreatedAt time.Time `json:"createdAt"`
-	SizeBytes int64     `json:"sizeBytes"`
-	Scheduled bool      `json:"scheduled"`
+	ID         string    `json:"id"`
+	CreatedAt  time.Time `json:"createdAt"`
+	SizeBytes  int64     `json:"sizeBytes"`
+	Scheduled  bool      `json:"scheduled"`
+	BeforeStop bool      `json:"beforeStop,omitempty"`
 }
 
 // snapshotImage is the image file of one snapshot.
@@ -122,6 +124,7 @@ func listSnapshots(b backstore) ([]snapshotJSON, error) {
 	for _, e := range entries {
 		id, isImage := strings.CutSuffix(e.Name(), ".img")
 		stamp, scheduled := strings.CutSuffix(id, scheduledSuffix)
+		stamp, beforeStop := strings.CutSuffix(stamp, beforeStopSuffix)
 		created, err := time.Parse(snapshotLayout, stamp)
 		if !isImage || err != nil {
 			continue // not one of ours: never listed, never deleted
@@ -130,7 +133,7 @@ func listSnapshots(b backstore) ([]snapshotJSON, error) {
 		if err != nil {
 			return nil, fmt.Errorf("snapshot %s of %s: %w", id, b.Name, err)
 		}
-		list = append(list, snapshotJSON{ID: id, CreatedAt: created, SizeBytes: info.Size(), Scheduled: scheduled})
+		list = append(list, snapshotJSON{ID: id, CreatedAt: created, SizeBytes: info.Size(), Scheduled: scheduled, BeforeStop: beforeStop})
 	}
 	sort.Slice(list, func(i, j int) bool { return list[i].ID < list[j].ID })
 	return list, nil
@@ -243,6 +246,15 @@ func (wr *writer) createSnapshot(_ context.Context, id string, _ json.RawMessage
 // The copy is what a host would find after a power cut at that instant: file
 // systems recover from it, an application that keeps data in memory may not.
 func (wr *writer) snapshot(b backstore, scheduled bool) (snapshotJSON, error) {
+	if scheduled {
+		return wr.snapshotAs(b, scheduledSuffix)
+	}
+	return wr.snapshotAs(b, "")
+}
+
+// snapshotAs takes a snapshot whose identifier ends with suffix, which tells
+// what took it.
+func (wr *writer) snapshotAs(b backstore, suffix string) (snapshotJSON, error) {
 	if err := wr.checkRoom(b.Name, b.UsedBytes); err != nil {
 		return snapshotJSON{}, err
 	}
@@ -251,10 +263,7 @@ func (wr *writer) snapshot(b backstore, scheduled bool) (snapshotJSON, error) {
 		return snapshotJSON{}, fmt.Errorf("snapshot directory of %s: %w", b.Name, err)
 	}
 	created := wr.now().UTC().Truncate(time.Second)
-	id := created.Format(snapshotLayout)
-	if scheduled {
-		id += scheduledSuffix
-	}
+	id := created.Format(snapshotLayout) + suffix
 	err := wr.clone(b.File, filepath.Join(dir, id+".img"))
 	if errors.Is(err, os.ErrExist) {
 		return snapshotJSON{}, conflict("a snapshot of %q was already taken this second", b.Name)
@@ -262,7 +271,7 @@ func (wr *writer) snapshot(b backstore, scheduled bool) (snapshotJSON, error) {
 	if err != nil {
 		return snapshotJSON{}, err
 	}
-	return snapshotJSON{ID: id, CreatedAt: created, SizeBytes: b.SizeBytes, Scheduled: scheduled}, nil
+	return snapshotJSON{ID: id, CreatedAt: created, SizeBytes: b.SizeBytes, Scheduled: suffix == scheduledSuffix, BeforeStop: suffix == beforeStopSuffix}, nil
 }
 
 // snapshotFile returns the image of one snapshot of a LUN, which must exist.
@@ -466,6 +475,61 @@ func (wr *writer) checkNoHost(name string) error {
 	for _, t := range targets {
 		if hosts := activeHosts(t); contains(t.Backstores, name) && len(hosts) > 0 {
 			return conflict("LUN %q is in use by %s: unmount and disconnect it first", name, strings.Join(hosts, ", "))
+		}
+	}
+	return nil
+}
+
+const (
+	beforeStopRoute = apiPrefix + "ext/snapshots/before-stop"
+	// beforeStopKept is the number of snapshots taken at a stop of the NAS
+	// that each LUN keeps.
+	beforeStopKept = 3
+)
+
+// snapshotBeforeStop answers POST /ext/snapshots/before-stop, which the NAS
+// calls when it stops: a restart or an update that breaks something then
+// leaves, for every LUN, the data it held just before. A LUN whose snapshot
+// fails does not stop the others.
+func (wr *writer) snapshotBeforeStop(_ context.Context, _ string, _ json.RawMessage) (any, error) {
+	stores, err := wr.read.lio.backstores()
+	if err != nil {
+		return nil, err
+	}
+	taken, failed := []string{}, map[string]string{}
+	for _, b := range stores {
+		if filepath.Dir(b.File) != filepath.Clean(wr.lunDir) {
+			continue
+		}
+		if err := wr.keepBeforeStop(b); err != nil {
+			log.Printf("ERROR snapshot of %s before the stop: %v", b.Name, err)
+			failed[b.Name] = err.Error()
+			continue
+		}
+		taken = append(taken, b.Name)
+	}
+	return map[string]any{"taken": taken, "failed": failed}, nil
+}
+
+// keepBeforeStop takes the snapshot of one LUN at a stop of the NAS, then
+// deletes those of earlier stops beyond the ones to keep.
+func (wr *writer) keepBeforeStop(b backstore) error {
+	if _, err := wr.snapshotAs(b, beforeStopSuffix); err != nil {
+		return err
+	}
+	all, err := listSnapshots(b)
+	if err != nil {
+		return err
+	}
+	stops := []snapshotJSON{}
+	for _, snap := range all {
+		if snap.BeforeStop {
+			stops = append(stops, snap)
+		}
+	}
+	for _, old := range stops[:max(0, len(stops)-beforeStopKept)] {
+		if err := os.Remove(filepath.Join(snapshotsOf(b), old.ID+".img")); err != nil {
+			return fmt.Errorf("delete the snapshot %s of %s: %w", old.ID, b.Name, err)
 		}
 	}
 	return nil

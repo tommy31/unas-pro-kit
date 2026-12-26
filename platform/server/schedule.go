@@ -19,6 +19,7 @@ const (
 	// scheduledSuffix ends the identifier of a snapshot taken by a schedule:
 	// only those are deleted to make room for newer ones.
 	scheduledSuffix  = "-auto"
+	beforeStopSuffix = "-stop"
 	maxKeptSnapshots = 100
 	// scheduleTick is how often the service looks for a snapshot to take.
 	scheduleTick = 30 * time.Second

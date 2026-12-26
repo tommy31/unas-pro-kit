@@ -140,6 +140,7 @@ type settings struct {
 	spaceBlock int
 	alarmAgent string
 	unifiCore  string
+	kitDir     string
 }
 
 // sharedDrives returns the directory that holds the Drive shared drives:
@@ -149,6 +150,11 @@ func (s settings) sharedDrives() string {
 		return s.sharesDir
 	}
 	return filepath.Join("/volume", s.poolID, ".srv", ".unifi-drive")
+}
+
+// health returns the check of a kit installed in the directory of the settings.
+func (s settings) health() *health {
+	return &health{paths: nasPaths(s.kitDir), configfs: s.configfs, lunDir: s.lunDir, checkDir: checkLUNDir}
 }
 
 // pythonPath is the interpreter of the rtslib helper on the NAS.
@@ -221,6 +227,9 @@ func newServer(addr string, a api, wr *writer) *http.Server {
 	if a.metrics != nil {
 		mux.HandleFunc("GET "+metricsRoute, a.metrics.get)
 	}
+	if a.health != nil {
+		mux.HandleFunc("GET "+healthRoute, a.health.get)
+	}
 	if wr != nil && len(wr.roles) > 0 {
 		wr.routes(mux)
 	} else {
@@ -255,6 +264,10 @@ func run(ctx context.Context, s settings) error {
 	read := api{lio: lioReader{root: s.configfs}, poolID: s.poolID, nics: systemNICs, extents: fileExtents, readRoles: roleList(s.readRoles)}
 	read.s3 = s3Config{settings: s.s3Settings, dir: s.s3Dir}
 	read.metrics = newMetrics(read.lio, s.throughput)
+	if s.kitDir != "" {
+		read.health = s.health()
+		read.health.noteChanges()
+	}
 	var wr *writer
 	if s.writeRoles != "" || s.csiAddr != "" {
 		wr = &writer{
@@ -291,6 +304,13 @@ func run(ctx context.Context, s settings) error {
 			wr.backups.jobs.Wait()
 		}
 	}()
+	if read.health != nil {
+		var alarms *notifier
+		if wr != nil {
+			alarms = wr.alarms
+		}
+		go read.health.tellAfter(work, healthGrace, alarms)
+	}
 	go func() {
 		defer close(sampler)
 		read.metrics.run(work, sampleEvery, spaceEvery)
@@ -359,7 +379,33 @@ func main() {
 	flag.IntVar(&s.spaceBlock, "space-block-percent", 10, "free space of a volume, in percent, under which snapshots and backups are refused; 0 refuses nothing")
 	flag.StringVar(&s.alarmAgent, "alarm-manager", "http://127.0.0.1:11010", "internal API of the Alarm Manager of UniFi OS, told when a backup or a snapshot fails or the volume fills up; empty tells nothing")
 	flag.StringVar(&s.unifiCore, "unifi-core", "http://127.0.0.1:11081", "internal API of UniFi OS that sends the push of an alarm")
+	flag.StringVar(&s.kitDir, "kit-dir", "/persistent/unas-kit", "directory of the kit on the NAS, whose modules, saved targets and versions the health check reads; empty skips the check")
+	check := flag.Bool("check", false, "print what an update of UniFi OS or of Drive broke, then exit: 1 when something is broken")
+	images := flag.Bool("check-images", false, "exit with 1 when a saved LUN has no image: run before the targets are restored, because LIO creates a missing image empty")
 	flag.Parse()
+	if *images {
+		missing, err := missingImages(nasPaths(s.kitDir).saved)
+		if err != nil {
+			log.Fatalf("ERROR saved targets: %v", err)
+		}
+		if len(missing) > 0 {
+			log.Fatalf("ERROR the targets are not restored: %d LUN images are missing (%s). LIO would create them empty and a host would get an empty disk. Check the volume of the LUNs, then see Recovery in docs/installation.md", len(missing), strings.Join(missing, ", "))
+		}
+		return
+	}
+	if *check {
+		checks := s.health().report()
+		for _, c := range checks {
+			fmt.Printf("%-8s %-15s %s\n", c.State, c.ID, c.Detail)
+			if c.Remedy != "" {
+				fmt.Printf("         %-15s -> %s\n", "", c.Remedy)
+			}
+		}
+		if worst(checks) == healthBroken {
+			os.Exit(1)
+		}
+		return
+	}
 
 	ctx, cancel := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer cancel()
