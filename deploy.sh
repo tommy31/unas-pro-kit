@@ -31,45 +31,9 @@ send() {
         || fail "could not copy to $TARGET:$to; see the error above"
 }
 
-# Tell whether a script of the kit names this unit or nginx rule: a file that no script names is one
-# that nothing installs on the NAS.
-named_by_a_script() {
-    grep -q -F -- "$(basename "$1")" "$HERE"/platform/nas/*.sh "$HERE"/features/*/nas/*.sh
-}
-
-# List what the platform and the features send to the NAS: MEMBERS for tar, SCRIPTS to make executable,
-# SKIPPED for the units and nginx rules left out because no script of the kit installs them.
-# Two directories holding the same file would overwrite each other on the NAS: that stops the copy.
-collect() {
-    local dir path seen duplicates
-    MEMBERS=()
-    SCRIPTS=""
-    SKIPPED=""
-    seen=""
-    for dir in "$HERE/platform/nas" "$HERE"/features/*/nas; do
-        [ -d "$dir" ] || continue
-        MEMBERS+=(-C "$dir")
-        for path in "$dir"/*.sh "$dir/ui"; do
-            [ -e "$path" ] || continue
-            MEMBERS+=("$(basename "$path")")
-            case $path in *.sh) SCRIPTS="$SCRIPTS $(basename "$path")" ;; esac
-        done
-        for path in "$dir"/units/* "$dir"/nginx/*; do
-            [ -f "$path" ] || continue
-            if named_by_a_script "$path"; then
-                MEMBERS+=("${path#"$dir"/}")
-            else
-                SKIPPED="$SKIPPED ${path#"$HERE"/}"
-            fi
-        done
-        seen="$seen$(cd "$dir" && find . -type f ! -name .DS_Store ! -path '*/__pycache__/*' \
-            \( -name '*.sh' -o -path './units/*' -o -path './nginx/*' -o -path './ui/*' \))
-"
-    done
-    duplicates=$(printf '%s' "$seen" | sort | uniq -d)
-    [ -z "$duplicates" ] || fail "the same file is in two nas directories of the repository: $(printf '%s' "$duplicates" | tr '\n' ' ')"
-    [ -n "$SCRIPTS" ] || fail "no script found under platform/nas and features/*/nas; run deploy.sh from a complete copy of the repository"
-}
+# named_by_a_script and collect: which files of the repository go to the NAS.
+# shellcheck source=platform/kit-files.sh
+. "$HERE/platform/kit-files.sh"
 
 [ $# -ge 1 ] || fail "usage: ./deploy.sh root@<nas address> [ssh options...]"
 TARGET=$1

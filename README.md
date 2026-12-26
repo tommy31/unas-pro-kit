@@ -71,7 +71,8 @@ UniFi OS and Drive stay as Ubiquiti ships them. The kit adds its own files besid
 | `platform/server/` | `unas-kitd`, in Go: the API the screens of Drive and the override call. The command is in `cmd/unas-kitd`, its packages in `internal/` ([guide](docs/development.md)) |
 | `platform/ui/` | the override of the Drive interface: one file per place of a screen of Drive ([guide](docs/drive-ui.md)) |
 | `deploy.sh` | copies `platform/nas` and every `features/*/nas` to the NAS |
-| `docs/` | installation guide, guide of the interface override, screenshots |
+| `package.sh` | builds the archive of a release from the same files ([guide](docs/release.md)) |
+| `docs/` | guides: installation, interface override, development of the service, releases; screenshots |
 
 ## Tests
 

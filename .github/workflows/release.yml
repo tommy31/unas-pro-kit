@@ -1,0 +1,88 @@
+name: release
+
+# Packages a release of the kit: a tag v<major>.<minor>.<patch> builds the archive a NAS installs,
+# signs its checksums and attaches the three files to the release of that tag. The tags of the CSI
+# driver (csi-driver-v*) have their own workflow.
+on:
+  push:
+    tags:
+      - "v[0-9]*.[0-9]*.[0-9]*"
+
+permissions:
+  contents: read
+
+# Two runs for the same tag would upload over each other.
+concurrency:
+  group: release-${{ github.ref_name }}
+  cancel-in-progress: false
+
+jobs:
+  # Builds the service and the interface override from the tag, then publishes the signed archive.
+  package:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    permissions:
+      # To create the release of the tag when it does not exist, and to attach its files.
+      contents: write
+    env:
+      TAG: ${{ github.ref_name }}
+    steps:
+      - name: Check out the repository
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      # Without the key pair nothing is built: an unsigned archive must never reach a release.
+      - name: Check that the release can be signed
+        env:
+          RELEASE_SIGNING_KEY: ${{ secrets.RELEASE_SIGNING_KEY }}
+        run: |
+          [ -n "$RELEASE_SIGNING_KEY" ] || { echo "::error::the secret RELEASE_SIGNING_KEY is not set; see docs/release.md"; exit 1; }
+          [ -r platform/nas/release-key.pub ] || { echo "::error::platform/nas/release-key.pub is missing; see docs/release.md"; exit 1; }
+
+      - name: Set up Go
+        uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version: "1.26.x"
+          cache-dependency-path: platform/server/go.sum
+
+      - name: Test the service
+        working-directory: platform/server
+        run: go test ./...
+
+      - name: Test the packaging
+        run: bash platform/tests/test-package.sh
+
+      # The same commands as docs/installation.md.
+      - name: Build the service for the NAS
+        working-directory: platform/server
+        run: |
+          mkdir -p "$GITHUB_WORKSPACE/out/ui"
+          CGO_ENABLED=0 GOOS=linux GOARCH=arm64 go build -trimpath -ldflags="-s -w -X main.version=$TAG" -o "$GITHUB_WORKSPACE/out/ui/unas-kitd" ./cmd/unas-kitd
+
+      - name: Build the interface override
+        run: docker run --rm -v "$PWD:/repo" node:22-alpine node /repo/platform/ui/build.js
+
+      - name: Package the release
+        run: ./package.sh "$TAG" "$RUNNER_TEMP/release"
+
+      # The private key signs the checksums, and the public key of the repository, the one a NAS
+      # holds, must accept the signature: a secret that does not match the repository stops here.
+      - name: Sign the checksums
+        env:
+          RELEASE_SIGNING_KEY: ${{ secrets.RELEASE_SIGNING_KEY }}
+        run: |
+          umask 077
+          printf '%s\n' "$RELEASE_SIGNING_KEY" > "$RUNNER_TEMP/release-key.pem"
+          cd "$RUNNER_TEMP/release"
+          openssl pkeyutl -sign -inkey "$RUNNER_TEMP/release-key.pem" -rawin -in SHA256SUMS -out SHA256SUMS.sig
+          shred -u "$RUNNER_TEMP/release-key.pem"
+          openssl pkeyutl -verify -pubin -inkey "$GITHUB_WORKSPACE/platform/nas/release-key.pub" -rawin -in SHA256SUMS -sigfile SHA256SUMS.sig
+          sha256sum -c SHA256SUMS
+
+      - name: Attach the files to the release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh release view "$TAG" > /dev/null 2>&1 || gh release create "$TAG" --verify-tag --title "$TAG" --generate-notes
+          gh release upload "$TAG" --clobber "$RUNNER_TEMP/release/unas-pro-kit-$TAG.tar.gz" "$RUNNER_TEMP/release/SHA256SUMS" "$RUNNER_TEMP/release/SHA256SUMS.sig"
