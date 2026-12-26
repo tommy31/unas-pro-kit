@@ -151,6 +151,17 @@ func findStore(stores []backstore, name string) *backstore {
 	return nil
 }
 
+// findSerial returns the storage object with the given identifier, the one
+// the Drive API names a LUN by, if LIO holds it.
+func findSerial(stores []backstore, id string) *backstore {
+	for i := range stores {
+		if stores[i].Serial == id {
+			return &stores[i]
+		}
+	}
+	return nil
+}
+
 // findTarget returns the target with the given IQN, if LIO holds it.
 func findTarget(targets []target, iqn string) *target {
 	for i := range targets {
@@ -221,9 +232,9 @@ func checkVolume(name string, in volumeRequest) error {
 // volume, so that a call repeated after a failure completes it.
 func (c csiAPI) putVolume(ctx context.Context, req *http.Request, body json.RawMessage) (any, error) {
 	name := req.PathValue("name")
-	var in volumeRequest
-	if err := json.Unmarshal(body, &in); err != nil {
-		return nil, badRequest("body: %v", err)
+	in, err := decodeBody[volumeRequest](body)
+	if err != nil {
+		return nil, err
 	}
 	if err := checkVolume(name, in); err != nil {
 		return nil, err

@@ -85,3 +85,52 @@ func TestReflinkOver(t *testing.T) {
 		t.Errorf("destination holds %q, want %q", got, want)
 	}
 }
+
+// TestReplaceFile checks that a file is replaced whole, readable by the
+// service only, and that a failure leaves neither a draft nor a change.
+func TestReplaceFile(t *testing.T) {
+	dir := t.TempDir()
+	path := filepath.Join(dir, "tasks.json")
+	for _, content := range []string{"first", "second"} {
+		if err := replaceFile(path, []byte(content)); err != nil {
+			t.Fatalf("replaceFile: %v", err)
+		}
+		got, err := os.ReadFile(path)
+		if err != nil || string(got) != content {
+			t.Fatalf("got %q, %v, want %q", got, err, content)
+		}
+	}
+	if info, err := os.Stat(path); err != nil || info.Mode().Perm() != 0o600 {
+		t.Errorf("mode %v, %v, want 0600", info.Mode(), err)
+	}
+	if err := replaceFile(filepath.Join(dir, "missing", "tasks.json"), []byte("x")); err == nil {
+		t.Error("a file was written in a directory that does not exist")
+	}
+	// A directory in the place of the file cannot be replaced by a file.
+	taken := filepath.Join(dir, "taken")
+	if err := os.MkdirAll(filepath.Join(taken, "inside"), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := replaceFile(taken, []byte("x")); err == nil {
+		t.Error("a directory that holds a file was replaced")
+	}
+	entries, err := os.ReadDir(dir)
+	if err != nil || len(entries) != 2 {
+		t.Errorf("the directory holds %d entries, %v, want the file and the directory, and no draft", len(entries), err)
+	}
+}
+
+// TestVolumeSpace checks the three readings of the space of a volume.
+func TestVolumeSpace(t *testing.T) {
+	dir := t.TempDir()
+	total, free, err := volumeSpace(dir)
+	if err != nil || total == 0 || free > total {
+		t.Fatalf("volumeSpace: %d total, %d free, %v", total, free, err)
+	}
+	if got, err := totalBytes(dir); err != nil || got != int64(total) {
+		t.Errorf("totalBytes: %d, %v, want %d", got, err, total)
+	}
+	if _, err := totalBytes(filepath.Join(dir, "missing")); err == nil {
+		t.Error("the size of the volume of a missing directory was read")
+	}
+}

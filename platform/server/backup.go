@@ -186,11 +186,8 @@ func (b *backups) saveTasks(tasks map[string]backupTask) error {
 	if err != nil {
 		return fmt.Errorf("encode the backup tasks: %w", err)
 	}
-	if err := os.WriteFile(path+".new", raw, 0o600); err != nil {
+	if err := replaceFile(path, raw); err != nil {
 		return fmt.Errorf("write the backup tasks: %w", err)
-	}
-	if err := os.Rename(path+".new", path); err != nil {
-		return fmt.Errorf("replace the backup tasks: %w", err)
 	}
 	return nil
 }
@@ -251,9 +248,9 @@ func newBackupID() (string, error) {
 
 // createTask answers POST /ext/backup-tasks.
 func (b *backups) createTask(_ context.Context, _ string, body json.RawMessage) (any, error) {
-	var in backupTask
-	if err := json.Unmarshal(body, &in); err != nil {
-		return nil, badRequest("body: %v", err)
+	in, err := decodeBody[backupTask](body)
+	if err != nil {
+		return nil, err
 	}
 	lunName, err := b.checkTask(in)
 	if err != nil {
@@ -304,9 +301,9 @@ func (b *backups) updateTask(_ context.Context, id string, body json.RawMessage)
 	if b.job != nil && b.job.task == id {
 		return nil, conflict("backup task %q is running: cancel it first", current.Name)
 	}
-	var in backupTask
-	if err := json.Unmarshal(body, &in); err != nil {
-		return nil, badRequest("body: %v", err)
+	in, err := decodeBody[backupTask](body)
+	if err != nil {
+		return nil, err
 	}
 	lunName, err := b.checkTask(in)
 	if err != nil {
@@ -385,25 +382,10 @@ func (b *backups) record(id string, run backupRun) {
 	}
 }
 
-// runDue starts the tasks whose schedule named an instant since they were
-// set, one at a time, until ctx is cancelled. An instant missed while the
-// service was stopped is caught up once.
-func (b *backups) runDue(ctx context.Context, every time.Duration) {
-	ticker := time.NewTicker(every)
-	defer ticker.Stop()
-	for {
-		select {
-		case <-ctx.Done():
-			return
-		case <-ticker.C:
-			if err := b.startDue(); err != nil {
-				log.Printf("ERROR scheduled backups: %v", err)
-			}
-		}
-	}
-}
-
 // startDue starts the first task that is due, when no copy is in progress.
+// The service calls it at each tick: the tasks whose schedule named an
+// instant since they were set run one at a time, and an instant missed while
+// the service was stopped is caught up once.
 // A task that cannot start keeps the failure as its last run: it is tried
 // again at the next instant of its schedule only.
 func (b *backups) startDue() error {

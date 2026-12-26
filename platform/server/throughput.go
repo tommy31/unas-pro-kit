@@ -7,7 +7,6 @@ import (
 	"fmt"
 	"io/fs"
 	"os"
-	"path/filepath"
 	"time"
 )
 
@@ -217,22 +216,8 @@ func saveHistory(path string, file historyFile) error {
 	if err != nil {
 		return fmt.Errorf("write the throughput history: %w", err)
 	}
-	draft, err := os.CreateTemp(filepath.Dir(path), filepath.Base(path)+".*")
-	if err != nil {
+	if err := replaceFile(path, raw); err != nil {
 		return fmt.Errorf("write the throughput history: %w", err)
-	}
-	_, err = draft.Write(raw)
-	if err == nil {
-		err = draft.Chmod(0o600)
-	}
-	if closed := draft.Close(); err == nil {
-		err = closed
-	}
-	if err == nil {
-		err = os.Rename(draft.Name(), path)
-	}
-	if err != nil {
-		return errors.Join(fmt.Errorf("write the throughput history: %w", err), os.Remove(draft.Name()))
 	}
 	return nil
 }

@@ -10,6 +10,7 @@ import (
 	"os"
 	"path/filepath"
 	"regexp"
+	"slices"
 	"strings"
 )
 
@@ -64,7 +65,7 @@ func toLUN(b backstore, targets []target, poolID string) lunJSON {
 		lun.DataSync = "disabled"
 	}
 	for _, t := range targets {
-		if !contains(t.Backstores, b.Name) {
+		if !slices.Contains(t.Backstores, b.Name) {
 			continue
 		}
 		lun.HostGroupIDs = append(lun.HostGroupIDs, hostGroupID(t.IQN))
@@ -98,9 +99,9 @@ type lunRequest struct {
 
 // createLUN answers POST /luns: an image file, then its LIO storage object.
 func (wr *writer) createLUN(ctx context.Context, _ string, body json.RawMessage) (any, error) {
-	var in lunRequest
-	if err := json.Unmarshal(body, &in); err != nil {
-		return nil, badRequest("body: %v", err)
+	in, err := decodeBody[lunRequest](body)
+	if err != nil {
+		return nil, err
 	}
 	size, err := wr.lunSize(in)
 	if err != nil {
@@ -188,7 +189,7 @@ func targetIQNs(ids []string, targets []target) ([]string, error) {
 				continue
 			}
 			found = true
-			if !contains(iqns, t.IQN) {
+			if !slices.Contains(iqns, t.IQN) {
 				iqns = append(iqns, t.IQN)
 			}
 		}
@@ -207,12 +208,7 @@ func (wr *writer) deleteLUN(ctx context.Context, id string, _ json.RawMessage) (
 	if err != nil {
 		return nil, err
 	}
-	var found *backstore
-	for i := range state.stores {
-		if state.stores[i].Serial == id {
-			found = &state.stores[i]
-		}
-	}
+	found := findSerial(state.stores, id)
 	if found == nil {
 		return nil, notFound("LUN")
 	}
@@ -220,7 +216,7 @@ func (wr *writer) deleteLUN(ctx context.Context, id string, _ json.RawMessage) (
 		return nil, conflict("the image of %q is outside %s: remove this LUN by hand", found.Name, wr.lunDir)
 	}
 	for _, t := range state.targets {
-		if hosts := activeHosts(t); contains(t.Backstores, found.Name) && len(hosts) > 0 {
+		if hosts := activeHosts(t); slices.Contains(t.Backstores, found.Name) && len(hosts) > 0 {
 			return nil, conflict("LUN %q is in use by %s: disconnect it first", found.Name, strings.Join(hosts, ", "))
 		}
 	}
@@ -269,33 +265,31 @@ type lunPatch struct {
 // updateLUN answers PATCH /luns/{id}: it changes the host groups that export
 // a LUN. Size, provisioning and sync are fixed when the LUN is created.
 func (wr *writer) updateLUN(ctx context.Context, id string, body json.RawMessage) (any, error) {
-	var in lunPatch
-	if err := json.Unmarshal(body, &in); err != nil {
-		return nil, badRequest("body: %v", err)
+	in, err := decodeBody[lunPatch](body)
+	if err != nil {
+		return nil, err
 	}
 	state, err := wr.state()
 	if err != nil {
 		return nil, err
 	}
-	for _, b := range state.stores {
-		if b.Serial != id {
-			continue
-		}
-		if err := checkFixedLUNFields(in, toLUN(b, state.targets, wr.read.poolID)); err != nil {
+	b := findSerial(state.stores, id)
+	if b == nil {
+		return nil, notFound("LUN")
+	}
+	if err := checkFixedLUNFields(in, toLUN(*b, state.targets, wr.read.poolID)); err != nil {
+		return nil, err
+	}
+	if in.HostGroupIDs != nil {
+		iqns, err := lunTargets(*in.HostGroupIDs, b.Name, state.targets)
+		if err != nil {
 			return nil, err
 		}
-		if in.HostGroupIDs != nil {
-			iqns, err := lunTargets(*in.HostGroupIDs, b.Name, state.targets)
-			if err != nil {
-				return nil, err
-			}
-			if err := wr.lio.apply(ctx, "update_lun", map[string]any{"name": b.Name, "targets": iqns}); err != nil {
-				return nil, err
-			}
+		if err := wr.lio.apply(ctx, "update_lun", map[string]any{"name": b.Name, "targets": iqns}); err != nil {
+			return nil, err
 		}
-		return wr.findLUN(b.Name)
 	}
-	return nil, notFound("LUN")
+	return wr.findLUN(b.Name)
 }
 
 // checkFixedLUNFields refuses a patch that changes what is set for good when
@@ -323,7 +317,7 @@ func lunTargets(ids []string, name string, targets []target) ([]string, error) {
 	}
 	for _, t := range targets {
 		hosts := activeHosts(t)
-		if contains(t.Backstores, name) && !contains(iqns, t.IQN) && len(hosts) > 0 {
+		if slices.Contains(t.Backstores, name) && !slices.Contains(iqns, t.IQN) && len(hosts) > 0 {
 			return nil, conflict("LUN %q is in use by %s: disconnect it first", name, strings.Join(hosts, ", "))
 		}
 	}

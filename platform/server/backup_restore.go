@@ -178,9 +178,9 @@ func (b *backups) copySource(in copyRestoreRequest) (copySource, error) {
 // its shared drive, with what describes it. It is refused while a backup or a
 // restore runs: one of them may be reading the copy or its folder.
 func (b *backups) deleteCopy(_ context.Context, _ string, body json.RawMessage) (any, error) {
-	var in copyRestoreRequest
-	if err := json.Unmarshal(body, &in); err != nil {
-		return nil, badRequest("body: %v", err)
+	in, err := decodeBody[copyRestoreRequest](body)
+	if err != nil {
+		return nil, err
 	}
 	folder, err := b.folder(in.Share, in.Folder)
 	if err != nil {
@@ -217,9 +217,9 @@ func (b *backups) deleteCopy(_ context.Context, _ string, body json.RawMessage) 
 // copy. The image is copied in the background and the answer does not wait
 // for it: the list of the tasks tells the progress and the result.
 func (b *backups) restoreCopy(_ context.Context, _ string, body json.RawMessage) (any, error) {
-	var in copyRestoreRequest
-	if err := json.Unmarshal(body, &in); err != nil {
-		return nil, badRequest("body: %v", err)
+	in, err := decodeBody[copyRestoreRequest](body)
+	if err != nil {
+		return nil, err
 	}
 	if !lunNamePattern.MatchString(in.Name) {
 		return nil, badRequest("name: 1 to 63 letters, digits, '_', '.' or '-', starting with a letter or digit")

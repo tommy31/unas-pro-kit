@@ -2,7 +2,7 @@
 // Source file of Drive: EditLunPanel (the dialog whose title is "iscsi.editLunPanel.removeLun.dialog.title").
 // Place: the text of the dialog, after what Drive says.
 // Adds: a warning that the snapshots of the LUN and their schedule are removed with it. The kit
-// removes them when Drive removes the LUN (DELETE /luns/<id>, server/write.go).
+// removes them when Drive removes the LUN (DELETE /luns/<id>, server/lun.go).
 // Drawn with: the alert of Drive, as Drive warns in this dialog about a LUN that is in use.
 kit.override("drive/iscsi/RemoveLunDialog", function (drive) {
   var React = drive.React;

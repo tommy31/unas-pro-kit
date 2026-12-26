@@ -10,6 +10,7 @@ import (
 	"os"
 	"path/filepath"
 	"regexp"
+	"slices"
 	"sort"
 	"strings"
 	"syscall"
@@ -121,19 +122,17 @@ func (a api) getSnapshots(w http.ResponseWriter, req *http.Request) {
 		internalError(w, "read backstores", err)
 		return
 	}
-	for _, b := range stores {
-		if b.Serial != req.PathValue("id") {
-			continue
-		}
-		list, err := listSnapshots(b)
-		if err != nil {
-			internalError(w, "list snapshots", err)
-			return
-		}
-		writeJSON(w, http.StatusOK, map[string][]snapshotJSON{"snapshots": list})
+	b := findSerial(stores, req.PathValue("id"))
+	if b == nil {
+		respondError(w, req, notFound("LUN"))
 		return
 	}
-	writeError(w, http.StatusNotFound, "ErrNotFound", "no LUN with this identifier")
+	list, err := listSnapshots(*b)
+	if err != nil {
+		internalError(w, "list snapshots", err)
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string][]snapshotJSON{"snapshots": list})
 }
 
 // slow gives a snapshot call the time it may need, beyond the write timeout
@@ -174,16 +173,14 @@ func (wr *writer) lunInDir(id string) (backstore, error) {
 	if err != nil {
 		return backstore{}, err
 	}
-	for _, b := range stores {
-		if b.Serial != id {
-			continue
-		}
-		if filepath.Dir(b.File) != filepath.Clean(wr.lunDir) {
-			return backstore{}, conflict("the image of %q is outside %s: it cannot be snapshotted", b.Name, wr.lunDir)
-		}
-		return b, nil
+	b := findSerial(stores, id)
+	if b == nil {
+		return backstore{}, notFound("LUN")
 	}
-	return backstore{}, notFound("LUN")
+	if filepath.Dir(b.File) != filepath.Clean(wr.lunDir) {
+		return backstore{}, conflict("the image of %q is outside %s: it cannot be snapshotted", b.Name, wr.lunDir)
+	}
+	return *b, nil
 }
 
 // checkRoom refuses a copy that shares its data with an image when the volume
@@ -368,9 +365,9 @@ func removeSnapshots(b backstore) (int, error) {
 // file system inside keeps the identifier of the original.
 func (wr *writer) restoreSnapshot(snap string) change {
 	return func(ctx context.Context, id string, body json.RawMessage) (any, error) {
-		var in restoreRequest
-		if err := json.Unmarshal(body, &in); err != nil {
-			return nil, badRequest("body: %v", err)
+		in, err := decodeBody[restoreRequest](body)
+		if err != nil {
+			return nil, err
 		}
 		if !lunNamePattern.MatchString(in.Name) {
 			return nil, badRequest("name: 1 to 63 letters, digits, '_', '.' or '-', starting with a letter or digit")
@@ -486,7 +483,7 @@ func (wr *writer) checkNoHost(name string) error {
 		return err
 	}
 	for _, t := range targets {
-		if hosts := activeHosts(t); contains(t.Backstores, name) && len(hosts) > 0 {
+		if hosts := activeHosts(t); slices.Contains(t.Backstores, name) && len(hosts) > 0 {
 			return conflict("LUN %q is in use by %s: unmount and disconnect it first", name, strings.Join(hosts, ", "))
 		}
 	}

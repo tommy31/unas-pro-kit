@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"errors"
 	"io"
 	"log"
 	"net"
@@ -188,5 +189,48 @@ func TestRunStopsOnCancel(t *testing.T) {
 		}
 	case <-time.After(10 * time.Second):
 		t.Fatal("run did not stop after cancel")
+	}
+}
+
+// TestAfterEachWaitsBeforeTheFirstRun checks that the work is not done at
+// once, that it then repeats, and that a failure that repeats is logged once.
+func TestAfterEachWaitsBeforeTheFirstRun(t *testing.T) {
+	logs := captureJournal(t)
+	stopped, cancelStopped := context.WithCancel(context.Background())
+	cancelStopped()
+	afterEach(stopped, time.Hour, "never", func() error { t.Error("work done after the stop"); return nil })
+
+	ctx, cancel := context.WithCancel(context.Background())
+	runs := 0
+	afterEach(ctx, time.Millisecond, "failing work", func() error {
+		if runs++; runs == 3 {
+			cancel()
+		}
+		return errors.New("still broken")
+	})
+	if runs != 3 {
+		t.Errorf("%d runs, want 3", runs)
+	}
+	if got := strings.Count(logs.String(), "ERROR failing work: still broken"); got != 1 {
+		t.Errorf("the failure is logged %d times, want once: %s", got, logs.String())
+	}
+}
+
+// TestDecodeBodyAndFindSerial checks the two readings every change shares.
+func TestDecodeBodyAndFindSerial(t *testing.T) {
+	in, err := decodeBody[lunPatch](json.RawMessage(`{"name":"db1"}`))
+	if err != nil || in.Name == nil || *in.Name != "db1" {
+		t.Errorf("decodeBody: %+v, %v", in, err)
+	}
+	var refused *refusal
+	if _, err := decodeBody[lunPatch](json.RawMessage(`{"name":`)); !errors.As(err, &refused) || refused.status != http.StatusBadRequest {
+		t.Errorf("broken JSON: got %v, want a 400", err)
+	}
+	stores := []backstore{{Name: "a", Serial: "1"}, {Name: "b", Serial: "2"}}
+	if b := findSerial(stores, "2"); b == nil || b.Name != "b" {
+		t.Errorf("findSerial: %+v, want b", b)
+	}
+	if b := findSerial(stores, "3"); b != nil {
+		t.Errorf("findSerial of an unknown identifier: %+v", b)
 	}
 }

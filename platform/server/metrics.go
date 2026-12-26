@@ -8,6 +8,7 @@ import (
 	"net/http"
 	"os"
 	"path/filepath"
+	"slices"
 	"sort"
 	"strconv"
 	"sync"
@@ -258,7 +259,7 @@ func (m *metrics) snapshotSpace(ctx context.Context) (map[string]uint64, error) 
 	dirs := []string{}
 	for i, b := range stores {
 		group[snapshotsOf(b)] = i
-		if dir := filepath.Dir(b.File); !contains(dirs, dir) {
+		if dir := filepath.Dir(b.File); !slices.Contains(dirs, dir) {
 			dirs = append(dirs, dir)
 		}
 	}

@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"log"
 	"net/http"
+	"slices"
 	"sync"
 	"time"
 )
@@ -86,7 +87,7 @@ func (wr *writer) handle(do change) http.HandlerFunc {
 // authorize accepts a change only from an allowed role with the CSRF token of its session.
 func (wr *writer) authorize(req *http.Request) error {
 	role := req.Header.Get("X-UserRole")
-	if !contains(wr.roles, role) {
+	if !slices.Contains(wr.roles, role) {
 		return &refusal{http.StatusForbidden, "ErrForbidden", fmt.Sprintf("role %.40q may not change the iSCSI configuration", role)}
 	}
 	expected, provided := req.Header.Get("X-Expected-Csrf-Token"), req.Header.Get("X-Provided-Csrf-Token")

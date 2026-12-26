@@ -9,6 +9,7 @@ import (
 	"net"
 	"net/http"
 	"regexp"
+	"slices"
 	"sort"
 	"strings"
 )
@@ -163,9 +164,9 @@ func activeHosts(t target) []string {
 
 // createHostGroup answers POST /host-groups: one LIO target with its hosts and LUNs.
 func (wr *writer) createHostGroup(ctx context.Context, _ string, body json.RawMessage) (any, error) {
-	var in hostGroupRequest
-	if err := json.Unmarshal(body, &in); err != nil {
-		return nil, badRequest("body: %v", err)
+	in, err := decodeBody[hostGroupRequest](body)
+	if err != nil {
+		return nil, err
 	}
 	state, err := wr.state()
 	if err != nil {
@@ -245,7 +246,7 @@ func initiatorParams(targetIQN string, allowed []initiatorJSON) ([]map[string]st
 		if seen[i.IQN] {
 			return nil, badRequest("host IQN %s is used twice", i.IQN)
 		}
-		if !contains(initiatorSystems, i.OS) {
+		if !slices.Contains(initiatorSystems, i.OS) {
 			return nil, badRequest("unknown operating system %.40q", i.OS)
 		}
 		seen[i.IQN] = true
@@ -264,7 +265,7 @@ func backstoreNames(ids []string, stores []backstore) ([]string, error) {
 				continue
 			}
 			found = true
-			if !contains(names, b.Name) {
+			if !slices.Contains(names, b.Name) {
 				names = append(names, b.Name)
 			}
 		}
@@ -328,9 +329,9 @@ type hostGroupPatch struct {
 // updateHostGroup answers PATCH /host-groups/{id}: it changes the name, the
 // hosts, the LUNs or the switch of one target.
 func (wr *writer) updateHostGroup(ctx context.Context, id string, body json.RawMessage) (any, error) {
-	var in hostGroupPatch
-	if err := json.Unmarshal(body, &in); err != nil {
-		return nil, badRequest("body: %v", err)
+	in, err := decodeBody[hostGroupPatch](body)
+	if err != nil {
+		return nil, err
 	}
 	state, err := wr.state()
 	if err != nil {
@@ -413,7 +414,7 @@ func addMembership(params map[string]any, in hostGroupPatch, t target, stores []
 			return err
 		}
 		for _, name := range t.Backstores {
-			if !contains(names, name) && len(active) > 0 {
+			if !slices.Contains(names, name) && len(active) > 0 {
 				return conflict("LUN %q is in use by %s: disconnect it first", name, strings.Join(active, ", "))
 			}
 		}

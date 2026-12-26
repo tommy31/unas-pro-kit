@@ -11,6 +11,7 @@ import (
 	"os"
 	"path/filepath"
 	"regexp"
+	"slices"
 	"strings"
 	"time"
 )
@@ -271,7 +272,7 @@ func (h *health) noteChanges() {
 	}
 	raw, err := json.Marshal(now)
 	if err == nil {
-		err = os.WriteFile(h.paths.seen, raw, 0o600)
+		err = replaceFile(h.paths.seen, raw)
 	}
 	if err != nil {
 		h.changed = append(h.changed, "the versions are not kept: "+err.Error())
@@ -283,10 +284,10 @@ func (h *health) noteChanges() {
 func (h health) versions() healthCheck {
 	now := h.installed()
 	notes := append([]string{}, h.changed...)
-	if !contains(testedFirmware, now["firmware"]) {
+	if !slices.Contains(testedFirmware, now["firmware"]) {
 		notes = append(notes, "UniFi OS "+now["firmware"]+" was not tried with this kit")
 	}
-	if !contains(testedDrive, now["drive"]) {
+	if !slices.Contains(testedDrive, now["drive"]) {
 		notes = append(notes, "Drive "+now["drive"]+" was not tried with this kit")
 	}
 	detail := "UniFi OS " + now["firmware"] + ", Drive " + now["drive"]
