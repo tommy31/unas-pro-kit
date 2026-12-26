@@ -20,6 +20,7 @@ import (
 	"testing"
 	"time"
 	"unas-kitd/internal/lio"
+	"unas-kitd/internal/testkit"
 	"unas-kitd/internal/web"
 )
 
@@ -230,7 +231,7 @@ type s3Bench struct {
 	fake    *fakeS3
 	cfg     s3Config
 	api     *httptest.Server
-	journal *journal
+	journal *testkit.Journal
 }
 
 // writeFile writes one file of a test setup.
@@ -242,13 +243,13 @@ func writeFile(t *testing.T, path, content string) {
 }
 
 // startAPI starts the service with the S3 page for the given setup; without roles it is read-only.
-func startAPI(t *testing.T, cfg s3Config, roles []string) (*httptest.Server, *journal) {
+func startAPI(t *testing.T, cfg s3Config, roles []string) (*httptest.Server, *testkit.Journal) {
 	t.Helper()
-	logged := captureJournal(t)
-	read := api{readRoles: []string{"owner"}, lio: lio.Reader{Root: fakeLIO(t)}, poolID: testPool, nics: oneNIC, s3: cfg}
+	logged := testkit.CaptureJournal(t)
+	read := api{readRoles: []string{"owner"}, lio: lio.Reader{Root: testkit.FakeLIO(t)}, poolID: testkit.Pool, nics: oneNIC, s3: cfg}
 	var wr *writer
 	if roles != nil {
-		wr = &writer{read: read, lio: &fakeChanger{t: t}, now: fixedNow, lunDir: t.TempDir(), roles: roles, checkDir: func(string) error { return nil }}
+		wr = &writer{read: read, lio: &fakeChanger{t: t}, now: testkit.FixedNow, lunDir: t.TempDir(), roles: roles, checkDir: func(string) error { return nil }}
 	}
 	srv := httptest.NewServer(newServer("127.0.0.1:0", read, wr).Handler)
 	t.Cleanup(srv.Close)
@@ -266,7 +267,7 @@ func newS3Bench(t *testing.T) s3Bench {
 	t.Cleanup(s3.Close)
 	dir := t.TempDir()
 	port := s3.Listener.Addr().(*net.TCPAddr).Port
-	writeFile(t, filepath.Join(dir, "settings.env"), fmt.Sprintf("POOL_UUID=%s\nS3_SHARE=S3\nS3_PORT=%d\nS3_HOSTS=127.0.0.1,nas.example.lan\n", testPool, port))
+	writeFile(t, filepath.Join(dir, "settings.env"), fmt.Sprintf("POOL_UUID=%s\nS3_SHARE=S3\nS3_PORT=%d\nS3_HOSTS=127.0.0.1,nas.example.lan\n", testkit.Pool, port))
 	writeFile(t, filepath.Join(dir, "tls.crt"), string(pem.EncodeToMemory(&pem.Block{Type: "CERTIFICATE", Bytes: s3.Certificate().Raw})))
 	writeFile(t, filepath.Join(dir, "auth.env"), fmt.Sprintf("RCLONE_AUTH_KEY='\"%s,%s\",\"%s,%s\"'\n", testKeyID, testSecret, otherKeyID, strings.Repeat("f", 40)))
 	bench := s3Bench{fake: fake, cfg: s3Config{settings: filepath.Join(dir, "settings.env"), dir: dir}}
@@ -281,7 +282,7 @@ func (b s3Bench) call(t *testing.T, method, path string, body io.Reader, headers
 	if err != nil {
 		t.Fatal(err)
 	}
-	all := map[string]string{"X-UserId": testUser, "X-UserRole": "owner", "X-Expected-Csrf-Token": csrfToken, "X-Provided-Csrf-Token": csrfToken}
+	all := map[string]string{"X-UserId": testkit.User, "X-UserRole": "owner", "X-Expected-Csrf-Token": csrfToken, "X-Provided-Csrf-Token": csrfToken}
 	for name, value := range headers {
 		all[name] = value
 	}
@@ -347,7 +348,7 @@ func TestStatusSaysWhatTheServerIsDoing(t *testing.T) {
 	writeFile(t, b.cfg.settings, "S3_SHARE=S3\nS3_PORT=9000\nS3_HOSTS=bad host\n")
 	b.expect(t, http.MethodGet, "status", "", http.StatusOK, `"state":"error"`, "malformed")
 	b.expect(t, http.MethodGet, "buckets", "", http.StatusInternalServerError, "ErrInternal")
-	writeFile(t, b.cfg.settings, "POOL_UUID="+testPool+"\n")
+	writeFile(t, b.cfg.settings, "POOL_UUID="+testkit.Pool+"\n")
 	b.expect(t, http.MethodGet, "status", "", http.StatusOK, `"state":"not_configured"`, `"endpoints":[]`)
 	b.expect(t, http.MethodPost, "buckets", `{"name":"new-bucket"}`, http.StatusServiceUnavailable, "ErrS3NotInstalled")
 }
@@ -412,7 +413,7 @@ func TestOnlyAnAllowedRoleUsesThePage(t *testing.T) {
 			}
 		}
 	}
-	if len(b.fake.calls) != 0 || b.journal.applied() != 0 {
+	if len(b.fake.calls) != 0 || b.journal.Applied() != 0 {
 		t.Errorf("refused calls reached the S3 server %v or were logged as applied %q", b.fake.calls, b.journal.String())
 	}
 }
@@ -421,7 +422,7 @@ func TestAReadOnlyServiceHasNoS3Page(t *testing.T) {
 	b := newS3Bench(t)
 	srv, _ := startAPI(t, b.cfg, nil)
 	for _, path := range []string{"status", "buckets", "buckets/photos/object?key=readme.txt"} {
-		status, got := do(t, srv, http.MethodGet, web.APIPrefix+s3Path+path, "", testUser)
+		status, got := do(t, srv, http.MethodGet, web.APIPrefix+s3Path+path, "", testkit.User)
 		if status != http.StatusNotImplemented || errCode(t, got) != "ErrNotImplemented" {
 			t.Errorf("GET %s: got %d %s, want 501", path, status, got)
 		}
@@ -450,7 +451,7 @@ func TestBucketsAreListedAndCreated(t *testing.T) {
 	}
 	// The journal names the one bucket creation that was applied, with its user, and never holds the secret.
 	logged := b.journal.String()
-	if b.journal.applied() != 1 || !strings.Contains(logged, `buckets query="" user="`+testUser+`"`) || strings.Contains(logged, testSecret) {
+	if b.journal.Applied() != 1 || !strings.Contains(logged, `buckets query="" user="`+testkit.User+`"`) || strings.Contains(logged, testSecret) {
 		t.Errorf("journal: %s", logged)
 	}
 }
@@ -566,7 +567,7 @@ func TestAnObjectIsDeleted(t *testing.T) {
 	}
 	b.expect(t, http.MethodDelete, "buckets/missing/object?key=a", "", http.StatusNotFound, "ErrNotFound")
 	logged := b.journal.String()
-	if !strings.Contains(logged, `buckets/photos/object query="key=`+url.QueryEscape("2026/b c+d.jpg")+`" user="`+testUser+`"`) {
+	if !strings.Contains(logged, `buckets/photos/object query="key=`+url.QueryEscape("2026/b c+d.jpg")+`" user="`+testkit.User+`"`) {
 		t.Errorf("journal: %s", logged)
 	}
 }
@@ -607,7 +608,7 @@ func TestABucketIsDeletedWithItsObjects(t *testing.T) {
 	if _, found := b.fake.buckets["backup"]; !found {
 		t.Error("the bucket that could not be deleted is gone")
 	}
-	if !strings.Contains(b.journal.String(), `buckets/photos query="expect=4" user="`+testUser+`"`) {
+	if !strings.Contains(b.journal.String(), `buckets/photos query="expect=4" user="`+testkit.User+`"`) {
 		t.Errorf("journal: %s", b.journal.String())
 	}
 }

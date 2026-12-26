@@ -6,6 +6,7 @@ import (
 	"path/filepath"
 	"syscall"
 	"testing"
+	"unas-kitd/internal/testkit"
 )
 
 // TestCreateImageThick checks that a thick image has all its blocks allocated.
@@ -43,20 +44,20 @@ func TestCheckLUNDirRefusesUnusableDirectories(t *testing.T) {
 func TestReflinkCopy(t *testing.T) {
 	dir := t.TempDir()
 	src, dst := filepath.Join(dir, "src.img"), filepath.Join(dir, "dst.img")
-	put(t, src, "content")
+	testkit.Put(t, src, "content")
 	if err := reflinkCopy(filepath.Join(dir, "missing.img"), dst); !errors.Is(err, os.ErrNotExist) {
 		t.Errorf("missing source: got %v, want not exist", err)
 	}
 	if err := reflinkCopy(src, src); !errors.Is(err, os.ErrExist) {
 		t.Errorf("existing destination: got %v, want exist", err)
 	}
-	if got := readStart(t, src, 7); got != "content" {
+	if got := testkit.ReadStart(t, src, 7); got != "content" {
 		t.Errorf("refused copy changed its destination: %q", got)
 	}
 	err := reflinkCopy(src, dst)
 	_, statErr := os.Stat(dst)
 	switch {
-	case err == nil && readStart(t, dst, 7) != "content":
+	case err == nil && testkit.ReadStart(t, dst, 7) != "content":
 		t.Error("copy differs from its source")
 	case err != nil && !errors.Is(statErr, os.ErrNotExist):
 		t.Errorf("failed copy (%v) left a file behind: %v", err, statErr)
@@ -69,11 +70,11 @@ func TestReflinkCopy(t *testing.T) {
 func TestReflinkOver(t *testing.T) {
 	dir := t.TempDir()
 	src, dst := filepath.Join(dir, "src.img"), filepath.Join(dir, "dst.img")
-	put(t, src, "content")
+	testkit.Put(t, src, "content")
 	if err := reflinkOver(src, dst); !errors.Is(err, os.ErrNotExist) {
 		t.Errorf("missing destination: got %v, want not exist", err)
 	}
-	put(t, dst, "present")
+	testkit.Put(t, dst, "present")
 	if err := reflinkOver(filepath.Join(dir, "missing.img"), dst); !errors.Is(err, os.ErrNotExist) {
 		t.Errorf("missing source: got %v, want not exist", err)
 	}
@@ -81,7 +82,7 @@ func TestReflinkOver(t *testing.T) {
 	if err := reflinkOver(src, dst); err != nil {
 		want = "present"
 	}
-	if got := readStart(t, dst, 7); got != want {
+	if got := testkit.ReadStart(t, dst, 7); got != want {
 		t.Errorf("destination holds %q, want %q", got, want)
 	}
 }

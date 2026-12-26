@@ -1,4 +1,4 @@
-package main
+package lio_test
 
 import (
 	"context"

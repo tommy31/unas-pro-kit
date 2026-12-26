@@ -12,13 +12,14 @@ import (
 	"strings"
 	"testing"
 	"unas-kitd/internal/lio"
+	"unas-kitd/internal/testkit"
 	"unas-kitd/internal/web"
 )
 
 const (
 	csrfToken   = "csrf-abc"
-	lunBody     = `{"name":"db1","storagePoolId":"` + testPool + `","quota":1,"provisionType":"thin","dataSync":"disabled","recordSize":"64K","compressionLevel":"default","hostGroupIds":[]}`
-	groupBody   = `{"name":"Lab","targetIqn":"iqn.2026-12.lan.unas:lab","lunIds":["` + testSerial + `"],"interfaces":[{"interfaceName":"enp0s2"}],"hostInitiators":[{"iqn":"iqn.2026-12.lan.lab:h1","os":"linux"}],"enabled":true}`
+	lunBody     = `{"name":"db1","storagePoolId":"` + testkit.Pool + `","quota":1,"provisionType":"thin","dataSync":"disabled","recordSize":"64K","compressionLevel":"default","hostGroupIds":[]}`
+	groupBody   = `{"name":"Lab","targetIqn":"iqn.2026-12.lan.unas:lab","lunIds":["` + testkit.Serial + `"],"interfaces":[{"interfaceName":"enp0s2"}],"hostInitiators":[{"iqn":"iqn.2026-12.lan.lab:h1","os":"linux"}],"enabled":true}`
 	groupTarget = "iqn.2026-12.lan.unas:lab"
 )
 
@@ -43,12 +44,12 @@ func (f *fakeChanger) Apply(_ context.Context, op string, params map[string]any)
 	case "create_lun":
 		name := params["name"].(string)
 		store := filepath.Join(f.root, "core", "fileio_9", name)
-		put(f.t, filepath.Join(store, "udev_path"), params["file"].(string))
-		put(f.t, filepath.Join(store, "wwn", "vpd_unit_serial"), lio.SerialPrefix+"serial-"+name)
-		put(f.t, filepath.Join(store, "attrib", "emulate_write_cache"), "1")
+		testkit.Put(f.t, filepath.Join(store, "udev_path"), params["file"].(string))
+		testkit.Put(f.t, filepath.Join(store, "wwn", "vpd_unit_serial"), lio.SerialPrefix+"serial-"+name)
+		testkit.Put(f.t, filepath.Join(store, "attrib", "emulate_write_cache"), "1")
 		for _, iqn := range params["targets"].([]string) {
 			link := filepath.Join(f.root, "iscsi", iqn, lio.PortalGroup, "lun", "lun_"+name, name)
-			put(f.t, filepath.Join(filepath.Dir(link), "alua_tg_pt_gp"), "")
+			testkit.Put(f.t, filepath.Join(filepath.Dir(link), "alua_tg_pt_gp"), "")
 			if err := os.Symlink("../../../../../../target/core/fileio_9/"+name, link); err != nil {
 				f.t.Fatal(err)
 			}
@@ -57,10 +58,10 @@ func (f *fakeChanger) Apply(_ context.Context, op string, params map[string]any)
 		os.RemoveAll(filepath.Join(f.root, "core", "fileio_9", params["name"].(string)))
 	case "create_target":
 		tpg := filepath.Join(f.root, "iscsi", params["iqn"].(string), lio.PortalGroup)
-		put(f.t, filepath.Join(tpg, "enable"), "1")
-		put(f.t, filepath.Join(tpg, "param", "TargetAlias"), params["alias"].(string))
-		put(f.t, filepath.Join(tpg, "attrib", "authentication"), "0")
-		put(f.t, filepath.Join(tpg, "auth", "userid"), lio.UnsetAuth)
+		testkit.Put(f.t, filepath.Join(tpg, "enable"), "1")
+		testkit.Put(f.t, filepath.Join(tpg, "param", "TargetAlias"), params["alias"].(string))
+		testkit.Put(f.t, filepath.Join(tpg, "attrib", "authentication"), "0")
+		testkit.Put(f.t, filepath.Join(tpg, "auth", "userid"), lio.UnsetAuth)
 		for _, dir := range []string{"acls", filepath.Join("np", "0.0.0.0:3260")} {
 			if err := os.MkdirAll(filepath.Join(tpg, dir), 0o755); err != nil {
 				f.t.Fatal(err)
@@ -86,18 +87,18 @@ type writeSetup struct {
 	srv     *httptest.Server
 	lio     *fakeChanger
 	lunDir  string
-	journal *journal
+	journal *testkit.Journal
 	wr      *writer
 }
 
 // newWriteSetup starts a service that accepts changes from the owner role.
 func newWriteSetup(t *testing.T) writeSetup {
 	t.Helper()
-	root := fakeLIO(t)
-	s := writeSetup{lio: &fakeChanger{t: t, root: root}, lunDir: t.TempDir(), journal: captureJournal(t)}
-	read := api{readRoles: []string{"owner"}, lio: lio.Reader{Root: root}, poolID: testPool, nics: oneNIC, extents: fileExtents}
+	root := testkit.FakeLIO(t)
+	s := writeSetup{lio: &fakeChanger{t: t, root: root}, lunDir: t.TempDir(), journal: testkit.CaptureJournal(t)}
+	read := api{readRoles: []string{"owner"}, lio: lio.Reader{Root: root}, poolID: testkit.Pool, nics: oneNIC, extents: fileExtents}
 	s.wr = &writer{
-		read: read, lio: s.lio, now: fixedNow, lunDir: s.lunDir, roles: []string{"owner"},
+		read: read, lio: s.lio, now: testkit.FixedNow, lunDir: s.lunDir, roles: []string{"owner"},
 		checkDir: func(string) error { return nil }, clone: copyStart, overwrite: copyOver, free: freeBytes, capacity: totalBytes,
 	}
 	s.srv = httptest.NewServer(newServer("127.0.0.1:0", read, s.wr).Handler)
@@ -112,7 +113,7 @@ func (s writeSetup) send(t *testing.T, method, path, body string, headers map[st
 	if err != nil {
 		t.Fatal(err)
 	}
-	all := map[string]string{"X-UserId": testUser, "X-UserRole": "owner", "X-Expected-Csrf-Token": csrfToken, "X-Provided-Csrf-Token": csrfToken}
+	all := map[string]string{"X-UserId": testkit.User, "X-UserRole": "owner", "X-Expected-Csrf-Token": csrfToken, "X-Provided-Csrf-Token": csrfToken}
 	for key, value := range headers {
 		all[key] = value
 	}
@@ -149,9 +150,9 @@ func (s writeSetup) images(t *testing.T) []string {
 func TestFailuresAreNotHidden(t *testing.T) {
 	cases := []struct{ name, method, path, body, fail string }{
 		{"target refused", http.MethodPost, "host-groups", groupBody, "create_target"},
-		{"target removal refused", http.MethodDelete, "host-groups/" + hostGroupID(testTarget), "", "delete_target"},
-		{"target change refused", http.MethodPatch, "host-groups/" + hostGroupID(testTarget), `{"enabled":false}`, "update_target"},
-		{"LUN change refused", http.MethodPatch, "luns/" + testSerial, `{"hostGroupIds":[]}`, "update_lun"},
+		{"target removal refused", http.MethodDelete, "host-groups/" + hostGroupID(testkit.Target), "", "delete_target"},
+		{"target change refused", http.MethodPatch, "host-groups/" + hostGroupID(testkit.Target), `{"enabled":false}`, "update_target"},
+		{"LUN change refused", http.MethodPatch, "luns/" + testkit.Serial, `{"hostGroupIds":[]}`, "update_lun"},
 	}
 	for _, c := range cases {
 		s := newWriteSetup(t)
@@ -218,7 +219,7 @@ func (f *fakeChanger) setExport(iqn, name string, wanted bool) {
 		os.RemoveAll(dir)
 	case !exported && wanted:
 		link := filepath.Join(f.root, "iscsi", iqn, lio.PortalGroup, "lun", "lun_"+name, name)
-		put(f.t, filepath.Join(filepath.Dir(link), "alua_tg_pt_gp"), "")
+		testkit.Put(f.t, filepath.Join(filepath.Dir(link), "alua_tg_pt_gp"), "")
 		if err := os.Symlink(f.storeLink(name), link); err != nil {
 			f.t.Fatal(err)
 		}
@@ -231,10 +232,10 @@ func (f *fakeChanger) updateTarget(params map[string]any) {
 	iqn := params["iqn"].(string)
 	tpg := filepath.Join(f.root, "iscsi", iqn, lio.PortalGroup)
 	if alias, ok := params["alias"].(string); ok {
-		put(f.t, filepath.Join(tpg, "param", "TargetAlias"), alias)
+		testkit.Put(f.t, filepath.Join(tpg, "param", "TargetAlias"), alias)
 	}
 	if enabled, ok := params["enabled"].(bool); ok {
-		put(f.t, filepath.Join(tpg, "enable"), map[bool]string{true: "1", false: "0"}[enabled])
+		testkit.Put(f.t, filepath.Join(tpg, "enable"), map[bool]string{true: "1", false: "0"}[enabled])
 	}
 	if hosts, ok := params["initiators"].([]map[string]string); ok {
 		f.setHosts(filepath.Join(tpg, "acls"), hosts)
@@ -262,10 +263,10 @@ func (f *fakeChanger) setHosts(acls string, hosts []map[string]string) {
 		}
 	}
 	for _, host := range hosts {
-		put(f.t, filepath.Join(acls, host["iqn"], "tag"), host["tag"])
+		testkit.Put(f.t, filepath.Join(acls, host["iqn"], "tag"), host["tag"])
 		info := filepath.Join(acls, host["iqn"], "info")
 		if _, err := os.Stat(info); err != nil {
-			put(f.t, info, lio.NoSessionPrefix+" for Initiator Endpoint: "+host["iqn"])
+			testkit.Put(f.t, info, lio.NoSessionPrefix+" for Initiator Endpoint: "+host["iqn"])
 		}
 	}
 }
@@ -287,5 +288,5 @@ func (f *fakeChanger) updateLUN(params map[string]any) {
 // connect marks the test host as having a session open on the test target.
 func (s writeSetup) connect(t *testing.T) {
 	t.Helper()
-	put(t, filepath.Join(s.lio.root, "iscsi", testTarget, lio.PortalGroup, "acls", testHost, "info"), "InitiatorName: "+testHost)
+	testkit.Put(t, filepath.Join(s.lio.root, "iscsi", testkit.Target, lio.PortalGroup, "acls", testkit.Host, "info"), "InitiatorName: "+testkit.Host)
 }

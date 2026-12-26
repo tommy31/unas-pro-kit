@@ -14,6 +14,7 @@ import (
 	"syscall"
 	"testing"
 	"unas-kitd/internal/lio"
+	"unas-kitd/internal/testkit"
 	"unas-kitd/internal/web"
 )
 
@@ -93,7 +94,7 @@ func TestFileExtents(t *testing.T) {
 	if err := os.WriteFile(full, bytes.Repeat([]byte("x"), 1<<20), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	writeStart(t, full, "synced")
+	testkit.WriteStart(t, full, "synced")
 	found, err := fileExtents(context.Background(), full)
 	var errno syscall.Errno
 	switch {
@@ -123,16 +124,16 @@ func TestFileExtents(t *testing.T) {
 // extents of each file are given by place.
 func usageServer(t *testing.T, place func(ctx context.Context, name string) ([]extent, error)) *httptest.Server {
 	t.Helper()
-	root := fakeLIO(t)
+	root := testkit.FakeLIO(t)
 	image, err := lio.ReadTrimmed(filepath.Join(root, "core", "fileio_0", "vm1", "udev_path"))
 	if err != nil {
 		t.Fatal(err)
 	}
 	dir := filepath.Dir(image)
 	for _, name := range []string{"other.img", snapshotDir + "/vm1/20261224T100000Z.img", snapshotDir + "/vm1/20261224T110000Z-auto.img", snapshotDir + "/db9/20261224T100000Z.img"} {
-		put(t, filepath.Join(dir, name), "data")
+		testkit.Put(t, filepath.Join(dir, name), "data")
 	}
-	a := api{readRoles: []string{"owner"}, lio: lio.Reader{Root: root}, poolID: testPool, nics: oneNIC, extents: func(ctx context.Context, path string) ([]extent, error) {
+	a := api{readRoles: []string{"owner"}, lio: lio.Reader{Root: root}, poolID: testkit.Pool, nics: oneNIC, extents: func(ctx context.Context, path string) ([]extent, error) {
 		rel, err := filepath.Rel(dir, path)
 		if err != nil {
 			return nil, err
@@ -156,12 +157,12 @@ func TestSnapshotUsage(t *testing.T) {
 		snapshotDir + "/db9/20261224T100000Z.img":      {{7000, 5, 5}, {8000, 40, 5}},
 	}
 	srv := usageServer(t, func(_ context.Context, name string) ([]extent, error) { return places[name], nil })
-	status, answer := do(t, srv, http.MethodGet, web.APIPrefix+"ext/luns/"+testSerial+"/snapshot-usage", "", testUser)
+	status, answer := do(t, srv, http.MethodGet, web.APIPrefix+"ext/luns/"+testkit.Serial+"/snapshot-usage", "", testkit.User)
 	want := `{"snapshotBytes":80,"snapshots":[{"id":"20261224T100000Z","heldBytes":150,"ownBytes":0},{"id":"20261224T110000Z-auto","heldBytes":110,"ownBytes":30}],"volumeBytes":`
 	if status != http.StatusOK || !strings.HasPrefix(answer, want) || !strings.Contains(answer, `"freeBytes":`) {
 		t.Errorf("got %d %s, want 200 starting with %s", status, answer, want)
 	}
-	if status, _ := do(t, srv, http.MethodGet, web.APIPrefix+"ext/luns/nope/snapshot-usage", "", testUser); status != http.StatusNotFound {
+	if status, _ := do(t, srv, http.MethodGet, web.APIPrefix+"ext/luns/nope/snapshot-usage", "", testkit.User); status != http.StatusNotFound {
 		t.Errorf("unknown LUN: got %d, want 404", status)
 	}
 }
@@ -169,22 +170,22 @@ func TestSnapshotUsage(t *testing.T) {
 // TestSnapshotUsageFailures checks a measure that takes too long, one that
 // cannot read an image, a file deleted while it runs, and too many extents.
 func TestSnapshotUsageFailures(t *testing.T) {
-	path := web.APIPrefix + "ext/luns/" + testSerial + "/snapshot-usage"
+	path := web.APIPrefix + "ext/luns/" + testkit.Serial + "/snapshot-usage"
 	slowVolume := usageServer(t, func(context.Context, string) ([]extent, error) { return nil, context.DeadlineExceeded })
-	if status, answer := do(t, slowVolume, http.MethodGet, path, "", testUser); status != http.StatusServiceUnavailable || !strings.Contains(answer, "took more than") {
+	if status, answer := do(t, slowVolume, http.MethodGet, path, "", testkit.User); status != http.StatusServiceUnavailable || !strings.Contains(answer, "took more than") {
 		t.Errorf("too long: got %d %s, want 503", status, answer)
 	}
 	broken := usageServer(t, func(context.Context, string) ([]extent, error) { return nil, syscall.EIO })
-	if status, _ := do(t, broken, http.MethodGet, path, "", testUser); status != http.StatusInternalServerError {
+	if status, _ := do(t, broken, http.MethodGet, path, "", testkit.User); status != http.StatusInternalServerError {
 		t.Errorf("unreadable image: got %d, want 500", status)
 	}
 	vanishing := usageServer(t, func(context.Context, string) ([]extent, error) { return nil, os.ErrNotExist })
-	if status, answer := do(t, vanishing, http.MethodGet, path, "", testUser); status != http.StatusOK || !strings.Contains(answer, `"snapshotBytes":0`) {
+	if status, answer := do(t, vanishing, http.MethodGet, path, "", testkit.User); status != http.StatusOK || !strings.Contains(answer, `"snapshotBytes":0`) {
 		t.Errorf("files deleted meanwhile: got %d %s, want 200 with nothing held", status, answer)
 	}
 	huge := make([]extent, maxMeasuredExtents+1)
 	extents := usageServer(t, func(context.Context, string) ([]extent, error) { return huge, nil })
-	if status, answer := do(t, extents, http.MethodGet, path, "", testUser); status != http.StatusServiceUnavailable || !strings.Contains(answer, "too many extents") {
+	if status, answer := do(t, extents, http.MethodGet, path, "", testkit.User); status != http.StatusServiceUnavailable || !strings.Contains(answer, "too many extents") {
 		t.Errorf("too many extents: got %d %s, want 503", status, answer)
 	}
 }

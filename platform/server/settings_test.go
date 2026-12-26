@@ -6,6 +6,7 @@ import (
 	"path/filepath"
 	"testing"
 	"time"
+	"unas-kitd/internal/testkit"
 	"unas-kitd/internal/web"
 )
 
@@ -14,7 +15,7 @@ func validSettings(t *testing.T) settings {
 	t.Helper()
 	return settings{
 		addr:     "127.0.0.1:0",
-		configfs: fakeLIO(t), poolID: testPool, readRoles: "owner",
+		configfs: testkit.FakeLIO(t), poolID: testkit.Pool, readRoles: "owner",
 	}
 }
 
@@ -33,7 +34,7 @@ func TestLoopbackAddr(t *testing.T) {
 
 // TestRefusesRolesThatMayNotRead checks that only a reader role gets an answer, and that a refused call changes nothing.
 func TestRefusesRolesThatMayNotRead(t *testing.T) {
-	srv, logged := testServer(t, fakeLIO(t), oneNIC)
+	srv, logged := testServer(t, testkit.FakeLIO(t), oneNIC)
 	paths := []string{"luns", "host-groups", "host-groups/unknown/chap", "luns/unknown/snapshots", "not-a-route"}
 	for _, role := range []string{"viewer", "admin", ""} {
 		for _, path := range paths {
@@ -53,7 +54,7 @@ func TestRefusesRolesThatMayNotRead(t *testing.T) {
 			}
 		}
 	}
-	if logged.applied() != 0 {
+	if logged.Applied() != 0 {
 		t.Errorf("refused calls were applied: %s", logged)
 	}
 	if status, _ := do(t, srv, http.MethodGet, web.APIPrefix+"luns", "", "user-1"); status != http.StatusOK {
@@ -64,7 +65,7 @@ func TestRefusesRolesThatMayNotRead(t *testing.T) {
 // TestRunRejectsBadSettings checks every setting the service refuses to start with.
 func TestRunRejectsBadSettings(t *testing.T) {
 	file := filepath.Join(t.TempDir(), "plain-file")
-	put(t, file, "x")
+	testkit.Put(t, file, "x")
 	cases := map[string]func(s *settings){
 		"not loopback":            func(s *settings) { s.addr = "0.0.0.0:16090" },
 		"no reader role":          func(s *settings) { s.readRoles = "" },
@@ -85,7 +86,7 @@ func TestRunRejectsBadSettings(t *testing.T) {
 // TestRunWithWritesChecksItsSettings checks the settings needed once writes are enabled.
 func TestRunWithWritesChecksItsSettings(t *testing.T) {
 	file := filepath.Join(t.TempDir(), "lio_apply.py")
-	put(t, file, "")
+	testkit.Put(t, file, "")
 	base := validSettings(t)
 	base.writeRoles, base.lunDir, base.helper = "owner", t.TempDir(), file
 	for name, breakSettings := range map[string]func(s *settings){

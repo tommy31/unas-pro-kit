@@ -11,15 +11,16 @@ import (
 	"syscall"
 	"testing"
 	"unas-kitd/internal/lio"
+	"unas-kitd/internal/testkit"
 )
 
 // TestListLUNs checks the document the Drive UI receives for the LUN table.
 func TestListLUNs(t *testing.T) {
-	srv, _ := testServer(t, fakeLIO(t), oneNIC)
-	status, body := do(t, srv, http.MethodGet, "/api/v2/iscsi/luns", "", testUser)
-	want := `{"luns":[{"id":"` + testSerial + `","name":"vm1","storagePoolId":"` + testPool + `",` +
+	srv, _ := testServer(t, testkit.FakeLIO(t), oneNIC)
+	status, body := do(t, srv, http.MethodGet, "/api/v2/iscsi/luns", "", testkit.User)
+	want := `{"luns":[{"id":"` + testkit.Serial + `","name":"vm1","storagePoolId":"` + testkit.Pool + `",` +
 		`"quota":0.001048576,"backstoreUsage":0,"provisionType":"thin","dataSync":"standard",` +
-		`"compressionLevel":"disabled","hostGroupIds":["` + hostGroupID(testTarget) + `"],"activeHostInitiators":[]}]}`
+		`"compressionLevel":"disabled","hostGroupIds":["` + hostGroupID(testkit.Target) + `"],"activeHostInitiators":[]}]}`
 	if status != http.StatusOK || body != want {
 		t.Errorf("got %d\n%s\nwant 200\n%s", status, body, want)
 	}
@@ -27,16 +28,16 @@ func TestListLUNs(t *testing.T) {
 
 // TestToLUNReportsThickCachedAndInUse checks the derived fields of a LUN.
 func TestToLUNReportsThickCachedAndInUse(t *testing.T) {
-	b := lio.Backstore{Name: "vm1", Serial: testSerial, SizeBytes: 10, UsedBytes: 10, WriteCache: true}
+	b := lio.Backstore{Name: "vm1", Serial: testkit.Serial, SizeBytes: 10, UsedBytes: 10, WriteCache: true}
 	targets := []lio.Target{
-		{IQN: testTarget, Backstores: []string{"vm1"}, Initiators: []lio.Initiator{{IQN: testHost, Active: true}}},
+		{IQN: testkit.Target, Backstores: []string{"vm1"}, Initiators: []lio.Initiator{{IQN: testkit.Host, Active: true}}},
 		{IQN: "iqn.other:x", Backstores: []string{"vm2"}, Initiators: []lio.Initiator{{IQN: "iqn.other:host", Active: true}}},
 	}
-	lun := toLUN(b, targets, testPool)
+	lun := toLUN(b, targets, testkit.Pool)
 	if lun.ProvisionType != "thick" || lun.DataSync != "disabled" {
 		t.Errorf("got %s/%s, want thick/disabled", lun.ProvisionType, lun.DataSync)
 	}
-	if !reflect.DeepEqual(lun.ActiveHostInitiators, []string{testHost}) || len(lun.HostGroupIDs) != 1 {
+	if !reflect.DeepEqual(lun.ActiveHostInitiators, []string{testkit.Host}) || len(lun.HostGroupIDs) != 1 {
 		t.Errorf("unexpected mapping %+v", lun)
 	}
 }
@@ -44,7 +45,7 @@ func TestToLUNReportsThickCachedAndInUse(t *testing.T) {
 // TestCreateLUN checks the image, the change sent to LIO, the answer and the line of the journal.
 func TestCreateLUN(t *testing.T) {
 	s := newWriteSetup(t)
-	body := strings.Replace(lunBody, `"hostGroupIds":[]`, `"hostGroupIds":["`+hostGroupID(testTarget)+`"]`, 1)
+	body := strings.Replace(lunBody, `"hostGroupIds":[]`, `"hostGroupIds":["`+hostGroupID(testkit.Target)+`"]`, 1)
 	status, answer := s.send(t, http.MethodPost, "luns", body, nil)
 	if status != http.StatusOK {
 		t.Fatalf("got %d %s, want 200", status, answer)
@@ -56,7 +57,7 @@ func TestCreateLUN(t *testing.T) {
 	if lun.ID != "serial-db1" || lun.Name != "db1" || lun.Quota != 1 || lun.ProvisionType != "thin" || lun.DataSync != "disabled" {
 		t.Errorf("unexpected answer %s", answer)
 	}
-	if !reflect.DeepEqual(lun.HostGroupIDs, []string{hostGroupID(testTarget)}) {
+	if !reflect.DeepEqual(lun.HostGroupIDs, []string{hostGroupID(testkit.Target)}) {
 		t.Errorf("LUN not mapped: %s", answer)
 	}
 	file := filepath.Join(s.lunDir, "db1.img")
@@ -67,11 +68,11 @@ func TestCreateLUN(t *testing.T) {
 	if info.Size() != 1e9 || info.Mode().Perm() != 0o600 || info.Sys().(*syscall.Stat_t).Blocks != 0 {
 		t.Errorf("image size %d mode %o blocks %d, want sparse 1e9 bytes mode 600", info.Size(), info.Mode().Perm(), info.Sys().(*syscall.Stat_t).Blocks)
 	}
-	want := map[string]any{"name": "db1", "file": file, "size": int64(1e9), "write_back": true, "targets": []string{testTarget}}
+	want := map[string]any{"name": "db1", "file": file, "size": int64(1e9), "write_back": true, "targets": []string{testkit.Target}}
 	if !reflect.DeepEqual(s.lio.ops, []string{"create_lun"}) || !reflect.DeepEqual(s.lio.params, want) {
 		t.Errorf("sent %v %v\nwant create_lun %v", s.lio.ops, s.lio.params, want)
 	}
-	if logged := s.journal.String(); !strings.Contains(logged, `INFO applied POST /api/v2/iscsi/luns user="`+testUser+`"`) || strings.Contains(logged, "db1") {
+	if logged := s.journal.String(); !strings.Contains(logged, `INFO applied POST /api/v2/iscsi/luns user="`+testkit.User+`"`) || strings.Contains(logged, "db1") {
 		t.Errorf("the journal must name the change and its user, without the body: %s", logged)
 	}
 }
@@ -85,7 +86,7 @@ func TestCreateLUNRefusals(t *testing.T) {
 		{"bad name", `"name":"db1"`, `"name":"../etc"`, http.StatusBadRequest},
 		{"name type", `"name":"db1"`, `"name":5`, http.StatusBadRequest},
 		{"existing name", `"name":"db1"`, `"name":"vm1"`, http.StatusConflict},
-		{"other pool", testPool, "other-pool", http.StatusBadRequest},
+		{"other pool", testkit.Pool, "other-pool", http.StatusBadRequest},
 		{"provisioning", `"thin"`, `"zvol"`, http.StatusBadRequest},
 		{"sync", `"disabled"`, `"always"`, http.StatusBadRequest},
 		{"too small", `"quota":1`, `"quota":0.5`, http.StatusBadRequest},
@@ -123,7 +124,7 @@ func TestCreateLUNLeavesNoImageOnFailure(t *testing.T) {
 		t.Errorf("got %d %s with images %v, want 500 and none", status, answer, s.images(t))
 	}
 	s.lio.fail = ""
-	put(t, filepath.Join(s.lunDir, "db1.img"), "someone else's data")
+	testkit.Put(t, filepath.Join(s.lunDir, "db1.img"), "someone else's data")
 	status, _ = s.send(t, http.MethodPost, "luns", lunBody, nil)
 	raw, _ := os.ReadFile(filepath.Join(s.lunDir, "db1.img"))
 	if status != http.StatusConflict || !strings.Contains(string(raw), "someone else") {
@@ -153,7 +154,7 @@ func TestUpdateLUN(t *testing.T) {
 		t.Fatalf("create: %d %s", status, answer)
 	}
 	lab := hostGroupID(groupTarget)
-	status, answer := s.send(t, http.MethodPatch, "luns/"+testSerial, `{"hostGroupIds":["`+lab+`","`+lab+`"]}`, nil)
+	status, answer := s.send(t, http.MethodPatch, "luns/"+testkit.Serial, `{"hostGroupIds":["`+lab+`","`+lab+`"]}`, nil)
 	if status != http.StatusOK || !strings.Contains(answer, `"hostGroupIds":["`+lab+`"]`) {
 		t.Fatalf("got %d %s", status, answer)
 	}
@@ -170,12 +171,12 @@ func TestUpdateLUNRefusals(t *testing.T) {
 		want             int
 	}{
 		{"unknown LUN", "luns/nope", `{"hostGroupIds":[]}`, http.StatusNotFound},
-		{"wrong type", "luns/" + testSerial, `{"hostGroupIds":"all"}`, http.StatusBadRequest},
-		{"rename", "luns/" + testSerial, `{"name":"other"}`, http.StatusBadRequest},
-		{"resize", "luns/" + testSerial, `{"quota":20}`, http.StatusBadRequest},
-		{"provisioning", "luns/" + testSerial, `{"provisionType":"thick"}`, http.StatusBadRequest},
-		{"sync", "luns/" + testSerial, `{"dataSync":"disabled"}`, http.StatusBadRequest},
-		{"unknown group", "luns/" + testSerial, `{"hostGroupIds":["nope"]}`, http.StatusBadRequest},
+		{"wrong type", "luns/" + testkit.Serial, `{"hostGroupIds":"all"}`, http.StatusBadRequest},
+		{"rename", "luns/" + testkit.Serial, `{"name":"other"}`, http.StatusBadRequest},
+		{"resize", "luns/" + testkit.Serial, `{"quota":20}`, http.StatusBadRequest},
+		{"provisioning", "luns/" + testkit.Serial, `{"provisionType":"thick"}`, http.StatusBadRequest},
+		{"sync", "luns/" + testkit.Serial, `{"dataSync":"disabled"}`, http.StatusBadRequest},
+		{"unknown group", "luns/" + testkit.Serial, `{"hostGroupIds":["nope"]}`, http.StatusBadRequest},
 	}
 	for _, c := range cases {
 		if status, answer := s.send(t, http.MethodPatch, c.path, c.body, nil); status != c.want {
@@ -196,7 +197,7 @@ func TestDeleteLUN(t *testing.T) {
 	if status, _ := s.send(t, http.MethodDelete, "luns/unknown", "", nil); status != http.StatusNotFound {
 		t.Errorf("unknown LUN: got %d, want 404", status)
 	}
-	if status, answer := s.send(t, http.MethodDelete, "luns/"+testSerial, "", nil); status != http.StatusConflict || !strings.Contains(answer, "outside") {
+	if status, answer := s.send(t, http.MethodDelete, "luns/"+testkit.Serial, "", nil); status != http.StatusConflict || !strings.Contains(answer, "outside") {
 		t.Errorf("image outside the LUN directory: got %d %s, want 409", status, answer)
 	}
 	status, answer := s.send(t, http.MethodDelete, "luns/serial-db1", "", nil)
@@ -211,14 +212,14 @@ func TestDeleteLUN(t *testing.T) {
 // TestDeleteRefusedWhileInUse checks that nothing with an open session is removed.
 func TestDeleteRefusedWhileInUse(t *testing.T) {
 	s := newWriteSetup(t)
-	body := strings.Replace(lunBody, `"hostGroupIds":[]`, `"hostGroupIds":["`+hostGroupID(testTarget)+`"]`, 1)
+	body := strings.Replace(lunBody, `"hostGroupIds":[]`, `"hostGroupIds":["`+hostGroupID(testkit.Target)+`"]`, 1)
 	if status, answer := s.send(t, http.MethodPost, "luns", body, nil); status != http.StatusOK {
 		t.Fatalf("create: %d %s", status, answer)
 	}
-	put(t, filepath.Join(s.lio.root, "iscsi", testTarget, lio.PortalGroup, "acls", testHost, "info"), "InitiatorName: "+testHost)
-	for _, path := range []string{"luns/serial-db1", "host-groups/" + hostGroupID(testTarget)} {
+	testkit.Put(t, filepath.Join(s.lio.root, "iscsi", testkit.Target, lio.PortalGroup, "acls", testkit.Host, "info"), "InitiatorName: "+testkit.Host)
+	for _, path := range []string{"luns/serial-db1", "host-groups/" + hostGroupID(testkit.Target)} {
 		status, answer := s.send(t, http.MethodDelete, path, "", nil)
-		if status != http.StatusConflict || !strings.Contains(answer, testHost) {
+		if status != http.StatusConflict || !strings.Contains(answer, testkit.Host) {
 			t.Errorf("%s: got %d %s, want 409 naming the host", path, status, answer)
 		}
 	}

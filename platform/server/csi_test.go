@@ -13,6 +13,7 @@ import (
 	"testing"
 	"time"
 	"unas-kitd/internal/lio"
+	"unas-kitd/internal/testkit"
 	"unas-kitd/internal/web"
 )
 
@@ -72,7 +73,7 @@ func (s csiSetup) as(t *testing.T, method, path, body string) (int, string) {
 // connect marks a host of the volume target as holding a session.
 func (s csiSetup) connect(t *testing.T, iqn string) {
 	t.Helper()
-	put(t, filepath.Join(s.lio.root, "iscsi", csiTarget, lio.PortalGroup, "acls", iqn, "info"), "InitiatorName: "+iqn)
+	testkit.Put(t, filepath.Join(s.lio.root, "iscsi", csiTarget, lio.PortalGroup, "acls", iqn, "info"), "InitiatorName: "+iqn)
 }
 
 // TestCSINeedsTheToken checks that nothing is read or changed without the token of the driver.
@@ -88,7 +89,7 @@ func TestCSINeedsTheToken(t *testing.T) {
 				t.Errorf("%s %s: got %d %s, want 401", name, c[0], status, body)
 			}
 		}
-		if len(s.lio.ops) != 0 || s.journal.applied() != 0 || len(s.images(t)) != 0 {
+		if len(s.lio.ops) != 0 || s.journal.Applied() != 0 || len(s.images(t)) != 0 {
 			t.Errorf("%s: something happened without the token: %v %q %v", name, s.lio.ops, s.journal.String(), s.images(t))
 		}
 	}
@@ -253,7 +254,7 @@ func TestCSIDeleteVolume(t *testing.T) {
 	if status != http.StatusConflict || !strings.Contains(body, csiNode) || len(s.images(t)) != 1 {
 		t.Fatalf("in use: got %d %s, images %v, want 409 naming the host", status, body, s.images(t))
 	}
-	put(t, filepath.Join(s.lio.root, "iscsi", csiTarget, lio.PortalGroup, "acls", csiNode, "info"), lio.NoSessionPrefix)
+	testkit.Put(t, filepath.Join(s.lio.root, "iscsi", csiTarget, lio.PortalGroup, "acls", csiNode, "info"), lio.NoSessionPrefix)
 	if status, body = s.as(t, http.MethodDelete, "volumes/"+csiVolume, ""); status != http.StatusOK || body != "{}" {
 		t.Fatalf("delete: got %d %s", status, body)
 	}
@@ -345,7 +346,7 @@ func csiSettings(t *testing.T) settings {
 	t.Helper()
 	s := validSettings(t)
 	s.helper = filepath.Join(t.TempDir(), "lio_apply.py")
-	put(t, s.helper, "")
+	testkit.Put(t, s.helper, "")
 	s.csiToken = filepath.Join(t.TempDir(), "token")
 	if err := os.WriteFile(s.csiToken, []byte(csiToken), 0o600); err != nil {
 		t.Fatal(err)
@@ -416,7 +417,7 @@ func TestDriveStaysReadOnlyWhenOnlyCSIWrites(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	for key, value := range map[string]string{"X-UserId": testUser, "X-UserRole": "owner", "X-Expected-Csrf-Token": csrfToken, "X-Provided-Csrf-Token": csrfToken} {
+	for key, value := range map[string]string{"X-UserId": testkit.User, "X-UserRole": "owner", "X-Expected-Csrf-Token": csrfToken, "X-Provided-Csrf-Token": csrfToken} {
 		req.Header.Set(key, value)
 	}
 	resp, err := http.DefaultClient.Do(req)

@@ -11,6 +11,7 @@ import (
 	"testing"
 	"time"
 	"unas-kitd/internal/lio"
+	"unas-kitd/internal/testkit"
 )
 
 const testKernel = "5.10.216-alpine-unas"
@@ -36,7 +37,7 @@ func healthyNAS(t *testing.T) *health {
 		at("drive", "swai.js.LICENSE.txt"): "licence",
 	}
 	for path, content := range files {
-		put(t, path, content)
+		testkit.Put(t, path, content)
 	}
 	if err := os.MkdirAll(at("kit", "ui"), 0o700); err != nil {
 		t.Fatal(err)
@@ -62,7 +63,7 @@ func TestHealthyNAS(t *testing.T) {
 	srv := httptest.NewServer(newServer("127.0.0.1:0", api{readRoles: []string{"owner"}, lio: lio.Reader{Root: h.configfs}, health: h}, nil).Handler)
 	defer srv.Close()
 	req, _ := http.NewRequest(http.MethodGet, srv.URL+healthRoute, nil)
-	req.Header.Set("X-UserId", testUser)
+	req.Header.Set("X-UserId", testkit.User)
 	req.Header.Set("X-UserRole", "owner")
 	resp, err := http.DefaultClient.Do(req)
 	if err != nil {
@@ -90,7 +91,7 @@ func TestHealthFindsWhatAnUpdateBreaks(t *testing.T) {
 		name, id, state, says string
 		arrange               func(t *testing.T, h *health)
 	}{
-		{"a new kernel", "kernel-modules", healthBroken, "no LIO module for the kernel 6.1.0-unas", func(t *testing.T, h *health) { put(t, h.paths.kernel, "6.1.0-unas\n") }},
+		{"a new kernel", "kernel-modules", healthBroken, "no LIO module for the kernel 6.1.0-unas", func(t *testing.T, h *health) { testkit.Put(t, h.paths.kernel, "6.1.0-unas\n") }},
 		{"an unreadable kernel release", "kernel-modules", healthBroken, "not read", gone(func(h *health) string { return h.paths.kernel })},
 		{"modules not loaded", "lio", healthBroken, "not loaded", gone(func(h *health) string { return h.configfs })},
 		{"the package removed", "lio-tools", healthBroken, "targetcli-fb is gone", gone(func(h *health) string { return h.paths.targetctl })},
@@ -99,15 +100,15 @@ func TestHealthFindsWhatAnUpdateBreaks(t *testing.T) {
 		}},
 		{"an image missing", "targets", healthBroken, "1 of 1 LUN images are missing: db1.img", gone(func(h *health) string { return filepath.Join(h.lunDir, "db1.img") })},
 		{"targets not restored", "targets", healthBroken, "0 of 1 saved LUNs are served", gone(func(h *health) string { return filepath.Join(h.configfs, "core", "fileio_1") })},
-		{"a copy that is not JSON", "targets", healthBroken, "not read", func(t *testing.T, h *health) { put(t, h.paths.savedCopy, "{") }},
-		{"a copy behind", "targets", healthWarning, "differ from their copy", func(t *testing.T, h *health) { put(t, h.paths.saved, `{"storage_objects":[]}`) }},
+		{"a copy that is not JSON", "targets", healthBroken, "not read", func(t *testing.T, h *health) { testkit.Put(t, h.paths.savedCopy, "{") }},
+		{"a copy behind", "targets", healthWarning, "differ from their copy", func(t *testing.T, h *health) { testkit.Put(t, h.paths.saved, `{"storage_objects":[]}`) }},
 		{"nginx rules never applied", "nginx", healthBroken, "not applied", gone(func(h *health) string { return h.paths.nginx })},
 		{"an nginx rule refused", "nginx", healthBroken, "extension refused nginx -t", func(t *testing.T, h *health) {
-			put(t, h.paths.nginx, "screens active\nextension refused nginx -t\n")
+			testkit.Put(t, h.paths.nginx, "screens active\nextension refused nginx -t\n")
 		}},
 		{"a Drive not tried", "versions", healthWarning, "Drive 4.8.0 was not tried", func(t *testing.T, h *health) {
 			gone(func(h *health) string { return filepath.Join(h.paths.driveUI, "swai-4.7.13.js") })(t, h)
-			put(t, filepath.Join(h.paths.driveUI, "swai-4.8.0.js"), "script")
+			testkit.Put(t, filepath.Join(h.paths.driveUI, "swai-4.8.0.js"), "script")
 		}},
 		{"a firmware not read", "versions", healthWarning, "UniFi OS unknown was not tried", gone(func(h *health) string { return h.paths.firmware })},
 	}
@@ -146,7 +147,7 @@ func TestMissingImages(t *testing.T) {
 	if missing, err := missingImages(h.paths.saved); err != nil || len(missing) != 1 || missing[0] != "db1.img" {
 		t.Errorf("image gone: got %v %v, want db1.img", missing, err)
 	}
-	put(t, h.paths.saved, "{")
+	testkit.Put(t, h.paths.saved, "{")
 	if _, err := missingImages(h.paths.saved); err == nil {
 		t.Error("a configuration that is not JSON was read")
 	}
@@ -174,7 +175,7 @@ func TestHealthNotesAVersionChange(t *testing.T) {
 	if got := h.versions(); got.State != healthOK || got.Detail != "UniFi OS 6.0.20, Drive 4.7.13" {
 		t.Fatalf("first start: %+v, want ok", got)
 	}
-	put(t, h.paths.firmware, "UNASPRO.al324.v6.1.3.def.270110.0900\n")
+	testkit.Put(t, h.paths.firmware, "UNASPRO.al324.v6.1.3.def.270110.0900\n")
 	h.changed = nil
 	h.noteChanges()
 	if got := h.versions(); got.State != healthWarning || !strings.Contains(got.Detail, "firmware changed from 6.0.20 to 6.1.3") {
@@ -196,7 +197,7 @@ func TestHealthNotesAVersionChange(t *testing.T) {
 // settled is logged and told to the owner, and that a healthy NAS, or a
 // service that stops first, tells nothing.
 func TestHealthToldAfterTheStart(t *testing.T) {
-	journal := captureJournal(t)
+	journal := testkit.CaptureJournal(t)
 	f := newFakeUniFiOS(t)
 	n := testNotifier(t, f)
 	h := healthyNAS(t)
@@ -208,7 +209,7 @@ func TestHealthToldAfterTheStart(t *testing.T) {
 	if err := os.Remove(h.paths.targetctl); err != nil {
 		t.Fatal(err)
 	}
-	put(t, h.paths.saved, `{"storage_objects":[]}`)
+	testkit.Put(t, h.paths.saved, `{"storage_objects":[]}`)
 	stopped, stop := context.WithCancel(context.Background())
 	stop()
 	h.tellAfter(stopped, time.Hour, n)
@@ -221,7 +222,7 @@ func TestHealthToldAfterTheStart(t *testing.T) {
 	if logged := journal.String(); !strings.Contains(logged, "ERROR health check after the start:") {
 		t.Errorf("the journal must tell what is broken: %s", logged)
 	}
-	put(t, h.paths.targetctl, "command")
+	testkit.Put(t, h.paths.targetctl, "command")
 	h.tellAfter(context.Background(), 0, nil)
 	if logged := journal.String(); !strings.Contains(logged, "WARNING health check after the start:") {
 		t.Errorf("a warning alone must be logged as one: %s", logged)
@@ -241,10 +242,10 @@ func TestHealthOfTheSettings(t *testing.T) {
 // TestDeclareAlarmOfANewTrigger checks that a kit that adds a trigger
 // creates its alarm alone, and leaves the alarms the owner may have deleted.
 func TestDeclareAlarmOfANewTrigger(t *testing.T) {
-	captureJournal(t)
+	testkit.CaptureJournal(t)
 	f := newFakeUniFiOS(t)
 	n := testNotifier(t, f)
-	put(t, n.marker, alarmBackupFailed+"\n"+alarmSnapshotFailed+"\n"+alarmVolumeLow+"\n"+alarmVolumeFull+"\n")
+	testkit.Put(t, n.marker, alarmBackupFailed+"\n"+alarmSnapshotFailed+"\n"+alarmVolumeLow+"\n"+alarmVolumeFull+"\n")
 	if err := n.declare(context.Background()); err != nil {
 		t.Fatal(err)
 	}
