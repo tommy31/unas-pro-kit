@@ -1,7 +1,7 @@
 // The shared drives of UniFi Drive as the kit reaches them: which exist, the
 // folders in them, and the files and folders the kit may read or make there.
 // A link is never followed: it could lead outside the shared drive.
-package iscsi
+package backup
 
 import (
 	"errors"
@@ -23,8 +23,8 @@ import (
 const shareDataDir = ".data"
 
 // shares lists the Drive shared drives: the directories that hold files.
-func (b *backups) shares() ([]string, error) {
-	entries, err := os.ReadDir(b.sharesDir)
+func (b *Service) shares() ([]string, error) {
+	entries, err := os.ReadDir(b.SharesDir)
 	if err != nil {
 		return nil, fmt.Errorf("list the shared drives: %w", err)
 	}
@@ -33,7 +33,7 @@ func (b *backups) shares() ([]string, error) {
 		if !e.IsDir() || !s3.SharePattern.MatchString(e.Name()) {
 			continue
 		}
-		if info, err := os.Stat(filepath.Join(b.sharesDir, e.Name(), shareDataDir)); err == nil && info.IsDir() {
+		if info, err := os.Stat(filepath.Join(b.SharesDir, e.Name(), shareDataDir)); err == nil && info.IsDir() {
 			names = append(names, e.Name())
 		}
 	}
@@ -41,7 +41,7 @@ func (b *backups) shares() ([]string, error) {
 }
 
 // listShares answers GET /ext/backup-destinations.
-func (b *backups) listShares() (any, error) {
+func (b *Service) listShares() (any, error) {
 	names, err := b.shares()
 	if err != nil {
 		return nil, err
@@ -54,15 +54,15 @@ func (b *backups) listShares() (any, error) {
 // when folder is empty, that a task can take as its destination. Only plain
 // folders reached through plain folders are listed: a link could lead
 // outside the shared drive.
-func (b *backups) listFolders(w http.ResponseWriter, req *http.Request) {
-	b.wr.lio.Lock()
-	defer b.wr.lio.Unlock()
+func (b *Service) listFolders(w http.ResponseWriter, req *http.Request) {
+	b.LIO.Lock()
+	defer b.LIO.Unlock()
 	share, inside := req.URL.Query().Get("share"), req.URL.Query().Get("folder")
 	if _, err := b.folder(share, inside); err != nil {
 		web.RespondError(w, req, err)
 		return
 	}
-	names, err := plainFolders(filepath.Join(b.sharesDir, share, shareDataDir), filepath.FromSlash(inside))
+	names, err := plainFolders(filepath.Join(b.SharesDir, share, shareDataDir), filepath.FromSlash(inside))
 	if err != nil {
 		web.InternalError(w, "list the folders of the shared drive", err)
 		return
@@ -101,7 +101,7 @@ func plainFolders(data, inside string) ([]string, error) {
 // folder returns the directory of a folder of a shared drive, which may not
 // exist yet. The shared drive must exist, and the folder is the drive itself
 // (no name) or a few plain names: nothing hidden, nothing that climbs.
-func (b *backups) folder(share, folder string) (string, error) {
+func (b *Service) folder(share, folder string) (string, error) {
 	parts := strings.FieldsFunc(folder, func(r rune) bool { return r == '/' })
 	if folder != strings.Join(parts, "/") {
 		return "", web.BadRequest("folder: names joined by one '/', with none at either end")
@@ -121,7 +121,7 @@ func (b *backups) folder(share, folder string) (string, error) {
 	if !slices.Contains(names, share) {
 		return "", web.BadRequest("share: no shared drive named %q", share)
 	}
-	return filepath.Join(b.sharesDir, share, shareDataDir, filepath.FromSlash(folder)), nil
+	return filepath.Join(b.SharesDir, share, shareDataDir, filepath.FromSlash(folder)), nil
 }
 
 // regularFile returns what a path of a shared drive holds, when it is a

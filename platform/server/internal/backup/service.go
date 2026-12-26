@@ -1,4 +1,6 @@
-package iscsi
+// Package backup copies the LUN images to a shared drive of Drive, by hand
+// or on a schedule, keeps the last copies, and brings one back as a new LUN.
+package backup
 
 import (
 	"context"
@@ -8,7 +10,6 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
-	"net/http"
 	"os"
 	"path/filepath"
 	"regexp"
@@ -17,7 +18,10 @@ import (
 	"sync/atomic"
 	"time"
 
+	"github.com/tommy31/unas-pro-kit/platform/server/internal/lio"
+	"github.com/tommy31/unas-pro-kit/platform/server/internal/lun"
 	"github.com/tommy31/unas-pro-kit/platform/server/internal/snapshot"
+	"github.com/tommy31/unas-pro-kit/platform/server/internal/space"
 	"github.com/tommy31/unas-pro-kit/platform/server/internal/storage"
 	"github.com/tommy31/unas-pro-kit/platform/server/internal/unifi"
 	"github.com/tommy31/unas-pro-kit/platform/server/internal/web"
@@ -116,56 +120,56 @@ type backupJob struct {
 	cancel  context.CancelFunc
 }
 
-// backups runs the backup tasks. The tasks file and the job in progress are
-// guarded by the lock of the writer; a copy runs without it.
-type backups struct {
-	wr        *writer
-	sharesDir string
-	ctx       context.Context
-	job       *backupJob
-	restore   *restoreRun
-	jobs      sync.WaitGroup
-	copy      func(ctx context.Context, src, dst string, copied *atomic.Int64) error
+// Volume is what a backup asks of the volume that holds the LUN images.
+type Volume interface {
+	// FreeBytes returns the space a write can still use in dir.
+	FreeBytes(dir string) (int64, error)
+	// Clone creates dst as a copy of src that shares its data on disk.
+	Clone(src, dst string) error
 }
 
-// routes registers the calls of the backup page.
-func (b *backups) routes(mux *http.ServeMux) {
-	wr := b.wr
-	mux.HandleFunc("GET "+backupSharesRoute, b.locked(b.listShares))
-	mux.HandleFunc("GET "+backupFoldersRoute, b.listFolders)
-	mux.HandleFunc("GET "+backupTasksRoute, b.locked(b.listTasks))
-	mux.HandleFunc("POST "+backupTasksRoute, wr.handle(b.createTask))
-	mux.HandleFunc("PATCH "+backupTaskRoute, wr.handle(b.updateTask))
-	mux.HandleFunc("DELETE "+backupTaskRoute, wr.handle(b.deleteTask))
-	mux.HandleFunc("POST "+backupTaskRoute+"/run", wr.handle(b.runTask))
-	mux.HandleFunc("POST "+backupTaskRoute+"/cancel", wr.handle(b.cancelTask))
-	mux.HandleFunc("GET "+backupCopiesRoute, b.listCopies)
-	mux.HandleFunc("POST "+backupCopiesRoute+"/restore", wr.handle(b.restoreCopy))
-	mux.HandleFunc("POST "+backupCopiesRoute+"/restore/cancel", wr.handle(b.cancelRestore))
-	mux.HandleFunc("POST "+backupCopiesRoute+"/delete", wr.handle(b.deleteCopy))
+// Notifier tells the owner of the NAS that a backup failed.
+type Notifier interface {
+	// Raise sends the event of this id, with this text.
+	Raise(id, body string)
 }
 
-// locked answers a read with the lock of the writer held.
-func (b *backups) locked(read func() (any, error)) http.HandlerFunc {
-	return func(w http.ResponseWriter, req *http.Request) {
-		b.wr.lio.Lock()
-		defer b.wr.lio.Unlock()
-		result, err := read()
-		if err != nil {
-			web.RespondError(w, req, err)
-			return
-		}
-		web.WriteJSON(w, http.StatusOK, result)
-	}
+// Service runs the backup tasks. The tasks file and the job in progress are
+// guarded by the lock of LIO; a copy runs without it.
+type Service struct {
+	LIO *lio.Store
+	// Dir is the directory of the LUN images.
+	Dir string
+	// SharesDir is the directory of the shared drives of Drive.
+	SharesDir string
+	Volume    Volume
+	// Space is the reserve of free space a copy respects.
+	Space *space.Service
+	// Snapshots freezes the LUN a copy reads.
+	Snapshots *snapshot.Service
+	// LUNs creates the LUN of a restored copy.
+	LUNs   *lun.Service
+	Notify Notifier
+	Now    func() time.Time
+	// Work ends when the service stops: it cancels the copies in progress.
+	Work context.Context
+	// Copy copies an image to a shared drive and counts the bytes it wrote.
+	Copy    func(ctx context.Context, src, dst string, copied *atomic.Int64) error
+	job     *backupJob
+	restore *restoreRun
+	jobs    sync.WaitGroup
 }
+
+// Wait returns when the copies in progress have ended.
+func (b *Service) Wait() { b.jobs.Wait() }
 
 // tasksPath returns the file that holds the backup tasks.
-func (b *backups) tasksPath() string {
-	return filepath.Join(b.wr.lunDir, snapshot.Dir, backupTasksFile)
+func (b *Service) tasksPath() string {
+	return filepath.Join(b.Dir, snapshot.Dir, backupTasksFile)
 }
 
 // loadTasks reads the backup tasks, by identifier. Without a file, there is none.
-func (b *backups) loadTasks() (map[string]backupTask, error) {
+func (b *Service) loadTasks() (map[string]backupTask, error) {
 	tasks := map[string]backupTask{}
 	raw, err := os.ReadFile(b.tasksPath())
 	if errors.Is(err, os.ErrNotExist) {
@@ -182,7 +186,7 @@ func (b *backups) loadTasks() (map[string]backupTask, error) {
 
 // saveTasks replaces the tasks file in one step: a crash leaves the old file
 // or the new one, never half of one.
-func (b *backups) saveTasks(tasks map[string]backupTask) error {
+func (b *Service) saveTasks(tasks map[string]backupTask) error {
 	path := b.tasksPath()
 	if err := os.MkdirAll(filepath.Dir(path), 0o700); err != nil {
 		return fmt.Errorf("snapshot directory: %w", err)
@@ -198,10 +202,10 @@ func (b *backups) saveTasks(tasks map[string]backupTask) error {
 }
 
 // describe returns a task as the page reads it.
-func (b *backups) describe(t backupTask) backupTaskJSON {
+func (b *Service) describe(t backupTask) backupTaskJSON {
 	doc := backupTaskJSON{backupTask: t}
 	if t.Enabled {
-		next := t.Next(b.wr.now())
+		next := t.Next(b.Now())
 		doc.Next = &next
 	}
 	if job := b.job; job != nil && job.task == t.ID {
@@ -211,7 +215,7 @@ func (b *backups) describe(t backupTask) backupTaskJSON {
 }
 
 // listTasks answers GET /ext/backup-tasks, oldest task first.
-func (b *backups) listTasks() (any, error) {
+func (b *Service) listTasks() (any, error) {
 	tasks, err := b.loadTasks()
 	if err != nil {
 		return nil, err
@@ -228,7 +232,7 @@ func (b *backups) listTasks() (any, error) {
 
 // checkTask refuses a task the service could not run, and returns the name
 // of its LUN.
-func (b *backups) checkTask(t backupTask) (string, error) {
+func (b *Service) checkTask(t backupTask) (string, error) {
 	if !backupNamePattern.MatchString(t.Name) {
 		return "", web.BadRequest("name: 1 to 63 letters, digits, spaces, '_', '.' or '-', starting with a letter or digit")
 	}
@@ -238,7 +242,7 @@ func (b *backups) checkTask(t backupTask) (string, error) {
 	if _, err := b.folder(t.Share, t.Folder); err != nil {
 		return "", err
 	}
-	lun, err := b.wr.snapshots.LUN(t.LunID)
+	lun, err := b.Snapshots.LUN(t.LunID)
 	return lun.Name, err
 }
 
@@ -252,7 +256,7 @@ func newBackupID() (string, error) {
 }
 
 // createTask answers POST /ext/backup-tasks.
-func (b *backups) createTask(_ context.Context, _ string, body json.RawMessage) (any, error) {
+func (b *Service) createTask(_ context.Context, _ string, body json.RawMessage) (any, error) {
 	in, err := web.DecodeBody[backupTask](body)
 	if err != nil {
 		return nil, err
@@ -272,7 +276,7 @@ func (b *backups) createTask(_ context.Context, _ string, body json.RawMessage) 
 	if err != nil {
 		return nil, err
 	}
-	in.ID, in.LunName, in.Since, in.Last = id, lunName, b.wr.now(), nil
+	in.ID, in.LunName, in.Since, in.Last = id, lunName, b.Now(), nil
 	tasks[id] = in
 	if err := b.saveTasks(tasks); err != nil {
 		return nil, err
@@ -281,7 +285,7 @@ func (b *backups) createTask(_ context.Context, _ string, body json.RawMessage) 
 }
 
 // task returns one stored task, with all of them.
-func (b *backups) task(id string) (backupTask, map[string]backupTask, error) {
+func (b *Service) task(id string) (backupTask, map[string]backupTask, error) {
 	if !backupIDPattern.MatchString(id) {
 		return backupTask{}, nil, web.NotFound("backup task")
 	}
@@ -298,7 +302,7 @@ func (b *backups) task(id string) (backupTask, map[string]backupTask, error) {
 
 // updateTask answers PATCH /ext/backup-tasks/{id}: the whole task is given
 // again. The copies already made stay where they are.
-func (b *backups) updateTask(_ context.Context, id string, body json.RawMessage) (any, error) {
+func (b *Service) updateTask(_ context.Context, id string, body json.RawMessage) (any, error) {
 	current, tasks, err := b.task(id)
 	if err != nil {
 		return nil, err
@@ -314,7 +318,7 @@ func (b *backups) updateTask(_ context.Context, id string, body json.RawMessage)
 	if err != nil {
 		return nil, err
 	}
-	in.ID, in.LunName, in.Since, in.Last = id, lunName, b.wr.now(), current.Last
+	in.ID, in.LunName, in.Since, in.Last = id, lunName, b.Now(), current.Last
 	tasks[id] = in
 	if err := b.saveTasks(tasks); err != nil {
 		return nil, err
@@ -324,7 +328,7 @@ func (b *backups) updateTask(_ context.Context, id string, body json.RawMessage)
 
 // deleteTask answers DELETE /ext/backup-tasks/{id}: the task is forgotten,
 // its copies stay in the shared drive.
-func (b *backups) deleteTask(_ context.Context, id string, _ json.RawMessage) (any, error) {
+func (b *Service) deleteTask(_ context.Context, id string, _ json.RawMessage) (any, error) {
 	current, tasks, err := b.task(id)
 	if err != nil {
 		return nil, err
@@ -341,7 +345,7 @@ func (b *backups) deleteTask(_ context.Context, id string, _ json.RawMessage) (a
 
 // runTask answers POST /ext/backup-tasks/{id}/run: the copy starts and the
 // answer does not wait for it.
-func (b *backups) runTask(_ context.Context, id string, _ json.RawMessage) (any, error) {
+func (b *Service) runTask(_ context.Context, id string, _ json.RawMessage) (any, error) {
 	t, _, err := b.task(id)
 	if err != nil {
 		return nil, err
@@ -354,7 +358,7 @@ func (b *backups) runTask(_ context.Context, id string, _ json.RawMessage) (any,
 
 // cancelTask answers POST /ext/backup-tasks/{id}/cancel: the copy in progress
 // stops and leaves no file.
-func (b *backups) cancelTask(_ context.Context, id string, _ json.RawMessage) (any, error) {
+func (b *Service) cancelTask(_ context.Context, id string, _ json.RawMessage) (any, error) {
 	t, _, err := b.task(id)
 	if err != nil {
 		return nil, err
@@ -367,9 +371,9 @@ func (b *backups) cancelTask(_ context.Context, id string, _ json.RawMessage) (a
 }
 
 // record keeps how a run ended. A task deleted or replaced meanwhile keeps nothing.
-func (b *backups) record(id string, run backupRun) {
-	b.wr.lio.Lock()
-	defer b.wr.lio.Unlock()
+func (b *Service) record(id string, run backupRun) {
+	b.LIO.Lock()
+	defer b.LIO.Unlock()
 	b.job = nil
 	tasks, err := b.loadTasks()
 	if err == nil {
@@ -387,15 +391,15 @@ func (b *backups) record(id string, run backupRun) {
 	}
 }
 
-// startDue starts the first task that is due, when no copy is in progress.
+// StartDue starts the first task that is due, when no copy is in progress.
 // The service calls it at each tick: the tasks whose schedule named an
 // instant since they were set run one at a time, and an instant missed while
 // the service was stopped is caught up once.
 // A task that cannot start keeps the failure as its last run: it is tried
 // again at the next instant of its schedule only.
-func (b *backups) startDue() error {
-	b.wr.lio.Lock()
-	defer b.wr.lio.Unlock()
+func (b *Service) StartDue() error {
+	b.LIO.Lock()
+	defer b.LIO.Unlock()
 	if b.job != nil {
 		return nil
 	}
@@ -408,7 +412,7 @@ func (b *backups) startDue() error {
 		ids = append(ids, id)
 	}
 	sort.Strings(ids)
-	now := b.wr.now()
+	now := b.Now()
 	for _, id := range ids {
 		t := tasks[id]
 		slot := t.Previous(now)
@@ -418,7 +422,7 @@ func (b *backups) startDue() error {
 		if err := b.start(t, slot); err != nil {
 			slog.Error("scheduled backup failed", "task", t.Name, "err", err)
 			t.Last = &backupRun{At: now, State: backupFailed, Error: err.Error(), Slot: slot}
-			b.wr.notify.Raise(unifi.BackupFailed, fmt.Sprintf("The scheduled backup task %s did not start: %v", t.Name, err))
+			b.Notify.Raise(unifi.BackupFailed, fmt.Sprintf("The scheduled backup task %s did not start: %v", t.Name, err))
 			tasks[id] = t
 			return b.saveTasks(tasks)
 		}

@@ -1,4 +1,4 @@
-package iscsi
+package backup
 
 import (
 	"context"
@@ -39,11 +39,11 @@ type backupPlace struct {
 // start freezes the LUN of a task and starts its copy, when no other copy is
 // in progress. The lock of the writer is held. Slot is the instant of the
 // schedule the run answers, zero for a run asked by hand.
-func (b *backups) start(t backupTask, slot time.Time) error {
+func (b *Service) start(t backupTask, slot time.Time) error {
 	if b.job != nil {
 		return web.Conflict("another backup is running: wait for it or cancel it")
 	}
-	lun, err := b.wr.snapshots.LUN(t.LunID)
+	lun, err := b.Snapshots.LUN(t.LunID)
 	if err != nil {
 		return err
 	}
@@ -51,23 +51,23 @@ func (b *backups) start(t backupTask, slot time.Time) error {
 	if err != nil {
 		return err
 	}
-	data := filepath.Join(b.sharesDir, t.Share, shareDataDir)
+	data := filepath.Join(b.SharesDir, t.Share, shareDataDir)
 	if err := b.checkRoomIn(data, lun); err != nil {
 		return err
 	}
-	if err := b.wr.snapshots.CheckRoom(lun.Name, lun.UsedBytes); err != nil {
+	if err := b.Snapshots.CheckRoom(lun.Name, lun.UsedBytes); err != nil {
 		return err
 	}
 	place := backupPlace{
-		lun: lun, stamp: b.wr.now().UTC().Truncate(time.Second),
+		lun: lun, stamp: b.Now().UTC().Truncate(time.Second),
 		frozen: filepath.Join(snapshot.DirOf(lun), backupCloneID+t.ID+".img"),
 		dir:    filepath.Join(folder, lun.Name),
 	}
 	if err := b.freeze(place); err != nil {
 		return err
 	}
-	ctx, cancel := context.WithTimeout(b.ctx, backupCopyDeadline)
-	job := &backupJob{task: t.ID, started: b.wr.now(), total: lun.UsedBytes, cancel: cancel}
+	ctx, cancel := context.WithTimeout(b.Work, backupCopyDeadline)
+	job := &backupJob{task: t.ID, started: b.Now(), total: lun.UsedBytes, cancel: cancel}
 	b.job = job
 	b.jobs.Add(1)
 	go func() {
@@ -80,11 +80,11 @@ func (b *backups) start(t backupTask, slot time.Time) error {
 
 // checkRoomIn refuses a copy the shared drive could not hold, or that would
 // be written under its reserve.
-func (b *backups) checkRoomIn(data string, lun lio.Backstore) error {
-	if err := b.wr.space.Check(data); err != nil {
+func (b *Service) checkRoomIn(data string, lun lio.Backstore) error {
+	if err := b.Space.Check(data); err != nil {
 		return err
 	}
-	free, err := b.wr.volume.FreeBytes(data)
+	free, err := b.Volume.FreeBytes(data)
 	if err != nil {
 		return err
 	}
@@ -96,20 +96,20 @@ func (b *backups) checkRoomIn(data string, lun lio.Backstore) error {
 
 // freeze clones the image of the LUN as it is now, in a file the snapshot
 // list never shows. A clone left by a run that was killed is replaced.
-func (b *backups) freeze(place backupPlace) error {
+func (b *Service) freeze(place backupPlace) error {
 	if err := os.MkdirAll(filepath.Dir(place.frozen), 0o700); err != nil {
 		return fmt.Errorf("snapshot directory of %s: %w", place.lun.Name, err)
 	}
 	if err := os.Remove(place.frozen); err != nil && !errors.Is(err, os.ErrNotExist) {
 		return fmt.Errorf("remove the copy left by an earlier backup of %s: %w", place.lun.Name, err)
 	}
-	return b.wr.volume.Clone(place.lun.File, place.frozen)
+	return b.Volume.Clone(place.lun.File, place.frozen)
 }
 
 // finish copies the frozen image to the shared drive, deletes the copies
 // beyond those to keep, and tells how the run ended. The frozen image is
 // removed whatever happens.
-func (b *backups) finish(ctx context.Context, job *backupJob, t backupTask, place backupPlace, slot time.Time) backupRun {
+func (b *Service) finish(ctx context.Context, job *backupJob, t backupTask, place backupPlace, slot time.Time) backupRun {
 	run := backupRun{State: backupSuccessful, Slot: slot, Copy: place.stamp.Format(snapshot.Layout) + ".img"}
 	err := b.deliver(ctx, job, t, place)
 	if err == nil {
@@ -118,7 +118,7 @@ func (b *backups) finish(ctx context.Context, job *backupJob, t backupTask, plac
 	if removeErr := os.Remove(place.frozen); removeErr != nil {
 		slog.Error("frozen image left behind", "image", place.frozen, "err", removeErr)
 	}
-	run.At = b.wr.now()
+	run.At = b.Now()
 	switch {
 	case err == nil:
 		slog.Info("backup task done", "task", t.Name, "copy", run.Copy, "lun", place.lun.Name, "dir", place.dir)
@@ -127,7 +127,7 @@ func (b *backups) finish(ctx context.Context, job *backupJob, t backupTask, plac
 		run.State, run.Error, run.Copy = backupCancelled, "cancelled", ""
 	default:
 		run.State, run.Error, run.Copy = backupFailed, err.Error(), ""
-		b.wr.notify.Raise(unifi.BackupFailed, fmt.Sprintf("The backup task %s of %s failed: %v", t.Name, place.lun.Name, err))
+		b.Notify.Raise(unifi.BackupFailed, fmt.Sprintf("The backup task %s of %s failed: %v", t.Name, place.lun.Name, err))
 	}
 	slog.Error("backup task failed", "task", t.Name, "lun", place.lun.Name, "err", err)
 	return run
@@ -135,14 +135,14 @@ func (b *backups) finish(ctx context.Context, job *backupJob, t backupTask, plac
 
 // deliver writes the image and its description in the folder of the task. The
 // image carries its final name only when it is whole.
-func (b *backups) deliver(ctx context.Context, job *backupJob, t backupTask, place backupPlace) error {
-	gid, err := makeSharedDirs(filepath.Join(b.sharesDir, t.Share, shareDataDir), place.dir)
+func (b *Service) deliver(ctx context.Context, job *backupJob, t backupTask, place backupPlace) error {
+	gid, err := makeSharedDirs(filepath.Join(b.SharesDir, t.Share, shareDataDir), place.dir)
 	if err != nil {
 		return err
 	}
 	image := filepath.Join(place.dir, place.stamp.Format(snapshot.Layout)+".img")
 	partial := image + backupPartialExt
-	err = b.copy(ctx, place.frozen, partial, &job.copied)
+	err = b.Copy(ctx, place.frozen, partial, &job.copied)
 	if err == nil {
 		err = shareFile(partial, gid)
 	}
@@ -220,10 +220,10 @@ func pruneCopies(dir string, keep int) error {
 	return nil
 }
 
-// sparseCopy writes dst as a copy of src that keeps its holes: only the data
+// SparseCopy writes dst as a copy of src that keeps its holes: only the data
 // is read and written, and dst gets the size of src. It stops when ctx is
 // cancelled. copied counts the bytes written so far. dst must not exist.
-func sparseCopy(ctx context.Context, src, dst string, copied *atomic.Int64) error {
+func SparseCopy(ctx context.Context, src, dst string, copied *atomic.Int64) error {
 	in, err := os.Open(src)
 	if err != nil {
 		return fmt.Errorf("open %s: %w", src, err)

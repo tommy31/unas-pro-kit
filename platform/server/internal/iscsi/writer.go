@@ -1,11 +1,10 @@
 package iscsi
 
 import (
-	"context"
-	"encoding/json"
 	"net/http"
 	"time"
 
+	"github.com/tommy31/unas-pro-kit/platform/server/internal/backup"
 	"github.com/tommy31/unas-pro-kit/platform/server/internal/lio"
 	"github.com/tommy31/unas-pro-kit/platform/server/internal/lun"
 	"github.com/tommy31/unas-pro-kit/platform/server/internal/snapshot"
@@ -55,28 +54,20 @@ type writer struct {
 	// space is the reserve of free space that snapshots and backups respect.
 	space   *space.Service
 	notify  notifier
-	backups *backups
+	backups *backup.Service
 }
-
-// change is one operation of the API: it returns the document to answer.
-type change func(ctx context.Context, id string, body json.RawMessage) (any, error)
 
 // routes registers the changes the service can apply.
 func (wr *writer) routes(mux *http.ServeMux) {
 	space.Handler{Space: wr.space}.Routes(mux)
 	if wr.backups != nil {
-		wr.backups.routes(mux)
+		backup.Handler{Backups: wr.backups, Changes: wr.changes()}.Routes(mux)
 	}
 }
 
 // changes is the gate every change of the service goes through.
 func (wr *writer) changes() web.Changes {
 	return web.Changes{Roles: wr.roles, Lock: wr.lio}
-}
-
-// handle sends a change through the gate of the service.
-func (wr *writer) handle(do change) http.HandlerFunc {
-	return wr.changes().Handle(web.Change(do))
 }
 
 // authorize accepts a change only from an allowed role with the CSRF token of its session.

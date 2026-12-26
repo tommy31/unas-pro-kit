@@ -1,4 +1,4 @@
-package iscsi
+package backup
 
 import (
 	"bytes"
@@ -6,7 +6,6 @@ import (
 	"encoding/json"
 	"errors"
 	"net/http"
-	"net/http/httptest"
 	"os"
 	"path/filepath"
 	"reflect"
@@ -22,56 +21,86 @@ import (
 	"github.com/tommy31/unas-pro-kit/platform/server/internal/space"
 	"github.com/tommy31/unas-pro-kit/platform/server/internal/storage"
 	"github.com/tommy31/unas-pro-kit/platform/server/internal/testkit"
+	"github.com/tommy31/unas-pro-kit/platform/server/internal/web"
 )
 
 const (
+	lunBody         = `{"name":"db1","storagePoolId":"` + testkit.Pool + `","quota":1,"provisionType":"thin","dataSync":"disabled","recordSize":"64K","compressionLevel":"default","hostGroupIds":[]}`
+	testVolumeBytes = int64(100) << 30
 	backupTasksPath = "ext/backup-tasks"
 	testShare       = "Sauvegarde"
 	backupBody      = `{"name":"Nightly db1","lunId":"serial-db1","share":"` + testShare + `","folder":"luns/nightly","enabled":false,"frequency":"daily","weekday":0,"hour":12,"minute":30,"keep":2}`
 )
 
-// backupSetup is a service with the backup tasks on, one shared drive, and
-// one LUN, db1, that holds "before".
-type backupSetup struct {
-	writeSetup
-	b      *backups
-	shares string
+// fakeVolume stands for the volume of the LUN images: it copies files whole
+// and reads the real space, unless a test replaces one of its calls.
+type fakeVolume struct {
+	clone, overwrite func(src, dst string) error
+	free, capacity   func(dir string) (int64, error)
 }
 
-// newBackupSetup starts that service. The copies in progress end with the test.
-func newBackupSetup(t *testing.T) backupSetup {
+func (v *fakeVolume) Check(string) error                   { return nil }
+func (v *fakeVolume) Clone(src, dst string) error          { return v.clone(src, dst) }
+func (v *fakeVolume) CloneOver(src, dst string) error      { return v.overwrite(src, dst) }
+func (v *fakeVolume) FreeBytes(dir string) (int64, error)  { return v.free(dir) }
+func (v *fakeVolume) TotalBytes(dir string) (int64, error) { return v.capacity(dir) }
+
+// silent drops the events a service raises.
+type silent struct{}
+
+func (silent) Raise(string, string) {}
+
+// setup is the backup tasks over a fake LIO tree, with one shared drive and
+// one LUN, db1, that holds "before". Changes are allowed to the owner.
+type setup struct {
+	lio       *testkit.Changer
+	journal   *testkit.Journal
+	lunDir    string
+	shares    string
+	volume    *fakeVolume
+	space     *space.Service
+	snapshots *snapshot.Service
+	b         *Service
+	h         http.Handler
+}
+
+// newSetup starts that service. The copies in progress end with the test.
+func newSetup(t *testing.T) setup {
 	t.Helper()
 	root := testkit.FakeLIO(t)
-	s := backupSetup{shares: t.TempDir()}
-	s.writeSetup = writeSetup{lio: &testkit.Changer{T: t, Root: root}, lunDir: t.TempDir(), journal: testkit.CaptureJournal(t)}
-	read := api{lio: lio.Reader{Root: root}, poolID: testkit.Pool, nics: oneNIC, extents: storage.FileExtents}
-	s.wr = &writer{
-		read: read, lio: lio.NewStore(read.lio, s.lio), now: testkit.FixedNow, lunDir: s.lunDir, roles: []string{"owner"},
-		volume: newFakeVolume(), notify: silent{},
-	}
-	s.wr.space = &space.Service{Volume: s.wr.volume, Notify: silent{}, LunDir: s.lunDir}
-	s.wr.luns = &lun.Service{LIO: s.wr.lio, PoolID: testkit.Pool, Dir: s.lunDir, Volume: s.wr.volume}
-	wr := s.wr
-	s.wr.snapshots = &snapshot.Service{
-		LIO: wr.lio, Dir: s.lunDir, Volume: wr.volume, Space: wr.space, LUNs: wr.luns, Notify: silent{},
-		Now: func() time.Time { return wr.now() }, Extents: read.extents,
-	}
-	s.wr.luns.Snapshots = s.wr.snapshots
+	s := setup{lio: &testkit.Changer{T: t, Root: root}, journal: testkit.CaptureJournal(t), lunDir: t.TempDir(), shares: t.TempDir()}
+	s.volume = &fakeVolume{clone: testkit.CopyStart, overwrite: testkit.CopyOver, free: storage.FreeBytes, capacity: storage.TotalBytes}
+	store := lio.NewStore(lio.Reader{Root: root}, s.lio)
+	s.space = &space.Service{Volume: s.volume, Notify: silent{}, LunDir: s.lunDir, SharesDir: s.shares}
+	luns := &lun.Service{LIO: store, PoolID: testkit.Pool, Dir: s.lunDir, Volume: s.volume}
 	for _, dir := range []string{filepath.Join(testShare, shareDataDir), ".temp", "homes"} {
 		if err := os.MkdirAll(filepath.Join(s.shares, dir), 0o770); err != nil {
 			t.Fatal(err)
 		}
 	}
 	ctx, cancel := context.WithCancel(context.Background())
-	s.b = &backups{wr: s.wr, sharesDir: s.shares, ctx: ctx, copy: sparseCopy}
-	s.wr.backups = s.b
-	s.wr.space.SharesDir = s.shares
+	b := &Service{
+		LIO: store, Dir: s.lunDir, SharesDir: s.shares, Volume: s.volume, Space: s.space, LUNs: luns,
+		Notify: silent{}, Now: testkit.FixedNow, Work: ctx, Copy: SparseCopy,
+	}
+	s.b = b
+	s.snapshots = &snapshot.Service{
+		LIO: store, Dir: s.lunDir, Volume: s.volume, Space: s.space, LUNs: luns, Notify: silent{},
+		Now: func() time.Time { return b.Now() }, Extents: storage.FileExtents,
+	}
+	luns.Snapshots, b.Snapshots = s.snapshots, s.snapshots
 	t.Cleanup(func() {
 		cancel()
-		s.b.jobs.Wait()
+		b.jobs.Wait()
 	})
-	s.srv = httptest.NewServer(newServer("127.0.0.1:0", serviceOf(read, s.wr)).Handler)
-	t.Cleanup(s.srv.Close)
+	gate := web.Changes{Roles: []string{"owner"}, Lock: store}
+	mux := http.NewServeMux()
+	lun.Handler{LUNs: luns, Changes: gate}.ReadRoutes(mux)
+	lun.Handler{LUNs: luns, Changes: gate}.WriteRoutes(mux)
+	snapshot.Handler{Snapshots: s.snapshots, Changes: gate}.ReadRoutes(mux)
+	snapshot.Handler{Snapshots: s.snapshots, Changes: gate}.WriteRoutes(mux)
+	Handler{Backups: b, Changes: gate}.Routes(mux)
+	s.h = testkit.OverHTTP(t, mux)
 	if status, answer := s.send(t, http.MethodPost, "luns", lunBody, nil); status != http.StatusOK {
 		t.Fatalf("create: %d %s", status, answer)
 	}
@@ -79,8 +108,36 @@ func newBackupSetup(t *testing.T) backupSetup {
 	return s
 }
 
+// send sends a call as the owner with a valid CSRF token, unless headers say otherwise.
+func (s setup) send(t *testing.T, method, path, body string, headers map[string]string) (int, string) {
+	t.Helper()
+	return testkit.Call(t, s.h, method, web.APIPrefix+path, body, headers)
+}
+
+// images lists the files left in the LUN directory.
+func (s setup) images(t *testing.T) []string {
+	t.Helper()
+	entries, err := os.ReadDir(s.lunDir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	names := []string{}
+	for _, e := range entries {
+		names = append(names, e.Name())
+	}
+	return names
+}
+
+// reserve gives the service the default reserve, on volumes that have the
+// given share of their space free.
+func (s setup) reserve(freePercent int64) {
+	s.space.Reserve = space.Reserve{WarnPercent: 15, BlockPercent: 10}
+	s.volume.capacity = func(string) (int64, error) { return testVolumeBytes, nil }
+	s.volume.free = func(string) (int64, error) { return testVolumeBytes / 100 * freePercent, nil }
+}
+
 // task creates a task from a body and returns its identifier.
-func (s backupSetup) task(t *testing.T, body string) string {
+func (s setup) task(t *testing.T, body string) string {
 	t.Helper()
 	status, answer := s.send(t, http.MethodPost, backupTasksPath, body, nil)
 	if status != http.StatusOK {
@@ -94,7 +151,7 @@ func (s backupSetup) task(t *testing.T, body string) string {
 }
 
 // run starts a task and waits for the end of its copy.
-func (s backupSetup) run(t *testing.T, id string) {
+func (s setup) run(t *testing.T, id string) {
 	t.Helper()
 	if status, answer := s.send(t, http.MethodPost, backupTasksPath+"/"+id+"/run", "", nil); status != http.StatusOK {
 		t.Fatalf("run: %d %s", status, answer)
@@ -103,7 +160,7 @@ func (s backupSetup) run(t *testing.T, id string) {
 }
 
 // tasks returns the tasks as the page lists them.
-func (s backupSetup) tasks(t *testing.T) []backupTaskJSON {
+func (s setup) tasks(t *testing.T) []backupTaskJSON {
 	t.Helper()
 	status, answer := s.send(t, http.MethodGet, backupTasksPath, "", nil)
 	var doc struct{ Tasks []backupTaskJSON }
@@ -114,7 +171,7 @@ func (s backupSetup) tasks(t *testing.T) []backupTaskJSON {
 }
 
 // byID returns one task of the list of the page.
-func (s backupSetup) byID(t *testing.T, id string) backupTaskJSON {
+func (s setup) byID(t *testing.T, id string) backupTaskJSON {
 	t.Helper()
 	for _, task := range s.tasks(t) {
 		if task.ID == id {
@@ -126,7 +183,7 @@ func (s backupSetup) byID(t *testing.T, id string) backupTaskJSON {
 }
 
 // copies returns the names of the files in the folder that receives db1.
-func (s backupSetup) copies(t *testing.T) []string {
+func (s setup) copies(t *testing.T) []string {
 	t.Helper()
 	entries, err := os.ReadDir(filepath.Join(s.shares, testShare, shareDataDir, "luns", "nightly", "db1"))
 	if errors.Is(err, os.ErrNotExist) {
@@ -143,7 +200,7 @@ func (s backupSetup) copies(t *testing.T) []string {
 }
 
 // frozen returns the files left in the snapshot directory of db1.
-func (s backupSetup) frozen(t *testing.T) []string {
+func (s setup) frozen(t *testing.T) []string {
 	t.Helper()
 	entries, err := os.ReadDir(filepath.Join(s.lunDir, snapshot.Dir, "db1"))
 	if err != nil {
@@ -159,7 +216,7 @@ func (s backupSetup) frozen(t *testing.T) []string {
 // TestBackupTaskCopiesTheLUN checks that a run leaves a whole image and its
 // description in the shared drive, and nothing else anywhere.
 func TestBackupTaskCopiesTheLUN(t *testing.T) {
-	s := newBackupSetup(t)
+	s := newSetup(t)
 	id := s.task(t, backupBody)
 	s.run(t, id)
 	const stamp = "20261224T120000Z"
@@ -198,11 +255,11 @@ func TestBackupTaskCopiesTheLUN(t *testing.T) {
 // TestBackupKeepsTheLastCopies checks that the oldest copies are deleted
 // beyond those to keep, and that a file that is not a copy stays.
 func TestBackupKeepsTheLastCopies(t *testing.T) {
-	s := newBackupSetup(t)
+	s := newSetup(t)
 	id := s.task(t, strings.Replace(backupBody, `"keep":2`, `"keep":1`, 1))
 	s.run(t, id)
 	testkit.Put(t, filepath.Join(s.shares, testShare, shareDataDir, "luns", "nightly", "db1", "notes.txt"), "mine")
-	s.wr.now = func() time.Time { return testkit.FixedNow().Add(time.Minute) }
+	s.b.Now = func() time.Time { return testkit.FixedNow().Add(time.Minute) }
 	s.run(t, id)
 	if got := s.copies(t); !reflect.DeepEqual(got, []string{"20261224T120100Z.img", "20261224T120100Z.json", "notes.txt"}) {
 		t.Errorf("shared drive holds %v, want the last copy and the file that is not one", got)
@@ -212,7 +269,7 @@ func TestBackupKeepsTheLastCopies(t *testing.T) {
 // TestBackupTaskRefusals checks every refused call, and that it starts nothing.
 func TestBackupTaskRefusals(t *testing.T) {
 	with := func(old, new string) string { return strings.Replace(backupBody, old, new, 1) }
-	s := newBackupSetup(t)
+	s := newSetup(t)
 	id := s.task(t, backupBody)
 	one := backupTasksPath + "/" + id
 	cases := []struct {
@@ -253,9 +310,9 @@ func TestBackupTaskRefusals(t *testing.T) {
 // TestBackupNeedsRoom checks that no copy starts when the shared drive, or
 // the volume of the LUN, could not hold it.
 func TestBackupNeedsRoom(t *testing.T) {
-	s := newBackupSetup(t)
+	s := newSetup(t)
 	id := s.task(t, backupBody)
-	vol(s.wr).free = func(string) (int64, error) { return 1, nil }
+	s.volume.free = func(string) (int64, error) { return 1, nil }
 	status, answer := s.send(t, http.MethodPost, backupTasksPath+"/"+id+"/run", "", nil)
 	if status != http.StatusConflict || !strings.Contains(answer, "free space") {
 		t.Errorf("run on a full shared drive: got %d %s, want 409", status, answer)
@@ -282,10 +339,10 @@ func held(started chan<- struct{}) func(context.Context, string, string, *atomic
 // TestBackupInProgress checks what a copy in progress shows and refuses, and
 // that a cancelled copy leaves no file.
 func TestBackupInProgress(t *testing.T) {
-	s := newBackupSetup(t)
+	s := newSetup(t)
 	id, other := s.task(t, backupBody), s.task(t, strings.Replace(backupBody, "Nightly db1", "Other", 1))
 	started := make(chan struct{})
-	s.b.copy = held(started)
+	s.b.Copy = held(started)
 	one := backupTasksPath + "/" + id
 	if status, answer := s.send(t, http.MethodPost, one+"/run", "", nil); status != http.StatusOK {
 		t.Fatalf("run: %d %s", status, answer)
@@ -316,9 +373,9 @@ func TestBackupInProgress(t *testing.T) {
 
 // TestBackupThatFails checks that a copy that fails says why and leaves no file.
 func TestBackupThatFails(t *testing.T) {
-	s := newBackupSetup(t)
+	s := newSetup(t)
 	id := s.task(t, backupBody)
-	s.b.copy = func(_ context.Context, _, dst string, _ *atomic.Int64) error {
+	s.b.Copy = func(_ context.Context, _, dst string, _ *atomic.Int64) error {
 		testkit.Put(t, dst, "half")
 		return errors.New("disk gone")
 	}
@@ -338,14 +395,14 @@ func TestBackupThatFails(t *testing.T) {
 // TestBackupSchedule checks that a task runs once per instant of its
 // schedule, and that a run by hand does not make it run that instant again.
 func TestBackupSchedule(t *testing.T) {
-	s := newBackupSetup(t)
+	s := newSetup(t)
 	id := s.task(t, strings.Replace(backupBody, `"enabled":false`, `"enabled":true`, 1))
 	at := func(day, hour, minute int) {
-		s.wr.now = func() time.Time { return time.Date(2026, 12, day, hour, minute, 0, 0, time.UTC) }
+		s.b.Now = func() time.Time { return time.Date(2026, 12, day, hour, minute, 0, 0, time.UTC) }
 	}
 	due := func(want int, when string) {
 		t.Helper()
-		if err := s.b.startDue(); err != nil {
+		if err := s.b.StartDue(); err != nil {
 			t.Fatal(err)
 		}
 		s.b.jobs.Wait()
@@ -366,12 +423,12 @@ func TestBackupSchedule(t *testing.T) {
 	at(24, 12, 41)
 	due(2, "after a run by hand")
 	at(25, 12, 31)
-	vol(s.wr).free = func(string) (int64, error) { return 1, nil }
+	s.volume.free = func(string) (int64, error) { return 1, nil }
 	due(2, "the next day on a full shared drive")
 	if last := s.tasks(t)[0].Last; last == nil || last.State != backupFailed || !strings.Contains(last.Error, "free space") {
 		t.Errorf("last run %+v, want the refusal kept", last)
 	}
-	vol(s.wr).free = storage.FreeBytes
+	s.volume.free = storage.FreeBytes
 	due(2, "the failed instant again")
 	at(26, 12, 31)
 	due(2, "the day after: the two last copies are kept")
@@ -383,7 +440,7 @@ func TestBackupSchedule(t *testing.T) {
 // TestBackupTaskChanges checks the update and the deletion of a task, and
 // the shared drives proposed.
 func TestBackupTaskChanges(t *testing.T) {
-	s := newBackupSetup(t)
+	s := newSetup(t)
 	id := s.task(t, backupBody)
 	s.run(t, id)
 	status, answer := s.send(t, http.MethodPatch, backupTasksPath+"/"+id, strings.Replace(backupBody, "Nightly db1", "Renamed", 1), nil)
@@ -405,7 +462,7 @@ func TestBackupTaskChanges(t *testing.T) {
 // LUN to the shared drive itself, under the name of the LUN, and that its
 // copies are listed there.
 func TestBackupToTheDriveItself(t *testing.T) {
-	s := newBackupSetup(t)
+	s := newSetup(t)
 	s.run(t, s.task(t, strings.Replace(backupBody, "luns/nightly", "", 1)))
 	entries, err := os.ReadDir(filepath.Join(s.shares, testShare, shareDataDir, "db1"))
 	if err != nil || len(entries) != 2 {
@@ -420,7 +477,7 @@ func TestBackupToTheDriveItself(t *testing.T) {
 // TestBackupFolders checks the folders proposed as a destination: the plain
 // folders a task can name, in the drive or in one of its folders.
 func TestBackupFolders(t *testing.T) {
-	s := newBackupSetup(t)
+	s := newSetup(t)
 	data := filepath.Join(s.shares, testShare, shareDataDir)
 	for _, dir := range []string{"luns/nightly", "luns/with space", "photos", ".hidden", "a/b/c/d"} {
 		if err := os.MkdirAll(filepath.Join(data, dir), 0o750); err != nil {
@@ -457,19 +514,10 @@ func TestBackupFolders(t *testing.T) {
 	}
 }
 
-// TestBackupTasksAreOffWithoutSharedDrives checks that a service started
-// without the directory of the shared drives answers 501.
-func TestBackupTasksAreOffWithoutSharedDrives(t *testing.T) {
-	s := newWriteSetup(t)
-	if status, _ := s.send(t, http.MethodGet, backupTasksPath, "", nil); status != http.StatusNotImplemented {
-		t.Errorf("got %d, want 501", status)
-	}
-}
-
 // TestBackupStateFailures checks the answers when the tasks or the shared
 // drives cannot be read.
 func TestBackupStateFailures(t *testing.T) {
-	s := newBackupSetup(t)
+	s := newSetup(t)
 	id := s.task(t, backupBody)
 	testkit.Put(t, s.b.tasksPath(), "{not json")
 	for _, call := range [][2]string{{http.MethodGet, backupTasksPath}, {http.MethodPost, backupTasksPath}, {http.MethodPost, backupTasksPath + "/" + id + "/run"}} {
@@ -477,10 +525,10 @@ func TestBackupStateFailures(t *testing.T) {
 			t.Errorf("%s %s with a broken tasks file: got %d, want 500", call[0], call[1], status)
 		}
 	}
-	if err := s.b.startDue(); err == nil {
+	if err := s.b.StartDue(); err == nil {
 		t.Error("scheduled backups with a broken tasks file: no error")
 	}
-	s.b.sharesDir = filepath.Join(s.shares, "gone")
+	s.b.SharesDir = filepath.Join(s.shares, "gone")
 	if status, _ := s.send(t, http.MethodGet, "ext/backup-destinations", "", nil); status != http.StatusInternalServerError {
 		t.Errorf("destinations without the directory: got %d, want 500", status)
 	}
@@ -505,7 +553,7 @@ func TestSparseCopy(t *testing.T) {
 		t.Fatal(err)
 	}
 	var copied atomic.Int64
-	if err := sparseCopy(context.Background(), src, dst, &copied); err != nil {
+	if err := SparseCopy(context.Background(), src, dst, &copied); err != nil {
 		t.Fatal(err)
 	}
 	want, _ := os.ReadFile(src)
@@ -517,15 +565,15 @@ func TestSparseCopy(t *testing.T) {
 	if used := info.Sys().(*syscall.Stat_t).Blocks * 512; used > 20<<20 || copied.Load() > 20<<20 || copied.Load() < 10<<20 {
 		t.Errorf("copy uses %d bytes and wrote %d, want the 10 MiB of data only", used, copied.Load())
 	}
-	if err := sparseCopy(context.Background(), src, dst, &copied); !errors.Is(err, os.ErrExist) {
+	if err := SparseCopy(context.Background(), src, dst, &copied); !errors.Is(err, os.ErrExist) {
 		t.Errorf("existing destination: got %v, want exist", err)
 	}
-	if err := sparseCopy(context.Background(), filepath.Join(dir, "missing"), dst+"2", &copied); !errors.Is(err, os.ErrNotExist) {
+	if err := SparseCopy(context.Background(), filepath.Join(dir, "missing"), dst+"2", &copied); !errors.Is(err, os.ErrNotExist) {
 		t.Errorf("missing source: got %v, want not exist", err)
 	}
 	stopped, cancel := context.WithCancel(context.Background())
 	cancel()
-	if err := sparseCopy(stopped, src, dst+"3", &copied); !errors.Is(err, context.Canceled) {
+	if err := SparseCopy(stopped, src, dst+"3", &copied); !errors.Is(err, context.Canceled) {
 		t.Errorf("cancelled copy: got %v, want cancelled", err)
 	}
 }
@@ -566,15 +614,15 @@ func restoreBodyOf(copy string) string {
 }
 
 // copied is a service whose shared drive holds one copy of db1.
-func copied(t *testing.T) (backupSetup, string) {
+func copied(t *testing.T) (setup, string) {
 	t.Helper()
-	s := newBackupSetup(t)
+	s := newSetup(t)
 	s.run(t, s.task(t, backupBody))
 	return s, "20261224T120000Z.img"
 }
 
 // restoreOf returns the restore the list of the page tells.
-func (s backupSetup) restoreOf(t *testing.T) *restoreJSON {
+func (s setup) restoreOf(t *testing.T) *restoreJSON {
 	t.Helper()
 	status, answer := s.send(t, http.MethodGet, backupTasksPath, "", nil)
 	var doc backupListJSON
@@ -645,15 +693,15 @@ func TestDeleteCopy(t *testing.T) {
 		t.Fatal(err)
 	}
 	with := func(old, new string) string { return strings.Replace(restoreBodyOf(copy), old, new, 1) }
-	s.b.wr.lio.Lock()
+	s.b.LIO.Lock()
 	s.b.job = &backupJob{}
-	s.b.wr.lio.Unlock()
+	s.b.LIO.Unlock()
 	if status, answer := s.send(t, http.MethodPost, backupCopiesPath+"/delete", restoreBodyOf(copy), nil); status != http.StatusConflict {
 		t.Errorf("deletion while a job runs: got %d %s, want 409", status, answer)
 	}
-	s.b.wr.lio.Lock()
+	s.b.LIO.Lock()
 	s.b.job = nil
-	s.b.wr.lio.Unlock()
+	s.b.LIO.Unlock()
 	for name, c := range map[string]struct {
 		body   string
 		status int
@@ -717,7 +765,7 @@ func TestRestoreCopyRefusals(t *testing.T) {
 			t.Errorf("%s: got %d %s, want %d", c.name, status, answer, c.status)
 		}
 	}
-	vol(s.wr).free = func(string) (int64, error) { return 1, nil }
+	s.volume.free = func(string) (int64, error) { return 1, nil }
 	if status, answer := s.send(t, http.MethodPost, backupCopiesPath+"/restore", restoreBodyOf(copy), nil); status != http.StatusConflict || !strings.Contains(answer, "free space") {
 		t.Errorf("restore on a full volume: got %d %s, want 409", status, answer)
 	}
@@ -738,7 +786,7 @@ func TestRestoreCopyRefusals(t *testing.T) {
 // or that is cancelled says so and leaves no image.
 func TestRestoreCopyFailures(t *testing.T) {
 	restore := backupCopiesPath + "/restore"
-	ended := func(t *testing.T, s backupSetup, state, says string) {
+	ended := func(t *testing.T, s setup, state, says string) {
 		t.Helper()
 		s.b.jobs.Wait()
 		got := s.restoreOf(t)
@@ -751,7 +799,7 @@ func TestRestoreCopyFailures(t *testing.T) {
 	}
 	t.Run("the copy cannot be read", func(t *testing.T) {
 		s, copy := copied(t)
-		s.b.copy = func(_ context.Context, _, dst string, _ *atomic.Int64) error {
+		s.b.Copy = func(_ context.Context, _, dst string, _ *atomic.Int64) error {
 			testkit.Put(t, dst, "half")
 			return errors.New("disk gone")
 		}
@@ -771,7 +819,7 @@ func TestRestoreCopyFailures(t *testing.T) {
 	t.Run("the restore is cancelled", func(t *testing.T) {
 		s, copy := copied(t)
 		started := make(chan struct{})
-		s.b.copy = held(started)
+		s.b.Copy = held(started)
 		if status, answer := s.send(t, http.MethodPost, restore, restoreBodyOf(copy), nil); status != http.StatusOK {
 			t.Fatalf("restore: %d %s", status, answer)
 		}
@@ -789,4 +837,16 @@ func TestRestoreCopyFailures(t *testing.T) {
 		}
 		ended(t, s, backupCancelled, "cancelled")
 	})
+}
+
+// TestBackupUnderTheReserve checks that no copy starts on a shared drive that
+// is under the blocking threshold.
+func TestBackupUnderTheReserve(t *testing.T) {
+	s := newSetup(t)
+	id := s.task(t, backupBody)
+	s.reserve(9)
+	status, answer := s.send(t, http.MethodPost, backupTasksPath+"/"+id+"/run", "", nil)
+	if status != http.StatusConflict || !strings.Contains(answer, "stop under 10%") || len(s.copies(t)) != 0 {
+		t.Errorf("run at 9%% free: got %d %s, want 409 and no copy", status, answer)
+	}
 }

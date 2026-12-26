@@ -292,3 +292,12 @@ func TestScheduledSnapshotsAreTakenByTheLoop(t *testing.T) {
 		t.Fatal("the loop did not stop when cancelled")
 	}
 }
+
+// TestBackupTasksAreOffWithoutSharedDrives checks that a service started
+// without the directory of the shared drives answers 501.
+func TestBackupTasksAreOffWithoutSharedDrives(t *testing.T) {
+	s := newWriteSetup(t)
+	if status, _ := s.send(t, http.MethodGet, "ext/backup-tasks", "", nil); status != http.StatusNotImplemented {
+		t.Errorf("got %d, want 501", status)
+	}
+}

@@ -1,4 +1,4 @@
-package iscsi
+package backup
 
 import (
 	"context"
@@ -63,7 +63,7 @@ type restoreRun struct {
 }
 
 // restoreState describes the restore in progress or the last one, if any.
-func (b *backups) restoreState() *restoreJSON {
+func (b *Service) restoreState() *restoreJSON {
 	if b.restore == nil {
 		return nil
 	}
@@ -103,16 +103,16 @@ func copiesIn(data, dir, lun string) ([]backupCopyJSON, error) {
 // listCopies answers GET /ext/backup-copies?share=&folder=: the copies of
 // every LUN found in a folder of a shared drive, whether a task still names
 // that folder or not.
-func (b *backups) listCopies(w http.ResponseWriter, req *http.Request) {
-	b.wr.lio.Lock()
-	defer b.wr.lio.Unlock()
+func (b *Service) listCopies(w http.ResponseWriter, req *http.Request) {
+	b.LIO.Lock()
+	defer b.LIO.Unlock()
 	query := req.URL.Query()
 	folder, err := b.folder(query.Get("share"), query.Get("folder"))
 	if err != nil {
 		web.RespondError(w, req, err)
 		return
 	}
-	data := filepath.Join(b.sharesDir, query.Get("share"), shareDataDir)
+	data := filepath.Join(b.SharesDir, query.Get("share"), shareDataDir)
 	list := []backupCopyJSON{}
 	entries, err := os.ReadDir(folder)
 	if err != nil && !errors.Is(err, os.ErrNotExist) {
@@ -143,7 +143,7 @@ type copySource struct {
 
 // copySource returns the image of a copy and what describes it. A copy
 // without its description is restored with the write cache off.
-func (b *backups) copySource(in copyRestoreRequest) (copySource, error) {
+func (b *Service) copySource(in copyRestoreRequest) (copySource, error) {
 	folder, err := b.folder(in.Share, in.Folder)
 	if err != nil {
 		return copySource{}, err
@@ -151,7 +151,7 @@ func (b *backups) copySource(in copyRestoreRequest) (copySource, error) {
 	if !lun.NamePattern.MatchString(in.Lun) || !backupCopyPattern.MatchString(in.Copy) {
 		return copySource{}, web.BadRequest("lun and copy must name a copy as the list gives it")
 	}
-	data := filepath.Join(b.sharesDir, in.Share, shareDataDir)
+	data := filepath.Join(b.SharesDir, in.Share, shareDataDir)
 	image := filepath.Join(folder, in.Lun, in.Copy)
 	info, err := regularFile(data, image)
 	if errors.Is(err, os.ErrNotExist) {
@@ -181,7 +181,7 @@ func (b *backups) copySource(in copyRestoreRequest) (copySource, error) {
 // deleteCopy answers POST /ext/backup-copies/delete: one copy is deleted from
 // its shared drive, with what describes it. It is refused while a backup or a
 // restore runs: one of them may be reading the copy or its folder.
-func (b *backups) deleteCopy(_ context.Context, _ string, body json.RawMessage) (any, error) {
+func (b *Service) deleteCopy(_ context.Context, _ string, body json.RawMessage) (any, error) {
 	in, err := web.DecodeBody[copyRestoreRequest](body)
 	if err != nil {
 		return nil, err
@@ -196,7 +196,7 @@ func (b *backups) deleteCopy(_ context.Context, _ string, body json.RawMessage) 
 	if b.job != nil {
 		return nil, web.Conflict("a backup or a restore runs: delete the copy when it is over")
 	}
-	data := filepath.Join(b.sharesDir, in.Share, shareDataDir)
+	data := filepath.Join(b.SharesDir, in.Share, shareDataDir)
 	image := filepath.Join(folder, in.Lun, in.Copy)
 	if _, err := regularFile(data, image); errors.Is(err, os.ErrNotExist) {
 		return nil, web.NotFound("copy")
@@ -220,7 +220,7 @@ func (b *backups) deleteCopy(_ context.Context, _ string, body json.RawMessage) 
 // restoreCopy answers POST /ext/backup-copies/restore: a new LUN is made of a
 // copy. The image is copied in the background and the answer does not wait
 // for it: the list of the tasks tells the progress and the result.
-func (b *backups) restoreCopy(_ context.Context, _ string, body json.RawMessage) (any, error) {
+func (b *Service) restoreCopy(_ context.Context, _ string, body json.RawMessage) (any, error) {
 	in, err := web.DecodeBody[copyRestoreRequest](body)
 	if err != nil {
 		return nil, err
@@ -236,18 +236,18 @@ func (b *backups) restoreCopy(_ context.Context, _ string, body json.RawMessage)
 		return nil, err
 	}
 	image, side := source.image, source.side
-	if _, err := b.wr.snapshots.NewLUNTargets(snapshot.RestoreRequest{Name: in.Name, HostGroupIDs: in.HostGroupIDs}); err != nil {
+	if _, err := b.Snapshots.NewLUNTargets(snapshot.RestoreRequest{Name: in.Name, HostGroupIDs: in.HostGroupIDs}); err != nil {
 		return nil, err
 	}
-	file := filepath.Join(b.wr.lunDir, in.Name+".img")
+	file := filepath.Join(b.Dir, in.Name+".img")
 	if _, err := os.Lstat(file); err == nil {
 		return nil, web.Conflict("an image named %s already exists", filepath.Base(file))
 	}
-	if err := b.wr.snapshots.CheckRoom(in.Name, source.usedBytes); err != nil {
+	if err := b.Snapshots.CheckRoom(in.Name, source.usedBytes); err != nil {
 		return nil, err
 	}
-	ctx, cancel := context.WithTimeout(b.ctx, backupCopyDeadline)
-	job := &backupJob{started: b.wr.now(), total: source.usedBytes, cancel: cancel}
+	ctx, cancel := context.WithTimeout(b.Work, backupCopyDeadline)
+	job := &backupJob{started: b.Now(), total: source.usedBytes, cancel: cancel}
 	b.job = job
 	b.restore = &restoreRun{job: job, doc: restoreJSON{
 		Name: in.Name, Copy: in.Lun + "/" + in.Copy, State: restoreRunning, StartedAt: job.started, TotalBytes: source.usedBytes,
@@ -256,7 +256,7 @@ func (b *backups) restoreCopy(_ context.Context, _ string, body json.RawMessage)
 	go func() {
 		defer b.jobs.Done()
 		defer cancel()
-		err := b.copy(ctx, image, file, &job.copied)
+		err := b.Copy(ctx, image, file, &job.copied)
 		if err == nil {
 			err = os.Chmod(file, lunImageMode)
 		}
@@ -267,22 +267,22 @@ func (b *backups) restoreCopy(_ context.Context, _ string, body json.RawMessage)
 
 // conclude ends a restore: the copied image becomes a LUN, or is removed when
 // the copy or LIO failed. The result is kept for the page.
-func (b *backups) conclude(ctx context.Context, in copyRestoreRequest, file string, side backupSidecar, err error) {
-	b.wr.lio.Lock()
-	defer b.wr.lio.Unlock()
+func (b *Service) conclude(ctx context.Context, in copyRestoreRequest, file string, side backupSidecar, err error) {
+	b.LIO.Lock()
+	defer b.LIO.Unlock()
 	job := b.job
 	b.job = nil
 	if err == nil {
 		err = b.attach(ctx, in, file, side)
 	}
-	now := b.wr.now()
+	now := b.Now()
 	doc := &b.restore.doc
 	doc.At, doc.CopiedBytes, doc.State = &now, job.copied.Load(), backupSuccessful
 	if err == nil {
 		slog.Info("copy restored as a LUN", "copy", doc.Copy, "lun", in.Name)
 		return
 	}
-	b.wr.luns.DiscardImage(file)
+	b.LUNs.DiscardImage(file)
 	doc.State, doc.Error = backupFailed, err.Error()
 	if errors.Is(err, context.Canceled) {
 		doc.State, doc.Error = backupCancelled, "cancelled"
@@ -292,18 +292,18 @@ func (b *backups) conclude(ctx context.Context, in copyRestoreRequest, file stri
 
 // attach creates the LUN on the restored image. The name and the host groups
 // are checked again: they may have changed while the image was copied.
-func (b *backups) attach(ctx context.Context, in copyRestoreRequest, file string, side backupSidecar) error {
-	iqns, err := b.wr.snapshots.NewLUNTargets(snapshot.RestoreRequest{Name: in.Name, HostGroupIDs: in.HostGroupIDs})
+func (b *Service) attach(ctx context.Context, in copyRestoreRequest, file string, side backupSidecar) error {
+	iqns, err := b.Snapshots.NewLUNTargets(snapshot.RestoreRequest{Name: in.Name, HostGroupIDs: in.HostGroupIDs})
 	if err != nil {
 		return err
 	}
 	params := map[string]any{"name": in.Name, "file": file, "size": side.SizeBytes, "write_back": side.WriteCache, "targets": iqns}
-	return b.wr.lio.Apply(ctx, "create_lun", params)
+	return b.LIO.Apply(ctx, "create_lun", params)
 }
 
 // cancelRestore answers POST /ext/backup-copies/restore/cancel: the restore
 // in progress stops and leaves no image.
-func (b *backups) cancelRestore(_ context.Context, _ string, _ json.RawMessage) (any, error) {
+func (b *Service) cancelRestore(_ context.Context, _ string, _ json.RawMessage) (any, error) {
 	if b.job == nil || b.restore == nil || b.restore.job != b.job {
 		return nil, web.Conflict("no restore is running")
 	}

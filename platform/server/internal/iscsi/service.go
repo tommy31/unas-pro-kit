@@ -17,6 +17,7 @@ import (
 
 	"golang.org/x/sync/errgroup"
 
+	"github.com/tommy31/unas-pro-kit/platform/server/internal/backup"
 	"github.com/tommy31/unas-pro-kit/platform/server/internal/config"
 	"github.com/tommy31/unas-pro-kit/platform/server/internal/health"
 	"github.com/tommy31/unas-pro-kit/platform/server/internal/hostgroup"
@@ -156,14 +157,17 @@ func newService(work context.Context, s config.Config) (service, error) {
 	wr.luns = &lun.Service{LIO: wr.lio, PoolID: s.PoolID, Dir: s.LunDir, Volume: wr.volume}
 	wr.snapshots = &snapshot.Service{LIO: wr.lio, Dir: s.LunDir, Volume: wr.volume, Space: wr.space, LUNs: wr.luns, Notify: silent{}, Now: time.Now, Extents: read.extents}
 	wr.luns.Snapshots = wr.snapshots
-	wr.backups = &backups{wr: wr, sharesDir: s.SharedDrives(), ctx: work, copy: sparseCopy}
+	wr.backups = &backup.Service{
+		LIO: wr.lio, Dir: s.LunDir, SharesDir: s.SharedDrives(), Volume: wr.volume, Space: wr.space, Snapshots: wr.snapshots, LUNs: wr.luns,
+		Notify: silent{}, Now: time.Now, Work: work, Copy: backup.SparseCopy,
+	}
 	wr.space.SharesDir = s.SharedDrives()
 	if s.AlarmAgent != "" {
 		alarms, err := unifi.NewNotifier(s.AlarmAgent, s.UnifiCore, s.Addr, filepath.Join(s.LunDir, snapshot.Dir, unifi.MarkerFile))
 		if err != nil {
 			return service{}, err
 		}
-		wr.notify, wr.space.Notify, wr.snapshots.Notify, svc.alarms = alarms, alarms, alarms, alarms
+		wr.notify, wr.space.Notify, wr.snapshots.Notify, wr.backups.Notify, svc.alarms = alarms, alarms, alarms, alarms, alarms
 	}
 	svc.wr = wr
 	return svc, nil
@@ -203,8 +207,8 @@ func (s service) start(ctx context.Context, tasks *sync.WaitGroup) {
 	}
 	tasks.Go(func() { afterEach(ctx, snapshot.ScheduleTick, "scheduled snapshots", wr.snapshots.TakeDue) })
 	tasks.Go(func() {
-		afterEach(ctx, snapshot.ScheduleTick, "scheduled backups", wr.backups.startDue)
-		wr.backups.jobs.Wait()
+		afterEach(ctx, snapshot.ScheduleTick, "scheduled backups", wr.backups.StartDue)
+		wr.backups.Wait()
 	})
 }
 
