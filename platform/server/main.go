@@ -20,6 +20,7 @@ import (
 	"strings"
 	"syscall"
 	"time"
+	"unas-kitd/internal/health"
 	"unas-kitd/internal/lio"
 	"unas-kitd/internal/storage"
 	"unas-kitd/internal/unifi"
@@ -39,7 +40,7 @@ func newServer(addr string, a api, wr *writer) *http.Server {
 		mux.HandleFunc("GET "+metricsRoute, a.metrics.get)
 	}
 	if a.health != nil {
-		mux.HandleFunc("GET "+healthRoute, a.health.get)
+		mux.HandleFunc("GET "+health.Route, a.health.Get)
 	}
 	if wr != nil && len(wr.roles) > 0 {
 		wr.routes(mux)
@@ -81,7 +82,7 @@ func run(ctx context.Context, s settings) error {
 	read.metrics = newMetrics(read.lio, s.throughput)
 	if s.kitDir != "" {
 		read.health = s.health()
-		read.health.noteChanges()
+		read.health.NoteChanges()
 	}
 	var wr *writer
 	if s.writeRoles != "" || s.csiAddr != "" {
@@ -124,7 +125,7 @@ func run(ctx context.Context, s settings) error {
 		if wr != nil {
 			alarms = wr.alarms
 		}
-		go read.health.tellAfter(work, healthGrace, alarms)
+		go read.health.TellAfter(work, health.Grace, alarms)
 	}
 	go func() {
 		defer close(sampler)
@@ -199,7 +200,7 @@ func main() {
 	images := flag.Bool("check-images", false, "exit with 1 when a saved LUN has no image: run before the targets are restored, because LIO creates a missing image empty")
 	flag.Parse()
 	if *images {
-		missing, err := missingImages(nasPaths(s.kitDir).saved)
+		missing, err := health.MissingImages(health.NASPaths(s.kitDir).Saved)
 		if err != nil {
 			log.Fatalf("ERROR saved targets: %v", err)
 		}
@@ -209,14 +210,14 @@ func main() {
 		return
 	}
 	if *check {
-		checks := s.health().report()
+		checks := s.health().Report()
 		for _, c := range checks {
 			fmt.Printf("%-8s %-15s %s\n", c.State, c.ID, c.Detail)
 			if c.Remedy != "" {
 				fmt.Printf("         %-15s -> %s\n", "", c.Remedy)
 			}
 		}
-		if worst(checks) == healthBroken {
+		if health.Worst(checks) == health.Broken {
 			os.Exit(1)
 		}
 		return
