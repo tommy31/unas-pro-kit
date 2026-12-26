@@ -1,4 +1,4 @@
-package main
+package s3
 
 import (
 	"context"
@@ -16,16 +16,16 @@ import (
 const (
 	s3TransferTimeout = 30 * time.Minute
 	// nginx refuses a larger request body before the service sees it.
-	maxUploadBytes = 1 << 30
+	MaxUploadBytes = 1 << 30
 )
 
 // transfer checks who asks and what object a download or an upload is about.
 // It returns the client and the object, or answers the refusal and returns nil.
-func (a s3API) transfer(w http.ResponseWriter, req *http.Request, change bool) (*s3Client, string) {
+func (a API) transfer(w http.ResponseWriter, req *http.Request, change bool) (*s3Client, string) {
 	bucket, key := req.PathValue("bucket"), req.URL.Query().Get("key")
 	err := a.allow(req, change)
 	if err == nil {
-		err = firstRefusal(errors.Join(checkBucket(bucket), checkKey(key)))
+		err = firstRefusal(errors.Join(CheckBucket(bucket), checkKey(key)))
 	}
 	var client *s3Client
 	if err == nil {
@@ -40,7 +40,7 @@ func (a s3API) transfer(w http.ResponseWriter, req *http.Request, change bool) (
 
 // download answers GET /ext/s3/buckets/{bucket}/object?key=K with the object,
 // always as a file to save: an object must never run as a page of UniFi OS.
-func (a s3API) download(w http.ResponseWriter, req *http.Request) {
+func (a API) download(w http.ResponseWriter, req *http.Request) {
 	client, resource := a.transfer(w, req, false)
 	if client == nil {
 		return
@@ -55,12 +55,12 @@ func (a s3API) download(w http.ResponseWriter, req *http.Request) {
 	}
 	defer resp.Body.Close()
 	if resp.StatusCode != http.StatusOK {
-		web.RespondError(w, req, refusalOf(resp))
+		web.RespondError(w, req, RefusalOf(resp))
 		return
 	}
 	header := w.Header()
 	header.Set("Content-Type", "application/octet-stream")
-	header.Set("Content-Disposition", "attachment; filename*=UTF-8''"+s3Escape(path.Base(resource), false))
+	header.Set("Content-Disposition", "attachment; filename*=UTF-8''"+Escape(path.Base(resource), false))
 	header.Set("X-Content-Type-Options", "nosniff")
 	// nginx would otherwise keep up to 1 GB of the object on the system disk when the browser is slow.
 	header.Set("X-Accel-Buffering", "no")
@@ -76,15 +76,15 @@ func (a s3API) download(w http.ResponseWriter, req *http.Request) {
 // upload answers PUT /ext/s3/buckets/{bucket}/object?key=K: the content goes
 // to the S3 server as it arrives, in one request, which rclone writes to disk
 // as it arrives too. Nothing is held in memory.
-func (a s3API) upload(w http.ResponseWriter, req *http.Request) {
+func (a API) upload(w http.ResponseWriter, req *http.Request) {
 	client, resource := a.transfer(w, req, true)
 	if client == nil {
 		return
 	}
 	size := req.ContentLength
-	if size < 0 || size > maxUploadBytes {
+	if size < 0 || size > MaxUploadBytes {
 		web.RespondError(w, req, web.Refuse(http.StatusRequestEntityTooLarge, "ErrTooLarge",
-			fmt.Sprintf("an upload from this page holds at most %d bytes and says its size: use an S3 client for more", int64(maxUploadBytes))))
+			fmt.Sprintf("an upload from this page holds at most %d bytes and says its size: use an S3 client for more", int64(MaxUploadBytes))))
 		return
 	}
 	allowTime(w, s3TransferTimeout)
@@ -97,7 +97,7 @@ func (a s3API) upload(w http.ResponseWriter, req *http.Request) {
 	}
 	defer resp.Body.Close()
 	if resp.StatusCode != http.StatusOK {
-		web.RespondError(w, req, refusalOf(resp))
+		web.RespondError(w, req, RefusalOf(resp))
 		return
 	}
 	log.Printf("INFO applied %s %.200q (%d bytes) user=%.64q", req.Method, resource, size, req.Header.Get("X-UserId"))

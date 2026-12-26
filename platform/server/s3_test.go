@@ -20,6 +20,7 @@ import (
 	"testing"
 	"time"
 	"unas-kitd/internal/lio"
+	"unas-kitd/internal/s3"
 	"unas-kitd/internal/testkit"
 	"unas-kitd/internal/web"
 )
@@ -73,7 +74,7 @@ func signed(req *http.Request) bool {
 	if err != nil {
 		return false
 	}
-	signV4(check, testKeyID, testSecret, req.Header.Get("X-Amz-Content-Sha256"), when)
+	s3.SignV4(check, testKeyID, testSecret, req.Header.Get("X-Amz-Content-Sha256"), when)
 	return check.Header.Get("Authorization") == req.Header.Get("Authorization")
 }
 
@@ -229,7 +230,7 @@ func (f *fakeS3) fill(bucket, prefix string, count int) {
 // s3Bench is a service with the S3 page, in front of a fake S3 server set up as s3-install.sh sets up the real one.
 type s3Bench struct {
 	fake    *fakeS3
-	cfg     s3Config
+	cfg     s3.Config
 	api     *httptest.Server
 	journal *testkit.Journal
 }
@@ -243,7 +244,7 @@ func writeFile(t *testing.T, path, content string) {
 }
 
 // startAPI starts the service with the S3 page for the given setup; without roles it is read-only.
-func startAPI(t *testing.T, cfg s3Config, roles []string) (*httptest.Server, *testkit.Journal) {
+func startAPI(t *testing.T, cfg s3.Config, roles []string) (*httptest.Server, *testkit.Journal) {
 	t.Helper()
 	logged := testkit.CaptureJournal(t)
 	read := api{readRoles: []string{"owner"}, lio: lio.Reader{Root: testkit.FakeLIO(t)}, poolID: testkit.Pool, nics: oneNIC, s3: cfg}
@@ -263,14 +264,14 @@ func newS3Bench(t *testing.T) s3Bench {
 		"photos": {"2026/a.jpg": []byte("aaaa"), "2026/b c+d.jpg": []byte("bb"), "2026/raw/x.dng": []byte("xxxxxx"), "readme.txt": []byte("hello")},
 		"backup": {},
 	}}
-	s3 := httptest.NewTLSServer(fake)
-	t.Cleanup(s3.Close)
+	server := httptest.NewTLSServer(fake)
+	t.Cleanup(server.Close)
 	dir := t.TempDir()
-	port := s3.Listener.Addr().(*net.TCPAddr).Port
+	port := server.Listener.Addr().(*net.TCPAddr).Port
 	writeFile(t, filepath.Join(dir, "settings.env"), fmt.Sprintf("POOL_UUID=%s\nS3_SHARE=S3\nS3_PORT=%d\nS3_HOSTS=127.0.0.1,nas.example.lan\n", testkit.Pool, port))
-	writeFile(t, filepath.Join(dir, "tls.crt"), string(pem.EncodeToMemory(&pem.Block{Type: "CERTIFICATE", Bytes: s3.Certificate().Raw})))
+	writeFile(t, filepath.Join(dir, "tls.crt"), string(pem.EncodeToMemory(&pem.Block{Type: "CERTIFICATE", Bytes: server.Certificate().Raw})))
 	writeFile(t, filepath.Join(dir, "auth.env"), fmt.Sprintf("RCLONE_AUTH_KEY='\"%s,%s\",\"%s,%s\"'\n", testKeyID, testSecret, otherKeyID, strings.Repeat("f", 40)))
-	bench := s3Bench{fake: fake, cfg: s3Config{settings: filepath.Join(dir, "settings.env"), dir: dir}}
+	bench := s3Bench{fake: fake, cfg: s3.Config{Settings: filepath.Join(dir, "settings.env"), Dir: dir}}
 	bench.api, bench.journal = startAPI(t, bench.cfg, []string{"owner"})
 	return bench
 }
@@ -328,27 +329,27 @@ func TestStatusSaysWhatTheServerIsDoing(t *testing.T) {
 		t.Errorf("the status holds a secret: %s", got)
 	}
 
-	writeFile(t, filepath.Join(b.cfg.dir, "auth.env"), fmt.Sprintf("RCLONE_AUTH_KEY='\"%s,%s\"'\n", testKeyID, strings.Repeat("0", 40)))
+	writeFile(t, filepath.Join(b.cfg.Dir, "auth.env"), fmt.Sprintf("RCLONE_AUTH_KEY='\"%s,%s\"'\n", testKeyID, strings.Repeat("0", 40)))
 	b.expect(t, http.MethodGet, "status", "", http.StatusOK, `"state":"error"`, "does not answer as expected")
 	b.expect(t, http.MethodGet, "buckets", "", http.StatusBadGateway, "ErrS3", "SignatureDoesNotMatch")
 
-	writeFile(t, filepath.Join(b.cfg.dir, "tls.crt"), "not a certificate")
+	writeFile(t, filepath.Join(b.cfg.Dir, "tls.crt"), "not a certificate")
 	b.expect(t, http.MethodGet, "status", "", http.StatusOK, `"state":"error"`, `"certificateExpires":""`)
 	b.expect(t, http.MethodGet, "buckets", "", http.StatusInternalServerError, "ErrInternal")
-	writeFile(t, filepath.Join(b.cfg.dir, "tls.crt"), "-----BEGIN CERTIFICATE-----\nAAAA\n-----END CERTIFICATE-----\n")
+	writeFile(t, filepath.Join(b.cfg.Dir, "tls.crt"), "-----BEGIN CERTIFICATE-----\nAAAA\n-----END CERTIFICATE-----\n")
 	b.expect(t, http.MethodGet, "status", "", http.StatusOK, `"state":"error"`, `"certificateExpires":""`)
 
-	if err := os.Rename(filepath.Join(b.cfg.dir, "tls.crt"), filepath.Join(b.cfg.dir, "tls.old")); err != nil {
+	if err := os.Rename(filepath.Join(b.cfg.Dir, "tls.crt"), filepath.Join(b.cfg.Dir, "tls.old")); err != nil {
 		t.Fatal(err)
 	}
 	b.expect(t, http.MethodGet, "status", "", http.StatusOK, `"state":"not_installed"`, `"share":"S3"`, `"keyIds":[]`)
 	b.expect(t, http.MethodGet, "buckets", "", http.StatusServiceUnavailable, "ErrS3NotInstalled")
 	b.expect(t, http.MethodGet, "certificate", "", http.StatusServiceUnavailable, "ErrS3NotInstalled")
 
-	writeFile(t, b.cfg.settings, "S3_SHARE=S3\nS3_PORT=9000\nS3_HOSTS=bad host\n")
+	writeFile(t, b.cfg.Settings, "S3_SHARE=S3\nS3_PORT=9000\nS3_HOSTS=bad host\n")
 	b.expect(t, http.MethodGet, "status", "", http.StatusOK, `"state":"error"`, "malformed")
 	b.expect(t, http.MethodGet, "buckets", "", http.StatusInternalServerError, "ErrInternal")
-	writeFile(t, b.cfg.settings, "POOL_UUID="+testkit.Pool+"\n")
+	writeFile(t, b.cfg.Settings, "POOL_UUID="+testkit.Pool+"\n")
 	b.expect(t, http.MethodGet, "status", "", http.StatusOK, `"state":"not_configured"`, `"endpoints":[]`)
 	b.expect(t, http.MethodPost, "buckets", `{"name":"new-bucket"}`, http.StatusServiceUnavailable, "ErrS3NotInstalled")
 }
@@ -356,11 +357,11 @@ func TestStatusSaysWhatTheServerIsDoing(t *testing.T) {
 // fakeURL returns the address of the fake S3 server.
 func (b s3Bench) fakeURL(t *testing.T) string {
 	t.Helper()
-	setup, err := b.cfg.load()
+	setup, err := b.cfg.Load()
 	if err != nil {
 		t.Fatal(err)
 	}
-	return net.JoinHostPort("127.0.0.1", setup.port)
+	return net.JoinHostPort("127.0.0.1", setup.Port)
 }
 
 func TestStatusSeesAStoppedServer(t *testing.T) {
@@ -371,7 +372,7 @@ func TestStatusSeesAStoppedServer(t *testing.T) {
 	}
 	port := free.Addr().(*net.TCPAddr).Port
 	free.Close()
-	writeFile(t, b.cfg.settings, fmt.Sprintf("S3_SHARE=S3\nS3_PORT=%d\nS3_HOSTS=127.0.0.1\n", port))
+	writeFile(t, b.cfg.Settings, fmt.Sprintf("S3_SHARE=S3\nS3_PORT=%d\nS3_HOSTS=127.0.0.1\n", port))
 	b.expect(t, http.MethodGet, "status", "", http.StatusOK, `"state":"stopped"`, "not running")
 	b.expect(t, http.MethodGet, "buckets", "", http.StatusServiceUnavailable, "ErrS3Stopped")
 	resp, got := b.call(t, http.MethodGet, "buckets/photos/object?key=readme.txt", nil, nil)
@@ -475,16 +476,16 @@ func TestObjectsAreListedByFolder(t *testing.T) {
 
 func TestObjectsAreListedPageAfterPage(t *testing.T) {
 	b := newS3Bench(t)
-	b.fake.fill("backup", "", listPageKeys+5)
+	b.fake.fill("backup", "", s3.ListPageKeys+5)
 	b.fake.fill("backup", "sub/", 1)
-	var first listingJSON
+	var first s3.ListingJSON
 	decodeJSON(t, b.expect(t, http.MethodGet, "buckets/backup/objects", "", http.StatusOK), &first)
-	if len(first.Objects) != listPageKeys || first.Next == "" || len(first.Folders) != 1 {
+	if len(first.Objects) != s3.ListPageKeys || first.Next == "" || len(first.Folders) != 1 {
 		t.Fatalf("first page: %d objects, next %q, folders %v", len(first.Objects), first.Next, first.Folders)
 	}
-	var second listingJSON
+	var second s3.ListingJSON
 	decodeJSON(t, b.expect(t, http.MethodGet, "buckets/backup/objects?token="+url.QueryEscape(first.Next), "", http.StatusOK), &second)
-	if len(second.Objects) != 5 || second.Next != "" || second.Objects[4].Key != fmt.Sprintf("object-%05d", listPageKeys+4) {
+	if len(second.Objects) != 5 || second.Next != "" || second.Objects[4].Key != fmt.Sprintf("object-%05d", s3.ListPageKeys+4) {
 		t.Errorf("second page: %d objects, next %q", len(second.Objects), second.Next)
 	}
 	// rclone names the folders again on every page: the page of the browser shows each one once.
@@ -511,12 +512,12 @@ func TestBucketNamesNeverLeaveTheSharedDrive(t *testing.T) {
 		t.Errorf("a refused bucket name reached the S3 server: %v", b.fake.calls)
 	}
 	for _, name := range []string{"", ".", "..", "a/b", `a\b`, "a\nb", "a\x7fb", string([]byte{0xff, 0xfe})} {
-		if checkBucket(name) == nil {
+		if s3.CheckBucket(name) == nil {
 			t.Errorf("checkBucket accepts %q", name)
 		}
 	}
 	for _, name := range []string{"photos", "My Folder", "été"} {
-		if err := checkBucket(name); err != nil {
+		if err := s3.CheckBucket(name); err != nil {
 			t.Errorf("checkBucket refuses %q: %v", name, err)
 		}
 	}
@@ -528,20 +529,20 @@ func TestUsageCountsEveryObjectBelowAPrefix(t *testing.T) {
 	b.expect(t, http.MethodGet, "buckets/photos/usage?prefix="+url.QueryEscape("2026/raw/"), "", http.StatusOK, `{"objects":1,"bytes":6,"complete":true}`)
 	b.expect(t, http.MethodGet, "buckets/photos/usage?prefix=nofolder", "", http.StatusBadRequest)
 	b.expect(t, http.MethodGet, "buckets/missing/usage", "", http.StatusNotFound)
-	b.fake.fill("backup", "", 2*listPageKeys+5)
-	b.expect(t, http.MethodGet, "buckets/backup/usage", "", http.StatusOK, fmt.Sprintf(`{"objects":%d,"bytes":%d,"complete":true}`, 2*listPageKeys+5, 3*(2*listPageKeys+5)))
+	b.fake.fill("backup", "", 2*s3.ListPageKeys+5)
+	b.expect(t, http.MethodGet, "buckets/backup/usage", "", http.StatusOK, fmt.Sprintf(`{"objects":%d,"bytes":%d,"complete":true}`, 2*s3.ListPageKeys+5, 3*(2*s3.ListPageKeys+5)))
 
-	setup, err := b.cfg.load()
+	setup, err := b.cfg.Load()
 	if err != nil {
 		t.Fatal(err)
 	}
-	client, err := newS3Client(setup)
+	client, err := s3.NewClient(setup)
 	if err != nil {
 		t.Fatal(err)
 	}
 	seen := 0
-	complete, err := client.walk(context.Background(), "backup", "", 2, func(string, int64) bool { seen++; return true })
-	if err != nil || complete || seen != 2*listPageKeys {
+	complete, err := client.Walk(context.Background(), "backup", "", 2, func(string, int64) bool { seen++; return true })
+	if err != nil || complete || seen != 2*s3.ListPageKeys {
 		t.Errorf("walk limited to 2 pages: complete %t, %d objects, %v", complete, seen, err)
 	}
 }
@@ -552,7 +553,7 @@ func TestThePageKnowsWhetherAnUploadWouldReplaceAnObject(t *testing.T) {
 	b.expect(t, http.MethodGet, "buckets/photos/exists?key=2026%2Fnone.jpg", "", http.StatusOK, `{"exists":false}`)
 	b.expect(t, http.MethodGet, "buckets/missing/exists?key=a", "", http.StatusOK, `{"exists":false}`)
 	b.expect(t, http.MethodGet, "buckets/photos/exists?key=..%2Fa", "", http.StatusBadRequest, "ErrBadRequest")
-	writeFile(t, filepath.Join(b.cfg.dir, "auth.env"), fmt.Sprintf("RCLONE_AUTH_KEY='\"%s,%s\"'\n", testKeyID, strings.Repeat("0", 40)))
+	writeFile(t, filepath.Join(b.cfg.Dir, "auth.env"), fmt.Sprintf("RCLONE_AUTH_KEY='\"%s,%s\"'\n", testKeyID, strings.Repeat("0", 40)))
 	b.expect(t, http.MethodGet, "buckets/photos/exists?key=readme.txt", "", http.StatusBadGateway, "ErrS3")
 }
 
@@ -587,9 +588,9 @@ func TestAFolderIsDeletedOnlyWithTheCountTheUserSaw(t *testing.T) {
 	if len(b.fake.buckets["photos"]) != 1 {
 		t.Errorf("objects left: %d", len(b.fake.buckets["photos"]))
 	}
-	b.fake.fill("backup", "many/", maxPurgeKeys+1)
-	b.expect(t, http.MethodDelete, fmt.Sprintf("buckets/backup/objects?prefix=many/&expect=%d", maxPurgeKeys+1), "", http.StatusConflict, "more than 1000 objects")
-	if len(b.fake.buckets["backup"]) != maxPurgeKeys+1 {
+	b.fake.fill("backup", "many/", s3.MaxPurgeKeys+1)
+	b.expect(t, http.MethodDelete, fmt.Sprintf("buckets/backup/objects?prefix=many/&expect=%d", s3.MaxPurgeKeys+1), "", http.StatusConflict, "more than 1000 objects")
+	if len(b.fake.buckets["backup"]) != s3.MaxPurgeKeys+1 {
 		t.Errorf("a refused deletion removed objects: %d left", len(b.fake.buckets["backup"]))
 	}
 }
