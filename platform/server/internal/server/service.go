@@ -11,6 +11,7 @@ import (
 	"github.com/tommy31/unas-pro-kit/platform/server/internal/hostgroup"
 	"github.com/tommy31/unas-pro-kit/platform/server/internal/lio"
 	"github.com/tommy31/unas-pro-kit/platform/server/internal/lun"
+	"github.com/tommy31/unas-pro-kit/platform/server/internal/release"
 	"github.com/tommy31/unas-pro-kit/platform/server/internal/s3"
 	"github.com/tommy31/unas-pro-kit/platform/server/internal/snapshot"
 	"github.com/tommy31/unas-pro-kit/platform/server/internal/space"
@@ -48,6 +49,8 @@ type service struct {
 	health *health.Checker
 	// alarms sends the notifications to UniFi OS, and takes its callback, when it is set.
 	alarms *unifi.Notifier
+	// releases tells the release installed and the latest published, when it is set.
+	releases *release.Service
 }
 
 // newService builds the subjects on a platform. A service that does not
@@ -100,6 +103,9 @@ func (s service) routes(mux *http.ServeMux) {
 	}
 	if s.health != nil {
 		mux.HandleFunc("GET "+health.Route, s.health.Get)
+	}
+	if s.releases != nil {
+		release.Handler{Releases: s.releases}.Routes(mux)
 	}
 	if len(s.writeRoles) > 0 {
 		groups.WriteRoutes(mux)

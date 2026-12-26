@@ -1,4 +1,4 @@
-// Engine of the React override, 1 of 6: the state every file reads and writes, and the way the files
+// Engine of the React override, 1 of 7: the state every file reads and writes, and the way the files
 // of pages/ and drive/ register themselves. build.js assembles the files of core/ one after the other
 // inside one function, so they share their names. Each file of pages/ and drive/ gets a function of
 // its own: it reaches the engine through "kit" and through what the engine hands it, nothing else.
@@ -34,9 +34,11 @@ function register(kind, id, prepare) {
 // That function gets the tools of the engine (toolsFor, in core/react.js) and returns:
 // - override: { applies(type, props), change(props, children) }, for one place of a screen of Drive;
 // - page: { address, entry: { label, after, icon }, draw }, for a screen that Drive does not have;
-// - define: anything that other files use.
+// - define: anything that other files use;
+// - portal: { address, place(document) }, for a page that UniFi OS draws itself (core/portal.js).
 var kit = {
   override: function (id, prepare) { register("override", id, prepare); },
   page: function (id, prepare) { register("page", id, prepare); },
   define: function (id, prepare) { register("piece", id, prepare); },
+  portal: function (id, prepare) { register("portal", id, prepare); },
 };

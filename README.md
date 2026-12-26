@@ -83,7 +83,7 @@ Everything runs in disposable containers, from the root of the repository. The t
 docker run --rm -v "$PWD/platform/server:/src:ro" golang:1 sh -c 'cp -r /src /tmp/s && cd /tmp/s && go vet ./... && go test -cover ./...'
 
 # The interface override, with the real React 18
-docker run --rm -v "$PWD/platform/ui:/src:ro" node:22-alpine sh -c 'mkdir /deps && cd /deps && npm install --silent --no-audit --no-fund react@18.3.1 react-test-renderer@18.3.1 && NODE_PATH=/deps/node_modules node --test "/src/tests/**/*.test.js"'
+docker run --rm -v "$PWD/platform/ui:/src:ro" node:22-alpine sh -c 'mkdir /deps && cd /deps && npm install --silent --no-audit --no-fund react@18.3.1 react-test-renderer@18.3.1 jsdom@24.1.3 && NODE_PATH=/deps/node_modules node --test "/src/tests/**/*.test.js"'
 
 # The installation scripts, one suite each
 for suite in install deploy uninstall; do
