@@ -155,7 +155,7 @@ func TestWatchSpace(t *testing.T) {
 	look := func(percent int64) []string {
 		reserve(s.wr, percent)
 		s.wr.watchSpace()
-		s.wr.alarms.pending.Wait()
+		s.wr.alarms.Pending.Wait()
 		return f.asked("/alarms/events")
 	}
 	if got := look(50); len(got) != 0 {

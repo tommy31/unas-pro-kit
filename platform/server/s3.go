@@ -45,7 +45,10 @@ var bucketNamePattern = regexp.MustCompile(`^[a-z0-9][a-z0-9-]{1,61}[a-z0-9]$`)
 // check; it is nil when the service is read-only.
 type s3API struct {
 	cfg s3Config
-	wr  *writer
+	// roles are the UniFi OS roles that may use the page. authorize accepts a
+	// change of the page; without it the service is read-only and has no page.
+	roles     []string
+	authorize func(req *http.Request) error
 }
 
 // s3Call is one operation of the page on the S3 server: it returns the document to answer.
@@ -142,13 +145,13 @@ func checkPrefix(prefix string) error {
 // data, which the other users of Drive must not read through this service. A
 // change also needs the CSRF token of the session.
 func (a s3API) allow(req *http.Request, change bool) error {
-	if a.wr == nil {
+	if a.authorize == nil {
 		return web.Refuse(http.StatusNotImplemented, "ErrNotImplemented", "unas-kitd is read-only: the S3 page is not available")
 	}
 	if change {
-		return a.wr.authorize(req)
+		return a.authorize(req)
 	}
-	if role := req.Header.Get("X-UserRole"); !slices.Contains(a.wr.roles, role) {
+	if role := req.Header.Get("X-UserRole"); !slices.Contains(a.roles, role) {
 		return web.Refuse(http.StatusForbidden, "ErrForbidden", fmt.Sprintf("role %.40q may not use the S3 page", role))
 	}
 	return nil

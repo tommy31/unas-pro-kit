@@ -25,14 +25,6 @@ const (
 	spaceEvery = 5 * time.Minute
 )
 
-// throughputPointJSON is the mean iSCSI throughput of all the hosts over the
-// time one point of its range covers, which starts at At.
-type throughputPointJSON struct {
-	At                  string `json:"at"`
-	ReadBytesPerSecond  uint64 `json:"readBytesPerSecond"`
-	WriteBytesPerSecond uint64 `json:"writeBytesPerSecond"`
-}
-
 // throughputJSON is the iSCSI throughput over one range, oldest point first.
 type throughputJSON struct {
 	Range           string                `json:"range"`

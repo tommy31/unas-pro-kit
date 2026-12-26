@@ -12,6 +12,7 @@ import (
 	"time"
 	"unas-kitd/internal/lio"
 	"unas-kitd/internal/storage"
+	"unas-kitd/internal/unifi"
 	"unas-kitd/internal/web"
 )
 
@@ -274,7 +275,7 @@ func (wr *writer) takeDue() error {
 		if err := wr.followPlan(b, p, slot); err != nil {
 			log.Printf("ERROR scheduled snapshot of %s: %v", b.Name, err)
 			wr.attempts[b.Serial] = attempt{slot: slot, err: err.Error()}
-			wr.alarms.raise(alarmSnapshotFailed, fmt.Sprintf("The scheduled snapshot of %s was not taken: %v", b.Name, err))
+			wr.alarms.Raise(unifi.SnapshotFailed, fmt.Sprintf("The scheduled snapshot of %s was not taken: %v", b.Name, err))
 		}
 	}
 	return nil

@@ -17,6 +17,7 @@ import (
 	"sync/atomic"
 	"time"
 	"unas-kitd/internal/storage"
+	"unas-kitd/internal/unifi"
 	"unas-kitd/internal/web"
 )
 
@@ -415,7 +416,7 @@ func (b *backups) startDue() error {
 		if err := b.start(t, slot); err != nil {
 			log.Printf("ERROR scheduled backup %q: %v", t.Name, err)
 			t.Last = &backupRun{At: now, State: backupFailed, Error: err.Error(), Slot: slot}
-			b.wr.alarms.raise(alarmBackupFailed, fmt.Sprintf("The scheduled backup task %s did not start: %v", t.Name, err))
+			b.wr.alarms.Raise(unifi.BackupFailed, fmt.Sprintf("The scheduled backup task %s did not start: %v", t.Name, err))
 			tasks[id] = t
 			return b.saveTasks(tasks)
 		}

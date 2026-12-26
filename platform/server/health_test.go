@@ -12,6 +12,7 @@ import (
 	"time"
 	"unas-kitd/internal/lio"
 	"unas-kitd/internal/testkit"
+	"unas-kitd/internal/unifi"
 )
 
 const testKernel = "5.10.216-alpine-unas"
@@ -202,7 +203,7 @@ func TestHealthToldAfterTheStart(t *testing.T) {
 	n := testNotifier(t, f)
 	h := healthyNAS(t)
 	h.tellAfter(context.Background(), 0, n)
-	n.pending.Wait()
+	n.Pending.Wait()
 	if got := f.asked("/alarms/events"); len(got) != 0 || !strings.Contains(journal.String(), "every check is ok") {
 		t.Errorf("healthy: %v, want no alarm and a line in the journal", got)
 	}
@@ -214,7 +215,7 @@ func TestHealthToldAfterTheStart(t *testing.T) {
 	stop()
 	h.tellAfter(stopped, time.Hour, n)
 	h.tellAfter(context.Background(), 0, n)
-	n.pending.Wait()
+	n.Pending.Wait()
 	got := f.asked("/alarms/events")
 	if len(got) != 1 || !strings.Contains(got[0], `"id":"kit.broken"`) || !strings.Contains(got[0], "lio-tools broken: the package targetcli-fb is gone") || !strings.Contains(got[0], " | targets warning") {
 		t.Errorf("got %v, want one alarm that names both checks", got)
@@ -245,15 +246,15 @@ func TestDeclareAlarmOfANewTrigger(t *testing.T) {
 	testkit.CaptureJournal(t)
 	f := newFakeUniFiOS(t)
 	n := testNotifier(t, f)
-	testkit.Put(t, n.marker, alarmBackupFailed+"\n"+alarmSnapshotFailed+"\n"+alarmVolumeLow+"\n"+alarmVolumeFull+"\n")
-	if err := n.declare(context.Background()); err != nil {
+	testkit.Put(t, n.Marker, unifi.BackupFailed+"\n"+unifi.SnapshotFailed+"\n"+unifi.VolumeLow+"\n"+unifi.VolumeFull+"\n")
+	if err := n.Declare(context.Background()); err != nil {
 		t.Fatal(err)
 	}
 	created := f.asked("POST /api/v1/alarms drive ")
 	if len(created) != 1 || !strings.Contains(created[0], `"id":"unas-kit:kit.broken"`) {
 		t.Errorf("got %v, want the alarm of the new trigger alone", created)
 	}
-	if raw, _ := os.ReadFile(n.marker); !strings.HasSuffix(string(raw), alarmKitBroken+"\n") {
+	if raw, _ := os.ReadFile(n.Marker); !strings.HasSuffix(string(raw), unifi.KitBroken+"\n") {
 		t.Errorf("marker %q does not list the new trigger", raw)
 	}
 }

@@ -15,6 +15,7 @@ import (
 	"strings"
 	"time"
 	"unas-kitd/internal/storage"
+	"unas-kitd/internal/unifi"
 	"unas-kitd/internal/web"
 )
 
@@ -301,7 +302,7 @@ func (h health) versions() healthCheck {
 
 // tellAfter waits for the kit to settle, then writes what is not ok in the
 // journal and tells the owner. It tells nothing when the service stops first.
-func (h health) tellAfter(ctx context.Context, grace time.Duration, alarms *notifier) {
+func (h health) tellAfter(ctx context.Context, grace time.Duration, alarms *unifi.Notifier) {
 	select {
 	case <-ctx.Done():
 		return
@@ -318,7 +319,7 @@ func (h health) tellAfter(ctx context.Context, grace time.Duration, alarms *noti
 		level = "ERROR"
 	}
 	log.Printf("%s health check after the start:\n%s", level, found)
-	alarms.raise(alarmKitBroken, strings.ReplaceAll(found, "\n", " | "))
+	alarms.Raise(unifi.KitBroken, strings.ReplaceAll(found, "\n", " | "))
 }
 
 // get answers GET /ext/health.

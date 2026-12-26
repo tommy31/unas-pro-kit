@@ -11,6 +11,7 @@ import (
 	"sync"
 	"time"
 	"unas-kitd/internal/lio"
+	"unas-kitd/internal/unifi"
 	"unas-kitd/internal/web"
 )
 
@@ -33,7 +34,7 @@ type writer struct {
 	free      func(dir string) (int64, error)
 	capacity  func(dir string) (int64, error)
 	reserve   spaceReserve
-	alarms    *notifier
+	alarms    *unifi.Notifier
 	// spaceState is the state of the LUN volume at the last look, to tell a change once.
 	spaceState string
 	attempts   map[string]attempt
