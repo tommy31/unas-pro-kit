@@ -12,6 +12,7 @@ import (
 	"slices"
 	"sort"
 	"strings"
+	"unas-kitd/internal/web"
 )
 
 // interfaceJSON names one network interface a host group listens on.
@@ -45,19 +46,19 @@ func hostGroupID(iqn string) string {
 func (a api) listHostGroups(w http.ResponseWriter, _ *http.Request) {
 	targets, err := a.lio.targets()
 	if err != nil {
-		internalError(w, "read targets", err)
+		web.InternalError(w, "read targets", err)
 		return
 	}
 	nics, err := a.nics()
 	if err != nil {
-		internalError(w, "read network interfaces", err)
+		web.InternalError(w, "read network interfaces", err)
 		return
 	}
 	groups := []hostGroupJSON{}
 	for _, t := range targets {
 		groups = append(groups, toHostGroup(t, nics))
 	}
-	writeJSON(w, http.StatusOK, map[string][]hostGroupJSON{"hostGroups": groups})
+	web.WriteJSON(w, http.StatusOK, map[string][]hostGroupJSON{"hostGroups": groups})
 }
 
 // toHostGroup describes one target, with the interfaces its portals listen on.
@@ -164,7 +165,7 @@ func activeHosts(t target) []string {
 
 // createHostGroup answers POST /host-groups: one LIO target with its hosts and LUNs.
 func (wr *writer) createHostGroup(ctx context.Context, _ string, body json.RawMessage) (any, error) {
-	in, err := decodeBody[hostGroupRequest](body)
+	in, err := web.DecodeBody[hostGroupRequest](body)
 	if err != nil {
 		return nil, err
 	}
@@ -196,17 +197,17 @@ func (wr *writer) createHostGroup(ctx context.Context, _ string, body json.RawMe
 // checkHostGroup validates the name and IQN of a new host group.
 func checkHostGroup(in hostGroupRequest, targets []target) error {
 	if !groupNamePattern.MatchString(in.Name) {
-		return badRequest("name: 1 to 63 letters, digits, spaces, '_', '.' or '-', starting with a letter or digit")
+		return web.BadRequest("name: 1 to 63 letters, digits, spaces, '_', '.' or '-', starting with a letter or digit")
 	}
 	if !iqnPattern.MatchString(in.TargetIQN) || len(in.TargetIQN) > 223 {
-		return badRequest("target IQN must look like iqn.2026-12.lan.unas:name, in lower case")
+		return web.BadRequest("target IQN must look like iqn.2026-12.lan.unas:name, in lower case")
 	}
 	for _, t := range targets {
 		if t.IQN == in.TargetIQN {
-			return conflict("target %s already exists", in.TargetIQN)
+			return web.Conflict("target %s already exists", in.TargetIQN)
 		}
 		if t.Alias == in.Name {
-			return conflict("a host group named %q already exists", in.Name)
+			return web.Conflict("a host group named %q already exists", in.Name)
 		}
 	}
 	return nil
@@ -230,7 +231,7 @@ func (wr *writer) checkInterfaces(asked []interfaceJSON) error {
 	sort.Strings(want)
 	sort.Strings(got)
 	if strings.Join(got, ",") != strings.Join(want, ",") {
-		return badRequest("this NAS serves iSCSI on all its connected interfaces: select exactly %s", strings.Join(want, ", "))
+		return web.BadRequest("this NAS serves iSCSI on all its connected interfaces: select exactly %s", strings.Join(want, ", "))
 	}
 	return nil
 }
@@ -241,13 +242,13 @@ func initiatorParams(targetIQN string, allowed []initiatorJSON) ([]map[string]st
 	seen := map[string]bool{targetIQN: true}
 	for _, i := range allowed {
 		if !iqnPattern.MatchString(i.IQN) || len(i.IQN) > 223 {
-			return nil, badRequest("host IQN %.60q must look like iqn.2026-12.lan.host:name, in lower case", i.IQN)
+			return nil, web.BadRequest("host IQN %.60q must look like iqn.2026-12.lan.host:name, in lower case", i.IQN)
 		}
 		if seen[i.IQN] {
-			return nil, badRequest("host IQN %s is used twice", i.IQN)
+			return nil, web.BadRequest("host IQN %s is used twice", i.IQN)
 		}
 		if !slices.Contains(initiatorSystems, i.OS) {
-			return nil, badRequest("unknown operating system %.40q", i.OS)
+			return nil, web.BadRequest("unknown operating system %.40q", i.OS)
 		}
 		seen[i.IQN] = true
 		hosts = append(hosts, map[string]string{"iqn": i.IQN, "tag": i.OS})
@@ -270,7 +271,7 @@ func backstoreNames(ids []string, stores []backstore) ([]string, error) {
 			}
 		}
 		if !found {
-			return nil, badRequest("unknown LUN %.40q", id)
+			return nil, web.BadRequest("unknown LUN %.40q", id)
 		}
 	}
 	return names, nil
@@ -287,14 +288,14 @@ func (wr *writer) deleteHostGroup(ctx context.Context, id string, _ json.RawMess
 			continue
 		}
 		if hosts := activeHosts(t); len(hosts) > 0 {
-			return nil, conflict("host group %q is in use by %s: disconnect it first", t.Alias, strings.Join(hosts, ", "))
+			return nil, web.Conflict("host group %q is in use by %s: disconnect it first", t.Alias, strings.Join(hosts, ", "))
 		}
 		if err := wr.lio.apply(ctx, "delete_target", map[string]any{"iqn": t.IQN}); err != nil {
 			return nil, err
 		}
 		return struct{}{}, nil
 	}
-	return nil, notFound("host group")
+	return nil, web.NotFound("host group")
 }
 
 // findHostGroup returns the host group the UI expects after a change.
@@ -329,7 +330,7 @@ type hostGroupPatch struct {
 // updateHostGroup answers PATCH /host-groups/{id}: it changes the name, the
 // hosts, the LUNs or the switch of one target.
 func (wr *writer) updateHostGroup(ctx context.Context, id string, body json.RawMessage) (any, error) {
-	in, err := decodeBody[hostGroupPatch](body)
+	in, err := web.DecodeBody[hostGroupPatch](body)
 	if err != nil {
 		return nil, err
 	}
@@ -352,7 +353,7 @@ func (wr *writer) updateHostGroup(ctx context.Context, id string, body json.RawM
 		}
 		return wr.findHostGroup(t.IQN)
 	}
-	return nil, notFound("host group")
+	return nil, web.NotFound("host group")
 }
 
 // hostGroupChanges validates a patch against its target and returns what the
@@ -360,7 +361,7 @@ func (wr *writer) updateHostGroup(ctx context.Context, id string, body json.RawM
 func (wr *writer) hostGroupChanges(in hostGroupPatch, t target, state lioState) (map[string]any, error) {
 	params := map[string]any{"iqn": t.IQN}
 	if in.TargetIQN != nil && *in.TargetIQN != t.IQN {
-		return nil, badRequest("the target IQN of a host group cannot be changed: create a new host group")
+		return nil, web.BadRequest("the target IQN of a host group cannot be changed: create a new host group")
 	}
 	if in.Interfaces != nil {
 		if err := wr.checkInterfaces(*in.Interfaces); err != nil {
@@ -382,11 +383,11 @@ func (wr *writer) hostGroupChanges(in hostGroupPatch, t target, state lioState) 
 // checkRename validates a new host group name, which no other group may hold.
 func checkRename(name string, targets []target) error {
 	if !groupNamePattern.MatchString(name) {
-		return badRequest("name: 1 to 63 letters, digits, spaces, '_', '.' or '-', starting with a letter or digit")
+		return web.BadRequest("name: 1 to 63 letters, digits, spaces, '_', '.' or '-', starting with a letter or digit")
 	}
 	for _, t := range targets {
 		if t.Alias == name {
-			return conflict("a host group named %q already exists", name)
+			return web.Conflict("a host group named %q already exists", name)
 		}
 	}
 	return nil
@@ -403,7 +404,7 @@ func addMembership(params map[string]any, in hostGroupPatch, t target, stores []
 		}
 		for _, iqn := range active {
 			if !listsHost(hosts, iqn) {
-				return conflict("host %s is connected: disconnect it before removing it", iqn)
+				return web.Conflict("host %s is connected: disconnect it before removing it", iqn)
 			}
 		}
 		params["initiators"] = hosts
@@ -415,14 +416,14 @@ func addMembership(params map[string]any, in hostGroupPatch, t target, stores []
 		}
 		for _, name := range t.Backstores {
 			if !slices.Contains(names, name) && len(active) > 0 {
-				return conflict("LUN %q is in use by %s: disconnect it first", name, strings.Join(active, ", "))
+				return web.Conflict("LUN %q is in use by %s: disconnect it first", name, strings.Join(active, ", "))
 			}
 		}
 		params["backstores"] = names
 	}
 	if in.Enabled != nil && *in.Enabled != t.Enabled {
 		if !*in.Enabled && len(active) > 0 {
-			return conflict("host group %q is in use by %s: disconnect it first", t.Alias, strings.Join(active, ", "))
+			return web.Conflict("host group %q is in use by %s: disconnect it first", t.Alias, strings.Join(active, ", "))
 		}
 		params["enabled"] = *in.Enabled
 	}

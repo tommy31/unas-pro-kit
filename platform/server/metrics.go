@@ -13,18 +13,20 @@ import (
 	"strconv"
 	"sync"
 	"time"
+	"unas-kitd/internal/web"
 )
 
 const (
-	metricsRoute = apiPrefix + "ext/metrics"
+	metricsRoute = web.APIPrefix + "ext/metrics"
 	// sampleEvery is the time between two readings of the throughput.
 	sampleEvery = 5 * time.Second
 	// spaceEvery is the time between two measures of the snapshot space,
 	// which reads every extent of every image.
 	spaceEvery = 5 * time.Minute
-	// sessionStats is where LIO keeps the counters of the session of a host.
-	sessionStats = "fabric_statistics/iscsi_sess_stats"
 )
+
+// sessionStats is where LIO keeps the counters of the session of a host.
+const sessionStats = "fabric_statistics/iscsi_sess_stats"
 
 // counters are the bytes one iSCSI session has carried since it opened:
 // read by the host, and written by it.
@@ -392,23 +394,23 @@ func (m *metrics) space() (spaceJSON, error) {
 func (m *metrics) get(w http.ResponseWriter, req *http.Request) {
 	span, err := rangeNamed(req.URL.Query().Get("range"))
 	if err != nil {
-		respondError(w, req, err)
+		web.RespondError(w, req, err)
 		return
 	}
 	hosts, err := m.hosts()
 	if err != nil {
-		internalError(w, "read targets", err)
+		web.InternalError(w, "read targets", err)
 		return
 	}
 	space, err := m.space()
 	if err != nil {
-		internalError(w, "read the space of the LUNs", err)
+		web.InternalError(w, "read the space of the LUNs", err)
 		return
 	}
 	m.mu.Lock()
 	points := m.history[span.name].recent(m.now())
 	m.mu.Unlock()
-	writeJSON(w, http.StatusOK, metricsJSON{
+	web.WriteJSON(w, http.StatusOK, metricsJSON{
 		Hosts:      hosts,
 		Throughput: throughputJSON{Range: span.name, IntervalSeconds: int(span.bucket / time.Second), Points: points},
 		Space:      space,

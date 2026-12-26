@@ -13,6 +13,7 @@ import (
 	"strings"
 	"syscall"
 	"testing"
+	"unas-kitd/internal/web"
 )
 
 // searchItem builds one item of an answer of btrfs: its header, then the
@@ -154,12 +155,12 @@ func TestSnapshotUsage(t *testing.T) {
 		snapshotDir + "/db9/20261224T100000Z.img":      {{7000, 5, 5}, {8000, 40, 5}},
 	}
 	srv := usageServer(t, func(_ context.Context, name string) ([]extent, error) { return places[name], nil })
-	status, answer := do(t, srv, http.MethodGet, apiPrefix+"ext/luns/"+testSerial+"/snapshot-usage", "", testUser)
+	status, answer := do(t, srv, http.MethodGet, web.APIPrefix+"ext/luns/"+testSerial+"/snapshot-usage", "", testUser)
 	want := `{"snapshotBytes":80,"snapshots":[{"id":"20261224T100000Z","heldBytes":150,"ownBytes":0},{"id":"20261224T110000Z-auto","heldBytes":110,"ownBytes":30}],"volumeBytes":`
 	if status != http.StatusOK || !strings.HasPrefix(answer, want) || !strings.Contains(answer, `"freeBytes":`) {
 		t.Errorf("got %d %s, want 200 starting with %s", status, answer, want)
 	}
-	if status, _ := do(t, srv, http.MethodGet, apiPrefix+"ext/luns/nope/snapshot-usage", "", testUser); status != http.StatusNotFound {
+	if status, _ := do(t, srv, http.MethodGet, web.APIPrefix+"ext/luns/nope/snapshot-usage", "", testUser); status != http.StatusNotFound {
 		t.Errorf("unknown LUN: got %d, want 404", status)
 	}
 }
@@ -167,7 +168,7 @@ func TestSnapshotUsage(t *testing.T) {
 // TestSnapshotUsageFailures checks a measure that takes too long, one that
 // cannot read an image, a file deleted while it runs, and too many extents.
 func TestSnapshotUsageFailures(t *testing.T) {
-	path := apiPrefix + "ext/luns/" + testSerial + "/snapshot-usage"
+	path := web.APIPrefix + "ext/luns/" + testSerial + "/snapshot-usage"
 	slowVolume := usageServer(t, func(context.Context, string) ([]extent, error) { return nil, context.DeadlineExceeded })
 	if status, answer := do(t, slowVolume, http.MethodGet, path, "", testUser); status != http.StatusServiceUnavailable || !strings.Contains(answer, "took more than") {
 		t.Errorf("too long: got %d %s, want 503", status, answer)

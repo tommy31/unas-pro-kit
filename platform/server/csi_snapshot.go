@@ -10,6 +10,7 @@ import (
 	"path/filepath"
 	"strings"
 	"time"
+	"unas-kitd/internal/web"
 )
 
 // volumeSource names the snapshot a new volume starts from: the one
@@ -28,8 +29,8 @@ type volumeSnapshotJSON struct {
 }
 
 // badSnapshotName refuses a name outside the ones of the Kubernetes snapshotter.
-func badSnapshotName() *refusal {
-	return badRequest("snapshot name: 'snapshot-' followed by 1 to 59 lower-case letters, digits or '-'")
+func badSnapshotName() *web.Refusal {
+	return web.BadRequest("snapshot name: 'snapshot-' followed by 1 to 59 lower-case letters, digits or '-'")
 }
 
 // store returns the storage object of a volume, whose image must be in the
@@ -44,10 +45,10 @@ func (c csiAPI) store(name string) (backstore, error) {
 	}
 	b := findStore(stores, name)
 	if b == nil {
-		return backstore{}, notFound("volume")
+		return backstore{}, web.NotFound("volume")
 	}
 	if filepath.Dir(b.File) != filepath.Clean(c.wr.lunDir) {
-		return backstore{}, conflict("the image of %q is outside %s: it cannot be snapshotted", name, c.wr.lunDir)
+		return backstore{}, web.Conflict("the image of %q is outside %s: it cannot be snapshotted", name, c.wr.lunDir)
 	}
 	return *b, nil
 }
@@ -97,7 +98,7 @@ func (c csiAPI) putSnapshot(_ context.Context, req *http.Request, _ json.RawMess
 		return nil, err
 	}
 	if existing != nil && existing.Volume != name {
-		return nil, conflict("snapshot %q already exists, of volume %q", snap, existing.Volume)
+		return nil, web.Conflict("snapshot %q already exists, of volume %q", snap, existing.Volume)
 	}
 	taken := snapshotJSON{}
 	if existing != nil {
@@ -124,7 +125,7 @@ func (c csiAPI) deleteSnapshot(_ context.Context, req *http.Request, _ json.RawM
 		return nil, err
 	}
 	if taken == nil || taken.Volume != name {
-		return nil, notFound("snapshot")
+		return nil, web.NotFound("snapshot")
 	}
 	if err := os.Remove(filepath.Join(snapshotsOf(b), taken.ID+".img")); err != nil {
 		return nil, fmt.Errorf("delete snapshot %s of %s: %w", snap, name, err)
@@ -145,7 +146,7 @@ func (c csiAPI) sourceImage(source volumeSource) (snapshotImage, error) {
 			return snapshotImage{}, err
 		}
 		if taken == nil || taken.Volume != source.Volume {
-			return snapshotImage{}, notFound("snapshot")
+			return snapshotImage{}, web.NotFound("snapshot")
 		}
 		id = taken.ID
 	}
@@ -160,14 +161,14 @@ func (c csiAPI) imageFromSnapshot(file string, in volumeRequest) error {
 		return err
 	}
 	if source.SizeBytes != in.SizeBytes {
-		return badRequest("a volume made from this snapshot has its size: ask for %d bytes, not %d", source.SizeBytes, in.SizeBytes)
+		return web.BadRequest("a volume made from this snapshot has its size: ask for %d bytes, not %d", source.SizeBytes, in.SizeBytes)
 	}
 	if err := c.wr.checkRoom(strings.TrimSuffix(filepath.Base(file), ".img"), source.UsedBytes); err != nil {
 		return err
 	}
 	err = c.wr.clone(source.File, file)
 	if errors.Is(err, os.ErrExist) {
-		return conflict("an image named %s already exists", filepath.Base(file))
+		return web.Conflict("an image named %s already exists", filepath.Base(file))
 	}
 	return err
 }

@@ -19,6 +19,7 @@ import (
 	"sync"
 	"testing"
 	"time"
+	"unas-kitd/internal/web"
 )
 
 // The key pair the fake S3 server accepts. It is made up for the tests.
@@ -275,7 +276,7 @@ func newS3Bench(t *testing.T) s3Bench {
 // call sends one call of the page as the owner with a valid CSRF token, unless headers say otherwise.
 func (b s3Bench) call(t *testing.T, method, path string, body io.Reader, headers map[string]string) (*http.Response, string) {
 	t.Helper()
-	req, err := http.NewRequest(method, b.api.URL+apiPrefix+s3Path+path, body)
+	req, err := http.NewRequest(method, b.api.URL+web.APIPrefix+s3Path+path, body)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -419,7 +420,7 @@ func TestAReadOnlyServiceHasNoS3Page(t *testing.T) {
 	b := newS3Bench(t)
 	srv, _ := startAPI(t, b.cfg, nil)
 	for _, path := range []string{"status", "buckets", "buckets/photos/object?key=readme.txt"} {
-		status, got := do(t, srv, http.MethodGet, apiPrefix+s3Path+path, "", testUser)
+		status, got := do(t, srv, http.MethodGet, web.APIPrefix+s3Path+path, "", testUser)
 		if status != http.StatusNotImplemented || errCode(t, got) != "ErrNotImplemented" {
 			t.Errorf("GET %s: got %d %s, want 501", path, status, got)
 		}
@@ -442,7 +443,7 @@ func TestBucketsAreListedAndCreated(t *testing.T) {
 			t.Errorf("%s: %s", body, got)
 		}
 	}
-	b.expect(t, http.MethodPost, "buckets", `{"name":"`+strings.Repeat("a", maxBodyBytes)+`"}`, http.StatusRequestEntityTooLarge)
+	b.expect(t, http.MethodPost, "buckets", `{"name":"`+strings.Repeat("a", web.MaxBodyBytes)+`"}`, http.StatusRequestEntityTooLarge)
 	if len(b.fake.buckets) != 3 {
 		t.Errorf("a refused name reached the S3 server: %d buckets", len(b.fake.buckets))
 	}

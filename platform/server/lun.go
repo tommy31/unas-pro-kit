@@ -12,6 +12,7 @@ import (
 	"regexp"
 	"slices"
 	"strings"
+	"unas-kitd/internal/web"
 )
 
 // bytesPerGB is the unit of "quota" in the Drive UI, which counts in powers of ten.
@@ -35,19 +36,19 @@ type lunJSON struct {
 func (a api) listLUNs(w http.ResponseWriter, _ *http.Request) {
 	stores, err := a.lio.backstores()
 	if err != nil {
-		internalError(w, "read backstores", err)
+		web.InternalError(w, "read backstores", err)
 		return
 	}
 	targets, err := a.lio.targets()
 	if err != nil {
-		internalError(w, "read targets", err)
+		web.InternalError(w, "read targets", err)
 		return
 	}
 	luns := []lunJSON{}
 	for _, b := range stores {
 		luns = append(luns, toLUN(b, targets, a.poolID))
 	}
-	writeJSON(w, http.StatusOK, map[string][]lunJSON{"luns": luns})
+	web.WriteJSON(w, http.StatusOK, map[string][]lunJSON{"luns": luns})
 }
 
 // toLUN describes one storage object, with the host groups that export it.
@@ -99,7 +100,7 @@ type lunRequest struct {
 
 // createLUN answers POST /luns: an image file, then its LIO storage object.
 func (wr *writer) createLUN(ctx context.Context, _ string, body json.RawMessage) (any, error) {
-	in, err := decodeBody[lunRequest](body)
+	in, err := web.DecodeBody[lunRequest](body)
 	if err != nil {
 		return nil, err
 	}
@@ -113,7 +114,7 @@ func (wr *writer) createLUN(ctx context.Context, _ string, body json.RawMessage)
 	}
 	for _, b := range state.stores {
 		if b.Name == in.Name {
-			return nil, conflict("a LUN named %q already exists", in.Name)
+			return nil, web.Conflict("a LUN named %q already exists", in.Name)
 		}
 	}
 	iqns, err := targetIQNs(in.HostGroupIDs, state.targets)
@@ -155,26 +156,26 @@ func (wr *writer) discardImage(file string) {
 func (wr *writer) lunSize(in lunRequest) (int64, error) {
 	switch {
 	case !lunNamePattern.MatchString(in.Name):
-		return 0, badRequest("name: 1 to 63 letters, digits, '_', '.' or '-', starting with a letter or digit")
+		return 0, web.BadRequest("name: 1 to 63 letters, digits, '_', '.' or '-', starting with a letter or digit")
 	case in.StoragePoolID != wr.read.poolID:
-		return 0, badRequest("unknown storage pool %.40q", in.StoragePoolID)
+		return 0, web.BadRequest("unknown storage pool %.40q", in.StoragePoolID)
 	case in.ProvisionType != "thin" && in.ProvisionType != "thick":
-		return 0, badRequest("provisioning type must be thin or thick")
+		return 0, web.BadRequest("provisioning type must be thin or thick")
 	case in.DataSync != "standard" && in.DataSync != "disabled":
-		return 0, badRequest("sync must be standard or disabled")
+		return 0, web.BadRequest("sync must be standard or disabled")
 	case in.Quota < minQuotaGB || in.Quota > maxQuotaGB:
-		return 0, badRequest("size must be at least %d GB", minQuotaGB)
+		return 0, web.BadRequest("size must be at least %d GB", minQuotaGB)
 	}
 	size := int64(math.Ceil(in.Quota*bytesPerGB/sectorBytes)) * sectorBytes
 	if err := wr.checkDir(wr.lunDir); err != nil {
-		return 0, &refusal{http.StatusServiceUnavailable, "ErrUnavailable", err.Error()}
+		return 0, web.Refuse(http.StatusServiceUnavailable, "ErrUnavailable", err.Error())
 	}
 	free, err := wr.free(wr.lunDir)
 	if err != nil {
 		return 0, err
 	}
 	if size > free {
-		return 0, badRequest("not enough free space: %d bytes asked, %d free", size, free)
+		return 0, web.BadRequest("not enough free space: %d bytes asked, %d free", size, free)
 	}
 	return size, nil
 }
@@ -194,7 +195,7 @@ func targetIQNs(ids []string, targets []target) ([]string, error) {
 			}
 		}
 		if !found {
-			return nil, badRequest("unknown host group %.40q", id)
+			return nil, web.BadRequest("unknown host group %.40q", id)
 		}
 	}
 	return iqns, nil
@@ -210,14 +211,14 @@ func (wr *writer) deleteLUN(ctx context.Context, id string, _ json.RawMessage) (
 	}
 	found := findSerial(state.stores, id)
 	if found == nil {
-		return nil, notFound("LUN")
+		return nil, web.NotFound("LUN")
 	}
 	if filepath.Dir(found.File) != filepath.Clean(wr.lunDir) {
-		return nil, conflict("the image of %q is outside %s: remove this LUN by hand", found.Name, wr.lunDir)
+		return nil, web.Conflict("the image of %q is outside %s: remove this LUN by hand", found.Name, wr.lunDir)
 	}
 	for _, t := range state.targets {
 		if hosts := activeHosts(t); slices.Contains(t.Backstores, found.Name) && len(hosts) > 0 {
-			return nil, conflict("LUN %q is in use by %s: disconnect it first", found.Name, strings.Join(hosts, ", "))
+			return nil, web.Conflict("LUN %q is in use by %s: disconnect it first", found.Name, strings.Join(hosts, ", "))
 		}
 	}
 	if err := checkNotHeld(*found); err != nil {
@@ -265,7 +266,7 @@ type lunPatch struct {
 // updateLUN answers PATCH /luns/{id}: it changes the host groups that export
 // a LUN. Size, provisioning and sync are fixed when the LUN is created.
 func (wr *writer) updateLUN(ctx context.Context, id string, body json.RawMessage) (any, error) {
-	in, err := decodeBody[lunPatch](body)
+	in, err := web.DecodeBody[lunPatch](body)
 	if err != nil {
 		return nil, err
 	}
@@ -275,7 +276,7 @@ func (wr *writer) updateLUN(ctx context.Context, id string, body json.RawMessage
 	}
 	b := findSerial(state.stores, id)
 	if b == nil {
-		return nil, notFound("LUN")
+		return nil, web.NotFound("LUN")
 	}
 	if err := checkFixedLUNFields(in, toLUN(*b, state.targets, wr.read.poolID)); err != nil {
 		return nil, err
@@ -297,13 +298,13 @@ func (wr *writer) updateLUN(ctx context.Context, id string, body json.RawMessage
 func checkFixedLUNFields(in lunPatch, current lunJSON) error {
 	switch {
 	case in.Name != nil && *in.Name != current.Name:
-		return badRequest("a LUN cannot be renamed")
+		return web.BadRequest("a LUN cannot be renamed")
 	case in.Quota != nil && *in.Quota != current.Quota:
-		return badRequest("the size of a LUN cannot be changed")
+		return web.BadRequest("the size of a LUN cannot be changed")
 	case in.ProvisionType != nil && *in.ProvisionType != current.ProvisionType:
-		return badRequest("the provisioning type of a LUN cannot be changed")
+		return web.BadRequest("the provisioning type of a LUN cannot be changed")
 	case in.DataSync != nil && *in.DataSync != current.DataSync:
-		return badRequest("the sync mode of a LUN cannot be changed")
+		return web.BadRequest("the sync mode of a LUN cannot be changed")
 	}
 	return nil
 }
@@ -318,7 +319,7 @@ func lunTargets(ids []string, name string, targets []target) ([]string, error) {
 	for _, t := range targets {
 		hosts := activeHosts(t)
 		if slices.Contains(t.Backstores, name) && !slices.Contains(iqns, t.IQN) && len(hosts) > 0 {
-			return nil, conflict("LUN %q is in use by %s: disconnect it first", name, strings.Join(hosts, ", "))
+			return nil, web.Conflict("LUN %q is in use by %s: disconnect it first", name, strings.Join(hosts, ", "))
 		}
 	}
 	return iqns, nil

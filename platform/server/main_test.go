@@ -16,6 +16,7 @@ import (
 	"sync"
 	"testing"
 	"time"
+	"unas-kitd/internal/web"
 )
 
 const (
@@ -218,12 +219,12 @@ func TestAfterEachWaitsBeforeTheFirstRun(t *testing.T) {
 
 // TestDecodeBodyAndFindSerial checks the two readings every change shares.
 func TestDecodeBodyAndFindSerial(t *testing.T) {
-	in, err := decodeBody[lunPatch](json.RawMessage(`{"name":"db1"}`))
+	in, err := web.DecodeBody[lunPatch](json.RawMessage(`{"name":"db1"}`))
 	if err != nil || in.Name == nil || *in.Name != "db1" {
 		t.Errorf("decodeBody: %+v, %v", in, err)
 	}
-	var refused *refusal
-	if _, err := decodeBody[lunPatch](json.RawMessage(`{"name":`)); !errors.As(err, &refused) || refused.status != http.StatusBadRequest {
+	var refused *web.Refusal
+	if _, err := web.DecodeBody[lunPatch](json.RawMessage(`{"name":`)); !errors.As(err, &refused) || refused.Status != http.StatusBadRequest {
 		t.Errorf("broken JSON: got %v, want a 400", err)
 	}
 	stores := []backstore{{Name: "a", Serial: "1"}, {Name: "b", Serial: "2"}}

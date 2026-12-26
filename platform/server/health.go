@@ -14,10 +14,11 @@ import (
 	"slices"
 	"strings"
 	"time"
+	"unas-kitd/internal/web"
 )
 
 const (
-	healthRoute = apiPrefix + "ext/health"
+	healthRoute = web.APIPrefix + "ext/health"
 
 	healthOK      = "ok"
 	healthWarning = "warning"
@@ -322,7 +323,7 @@ func (h health) tellAfter(ctx context.Context, grace time.Duration, alarms *noti
 // get answers GET /ext/health.
 func (h health) get(w http.ResponseWriter, _ *http.Request) {
 	checks := h.report()
-	writeJSON(w, http.StatusOK, map[string]any{"state": worst(checks), "checks": checks})
+	web.WriteJSON(w, http.StatusOK, map[string]any{"state": worst(checks), "checks": checks})
 }
 
 // summary writes the checks that are not ok, one per line, or nothing.

@@ -13,6 +13,7 @@ import (
 	"strings"
 	"syscall"
 	"time"
+	"unas-kitd/internal/web"
 )
 
 const (
@@ -105,14 +106,14 @@ func (b *backups) listCopies(w http.ResponseWriter, req *http.Request) {
 	query := req.URL.Query()
 	folder, err := b.folder(query.Get("share"), query.Get("folder"))
 	if err != nil {
-		respondError(w, req, err)
+		web.RespondError(w, req, err)
 		return
 	}
 	data := filepath.Join(b.sharesDir, query.Get("share"), shareDataDir)
 	list := []backupCopyJSON{}
 	entries, err := os.ReadDir(folder)
 	if err != nil && !errors.Is(err, os.ErrNotExist) {
-		internalError(w, "list the folder of the copies", err)
+		web.InternalError(w, "list the folder of the copies", err)
 		return
 	}
 	for _, e := range entries {
@@ -121,12 +122,12 @@ func (b *backups) listCopies(w http.ResponseWriter, req *http.Request) {
 		}
 		copies, err := copiesIn(data, filepath.Join(folder, e.Name()), e.Name())
 		if err != nil {
-			internalError(w, "list the copies", err)
+			web.InternalError(w, "list the copies", err)
 			return
 		}
 		list = append(list, copies...)
 	}
-	writeJSON(w, http.StatusOK, map[string][]backupCopyJSON{"copies": list})
+	web.WriteJSON(w, http.StatusOK, map[string][]backupCopyJSON{"copies": list})
 }
 
 // copySource is a copy to restore: its image, what describes it, and the
@@ -145,16 +146,16 @@ func (b *backups) copySource(in copyRestoreRequest) (copySource, error) {
 		return copySource{}, err
 	}
 	if !lunNamePattern.MatchString(in.Lun) || !backupCopyPattern.MatchString(in.Copy) {
-		return copySource{}, badRequest("lun and copy must name a copy as the list gives it")
+		return copySource{}, web.BadRequest("lun and copy must name a copy as the list gives it")
 	}
 	data := filepath.Join(b.sharesDir, in.Share, shareDataDir)
 	image := filepath.Join(folder, in.Lun, in.Copy)
 	info, err := regularFile(data, image)
 	if errors.Is(err, os.ErrNotExist) {
-		return copySource{}, notFound("copy")
+		return copySource{}, web.NotFound("copy")
 	}
 	if err != nil {
-		return copySource{}, conflict("this copy cannot be read: %v", err)
+		return copySource{}, web.Conflict("this copy cannot be read: %v", err)
 	}
 	stat, ok := info.Sys().(*syscall.Stat_t)
 	if !ok {
@@ -168,7 +169,7 @@ func (b *backups) copySource(in copyRestoreRequest) (copySource, error) {
 			err = json.Unmarshal(raw, &side)
 		}
 		if err != nil || side.SizeBytes != info.Size() {
-			return copySource{}, conflict("the description of this copy does not match its image: %s", path)
+			return copySource{}, web.Conflict("the description of this copy does not match its image: %s", path)
 		}
 	}
 	return copySource{image: image, side: side, usedBytes: int64(stat.Blocks) * 512}, nil
@@ -178,7 +179,7 @@ func (b *backups) copySource(in copyRestoreRequest) (copySource, error) {
 // its shared drive, with what describes it. It is refused while a backup or a
 // restore runs: one of them may be reading the copy or its folder.
 func (b *backups) deleteCopy(_ context.Context, _ string, body json.RawMessage) (any, error) {
-	in, err := decodeBody[copyRestoreRequest](body)
+	in, err := web.DecodeBody[copyRestoreRequest](body)
 	if err != nil {
 		return nil, err
 	}
@@ -187,17 +188,17 @@ func (b *backups) deleteCopy(_ context.Context, _ string, body json.RawMessage) 
 		return nil, err
 	}
 	if !lunNamePattern.MatchString(in.Lun) || !backupCopyPattern.MatchString(in.Copy) {
-		return nil, badRequest("lun and copy must name a copy as the list gives it")
+		return nil, web.BadRequest("lun and copy must name a copy as the list gives it")
 	}
 	if b.job != nil {
-		return nil, conflict("a backup or a restore runs: delete the copy when it is over")
+		return nil, web.Conflict("a backup or a restore runs: delete the copy when it is over")
 	}
 	data := filepath.Join(b.sharesDir, in.Share, shareDataDir)
 	image := filepath.Join(folder, in.Lun, in.Copy)
 	if _, err := regularFile(data, image); errors.Is(err, os.ErrNotExist) {
-		return nil, notFound("copy")
+		return nil, web.NotFound("copy")
 	} else if err != nil {
-		return nil, conflict("this copy is not deleted: %v", err)
+		return nil, web.Conflict("this copy is not deleted: %v", err)
 	}
 	if err := os.Remove(image); err != nil {
 		return nil, fmt.Errorf("delete the copy %s: %w", image, err)
@@ -217,15 +218,15 @@ func (b *backups) deleteCopy(_ context.Context, _ string, body json.RawMessage) 
 // copy. The image is copied in the background and the answer does not wait
 // for it: the list of the tasks tells the progress and the result.
 func (b *backups) restoreCopy(_ context.Context, _ string, body json.RawMessage) (any, error) {
-	in, err := decodeBody[copyRestoreRequest](body)
+	in, err := web.DecodeBody[copyRestoreRequest](body)
 	if err != nil {
 		return nil, err
 	}
 	if !lunNamePattern.MatchString(in.Name) {
-		return nil, badRequest("name: 1 to 63 letters, digits, '_', '.' or '-', starting with a letter or digit")
+		return nil, web.BadRequest("name: 1 to 63 letters, digits, '_', '.' or '-', starting with a letter or digit")
 	}
 	if b.job != nil {
-		return nil, conflict("a backup or a restore is running: wait for it or cancel it")
+		return nil, web.Conflict("a backup or a restore is running: wait for it or cancel it")
 	}
 	source, err := b.copySource(in)
 	if err != nil {
@@ -237,7 +238,7 @@ func (b *backups) restoreCopy(_ context.Context, _ string, body json.RawMessage)
 	}
 	file := filepath.Join(b.wr.lunDir, in.Name+".img")
 	if _, err := os.Lstat(file); err == nil {
-		return nil, conflict("an image named %s already exists", filepath.Base(file))
+		return nil, web.Conflict("an image named %s already exists", filepath.Base(file))
 	}
 	if err := b.wr.checkRoom(in.Name, source.usedBytes); err != nil {
 		return nil, err
@@ -301,7 +302,7 @@ func (b *backups) attach(ctx context.Context, in copyRestoreRequest, file string
 // in progress stops and leaves no image.
 func (b *backups) cancelRestore(_ context.Context, _ string, _ json.RawMessage) (any, error) {
 	if b.job == nil || b.restore == nil || b.restore.job != b.job {
-		return nil, conflict("no restore is running")
+		return nil, web.Conflict("no restore is running")
 	}
 	b.job.cancel()
 	return b.restoreState(), nil

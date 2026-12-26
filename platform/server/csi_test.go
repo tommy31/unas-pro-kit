@@ -12,6 +12,7 @@ import (
 	"strings"
 	"testing"
 	"time"
+	"unas-kitd/internal/web"
 )
 
 const (
@@ -410,7 +411,7 @@ func TestDriveStaysReadOnlyWhenOnlyCSIWrites(t *testing.T) {
 	s.wr.roles = roleList("")
 	srv := httptest.NewServer(newServer("127.0.0.1:0", s.wr.read, s.wr).Handler)
 	defer srv.Close()
-	req, err := http.NewRequest(http.MethodPost, srv.URL+apiPrefix+"luns", strings.NewReader(lunBody))
+	req, err := http.NewRequest(http.MethodPost, srv.URL+web.APIPrefix+"luns", strings.NewReader(lunBody))
 	if err != nil {
 		t.Fatal(err)
 	}

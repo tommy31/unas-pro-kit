@@ -12,11 +12,12 @@ import (
 	"sort"
 	"syscall"
 	"time"
+	"unas-kitd/internal/web"
 	"unsafe"
 )
 
 const (
-	usageRoute = apiPrefix + "ext/luns/{id}/snapshot-usage"
+	usageRoute = web.APIPrefix + "ext/luns/{id}/snapshot-usage"
 	// usageTimeout bounds one measure: it asks btrfs for every extent of
 	// every image, which is slow for a large image in many extents.
 	usageTimeout = 30 * time.Second
@@ -232,7 +233,7 @@ func (a api) snapshotUsage(ctx context.Context, b backstore) (usageJSON, error) 
 			return usage, err
 		}
 		if len(held)+len(found) > maxMeasuredExtents {
-			return usage, &refusal{http.StatusServiceUnavailable, "ErrUnavailable", "the images are in too many extents to be measured"}
+			return usage, web.Refuse(http.StatusServiceUnavailable, "ErrUnavailable", "the images are in too many extents to be measured")
 		}
 		snapshot, measured := rank[path]
 		if !measured {
@@ -258,23 +259,23 @@ func (a api) snapshotUsage(ctx context.Context, b backstore) (usageJSON, error) 
 func (a api) getSnapshotUsage(w http.ResponseWriter, req *http.Request) {
 	stores, err := a.lio.backstores()
 	if err != nil {
-		internalError(w, "read backstores", err)
+		web.InternalError(w, "read backstores", err)
 		return
 	}
 	b := findSerial(stores, req.PathValue("id"))
 	if b == nil {
-		respondError(w, req, notFound("LUN"))
+		web.RespondError(w, req, web.NotFound("LUN"))
 		return
 	}
 	ctx, cancel := context.WithTimeout(req.Context(), usageTimeout)
 	defer cancel()
 	usage, err := a.snapshotUsage(ctx, *b)
 	if errors.Is(err, context.DeadlineExceeded) {
-		err = &refusal{http.StatusServiceUnavailable, "ErrUnavailable", fmt.Sprintf("measuring the snapshots of %q took more than %s", b.Name, usageTimeout)}
+		err = web.Refuse(http.StatusServiceUnavailable, "ErrUnavailable", fmt.Sprintf("measuring the snapshots of %q took more than %s", b.Name, usageTimeout))
 	}
 	if err != nil {
-		respondError(w, req, err)
+		web.RespondError(w, req, err)
 		return
 	}
-	writeJSON(w, http.StatusOK, usage)
+	web.WriteJSON(w, http.StatusOK, usage)
 }

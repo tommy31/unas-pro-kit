@@ -4,9 +4,10 @@ import (
 	"fmt"
 	"log"
 	"net/http"
+	"unas-kitd/internal/web"
 )
 
-const spaceRoute = apiPrefix + "ext/space"
+const spaceRoute = web.APIPrefix + "ext/space"
 
 // States of a volume against the reserve, as the pages read them.
 const (
@@ -70,7 +71,7 @@ func (wr *writer) checkReserve(dir string) error {
 		return err
 	}
 	if s.State == spaceBlocked {
-		return conflict("not enough free space on the volume: %d of %d bytes are free, and snapshots and backups stop under %d%%. Delete snapshots, copies or files first", s.FreeBytes, s.TotalBytes, s.BlockPercent)
+		return web.Conflict("not enough free space on the volume: %d of %d bytes are free, and snapshots and backups stop under %d%%. Delete snapshots, copies or files first", s.FreeBytes, s.TotalBytes, s.BlockPercent)
 	}
 	return nil
 }
@@ -80,19 +81,19 @@ func (wr *writer) checkReserve(dir string) error {
 func (wr *writer) getSpace(w http.ResponseWriter, _ *http.Request) {
 	luns, err := wr.space(wr.lunDir)
 	if err != nil {
-		internalError(w, "read the space of the LUN volume", err)
+		web.InternalError(w, "read the space of the LUN volume", err)
 		return
 	}
 	answer := map[string]reserveJSON{"luns": luns}
 	if wr.backups != nil {
 		shared, err := wr.space(wr.backups.sharesDir)
 		if err != nil {
-			internalError(w, "read the space of the shared drives", err)
+			web.InternalError(w, "read the space of the shared drives", err)
 			return
 		}
 		answer["sharedDrives"] = shared
 	}
-	writeJSON(w, http.StatusOK, answer)
+	web.WriteJSON(w, http.StatusOK, answer)
 }
 
 // watchSpace raises an alarm when the volume of the LUNs goes under a

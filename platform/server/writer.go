@@ -10,6 +10,7 @@ import (
 	"slices"
 	"sync"
 	"time"
+	"unas-kitd/internal/web"
 )
 
 // lioState is what LIO holds when a change is checked.
@@ -46,12 +47,12 @@ type change func(ctx context.Context, id string, body json.RawMessage) (any, err
 func (wr *writer) routes(mux *http.ServeMux) {
 	mux.HandleFunc("GET "+spaceRoute, wr.getSpace)
 	mux.HandleFunc("POST "+beforeStopRoute, wr.handle(wr.snapshotBeforeStop))
-	mux.HandleFunc("POST "+apiPrefix+"luns", wr.handle(wr.createLUN))
-	mux.HandleFunc("PATCH "+apiPrefix+"luns/{id}", wr.handle(wr.updateLUN))
-	mux.HandleFunc("DELETE "+apiPrefix+"luns/{id}", wr.handle(wr.deleteLUN))
-	mux.HandleFunc("POST "+apiPrefix+"host-groups", wr.handle(wr.createHostGroup))
-	mux.HandleFunc("PATCH "+apiPrefix+"host-groups/{id}", wr.handle(wr.updateHostGroup))
-	mux.HandleFunc("DELETE "+apiPrefix+"host-groups/{id}", wr.handle(wr.deleteHostGroup))
+	mux.HandleFunc("POST "+web.APIPrefix+"luns", wr.handle(wr.createLUN))
+	mux.HandleFunc("PATCH "+web.APIPrefix+"luns/{id}", wr.handle(wr.updateLUN))
+	mux.HandleFunc("DELETE "+web.APIPrefix+"luns/{id}", wr.handle(wr.deleteLUN))
+	mux.HandleFunc("POST "+web.APIPrefix+"host-groups", wr.handle(wr.createHostGroup))
+	mux.HandleFunc("PATCH "+web.APIPrefix+"host-groups/{id}", wr.handle(wr.updateHostGroup))
+	mux.HandleFunc("DELETE "+web.APIPrefix+"host-groups/{id}", wr.handle(wr.deleteHostGroup))
 	mux.HandleFunc("PATCH "+chapRoute, wr.handle(wr.setCHAP))
 	wr.snapshotRoutes(mux)
 	if wr.backups != nil {
@@ -64,23 +65,23 @@ func (wr *writer) routes(mux *http.ServeMux) {
 func (wr *writer) handle(do change) http.HandlerFunc {
 	return func(w http.ResponseWriter, req *http.Request) {
 		if err := wr.authorize(req); err != nil {
-			respondError(w, req, err)
+			web.RespondError(w, req, err)
 			return
 		}
-		body, status, err := readJSONBody(w, req)
+		body, status, err := web.ReadJSONBody(w, req)
 		if err != nil {
-			writeError(w, status, "ErrBadRequest", err.Error())
+			web.WriteError(w, status, "ErrBadRequest", err.Error())
 			return
 		}
 		wr.mu.Lock()
 		defer wr.mu.Unlock()
 		result, err := do(req.Context(), req.PathValue("id"), body)
 		if err != nil {
-			respondError(w, req, err)
+			web.RespondError(w, req, err)
 			return
 		}
 		log.Printf("INFO applied %s %s user=%.64q", req.Method, req.URL.Path, req.Header.Get("X-UserId"))
-		writeJSON(w, http.StatusOK, result)
+		web.WriteJSON(w, http.StatusOK, result)
 	}
 }
 
@@ -88,12 +89,12 @@ func (wr *writer) handle(do change) http.HandlerFunc {
 func (wr *writer) authorize(req *http.Request) error {
 	role := req.Header.Get("X-UserRole")
 	if !slices.Contains(wr.roles, role) {
-		return &refusal{http.StatusForbidden, "ErrForbidden", fmt.Sprintf("role %.40q may not change the iSCSI configuration", role)}
+		return web.Refuse(http.StatusForbidden, "ErrForbidden", fmt.Sprintf("role %.40q may not change the iSCSI configuration", role))
 	}
 	expected, provided := req.Header.Get("X-Expected-Csrf-Token"), req.Header.Get("X-Provided-Csrf-Token")
 	if expected == "" || subtle.ConstantTimeCompare([]byte(expected), []byte(provided)) != 1 {
 		log.Printf("WARNING CSRF check failed on %s %s (expected set: %t, provided set: %t)", req.Method, req.URL.Path, expected != "", provided != "")
-		return &refusal{http.StatusForbidden, "ErrForbidden", "missing or wrong CSRF token: reload the page"}
+		return web.Refuse(http.StatusForbidden, "ErrForbidden", "missing or wrong CSRF token: reload the page")
 	}
 	return nil
 }

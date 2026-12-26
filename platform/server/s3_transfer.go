@@ -10,6 +10,7 @@ import (
 	"path"
 	"strconv"
 	"time"
+	"unas-kitd/internal/web"
 )
 
 const (
@@ -31,7 +32,7 @@ func (a s3API) transfer(w http.ResponseWriter, req *http.Request, change bool) (
 		client, err = a.client()
 	}
 	if err != nil {
-		respondError(w, req, err)
+		web.RespondError(w, req, err)
 		return nil, ""
 	}
 	return client, bucket + "/" + key
@@ -49,12 +50,12 @@ func (a s3API) download(w http.ResponseWriter, req *http.Request) {
 	defer cancel()
 	resp, err := client.send(ctx, http.MethodGet, resource, nil, nil, 0)
 	if err != nil {
-		respondError(w, req, err)
+		web.RespondError(w, req, err)
 		return
 	}
 	defer resp.Body.Close()
 	if resp.StatusCode != http.StatusOK {
-		respondError(w, req, refusalOf(resp))
+		web.RespondError(w, req, refusalOf(resp))
 		return
 	}
 	header := w.Header()
@@ -82,8 +83,8 @@ func (a s3API) upload(w http.ResponseWriter, req *http.Request) {
 	}
 	size := req.ContentLength
 	if size < 0 || size > maxUploadBytes {
-		respondError(w, req, &refusal{http.StatusRequestEntityTooLarge, "ErrTooLarge",
-			fmt.Sprintf("an upload from this page holds at most %d bytes and says its size: use an S3 client for more", int64(maxUploadBytes))})
+		web.RespondError(w, req, web.Refuse(http.StatusRequestEntityTooLarge, "ErrTooLarge",
+			fmt.Sprintf("an upload from this page holds at most %d bytes and says its size: use an S3 client for more", int64(maxUploadBytes))))
 		return
 	}
 	allowTime(w, s3TransferTimeout)
@@ -91,14 +92,14 @@ func (a s3API) upload(w http.ResponseWriter, req *http.Request) {
 	defer cancel()
 	resp, err := client.send(ctx, http.MethodPut, resource, nil, req.Body, size)
 	if err != nil {
-		respondError(w, req, err)
+		web.RespondError(w, req, err)
 		return
 	}
 	defer resp.Body.Close()
 	if resp.StatusCode != http.StatusOK {
-		respondError(w, req, refusalOf(resp))
+		web.RespondError(w, req, refusalOf(resp))
 		return
 	}
 	log.Printf("INFO applied %s %.200q (%d bytes) user=%.64q", req.Method, resource, size, req.Header.Get("X-UserId"))
-	writeJSON(w, http.StatusOK, map[string]any{"object": resource, "bytes": size})
+	web.WriteJSON(w, http.StatusOK, map[string]any{"object": resource, "bytes": size})
 }

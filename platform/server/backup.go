@@ -16,14 +16,15 @@ import (
 	"sync"
 	"sync/atomic"
 	"time"
+	"unas-kitd/internal/web"
 )
 
 const (
-	backupTasksRoute   = apiPrefix + "ext/backup-tasks"
+	backupTasksRoute   = web.APIPrefix + "ext/backup-tasks"
 	backupTaskRoute    = backupTasksRoute + "/{id}"
-	backupSharesRoute  = apiPrefix + "ext/backup-destinations"
-	backupFoldersRoute = apiPrefix + "ext/backup-folders"
-	backupCopiesRoute  = apiPrefix + "ext/backup-copies"
+	backupSharesRoute  = web.APIPrefix + "ext/backup-destinations"
+	backupFoldersRoute = web.APIPrefix + "ext/backup-folders"
+	backupCopiesRoute  = web.APIPrefix + "ext/backup-copies"
 	backupTasksFile    = ".backup-tasks.json"
 	backupSidecarExt   = ".json"
 	backupPartialExt   = ".partial"
@@ -147,10 +148,10 @@ func (b *backups) locked(read func() (any, error)) http.HandlerFunc {
 		defer b.wr.mu.Unlock()
 		result, err := read()
 		if err != nil {
-			respondError(w, req, err)
+			web.RespondError(w, req, err)
 			return
 		}
-		writeJSON(w, http.StatusOK, result)
+		web.WriteJSON(w, http.StatusOK, result)
 	}
 }
 
@@ -225,7 +226,7 @@ func (b *backups) listTasks() (any, error) {
 // of its LUN.
 func (b *backups) checkTask(t backupTask) (string, error) {
 	if !backupNamePattern.MatchString(t.Name) {
-		return "", badRequest("name: 1 to 63 letters, digits, spaces, '_', '.' or '-', starting with a letter or digit")
+		return "", web.BadRequest("name: 1 to 63 letters, digits, spaces, '_', '.' or '-', starting with a letter or digit")
 	}
 	if err := t.schedule.check(); err != nil {
 		return "", err
@@ -248,7 +249,7 @@ func newBackupID() (string, error) {
 
 // createTask answers POST /ext/backup-tasks.
 func (b *backups) createTask(_ context.Context, _ string, body json.RawMessage) (any, error) {
-	in, err := decodeBody[backupTask](body)
+	in, err := web.DecodeBody[backupTask](body)
 	if err != nil {
 		return nil, err
 	}
@@ -261,7 +262,7 @@ func (b *backups) createTask(_ context.Context, _ string, body json.RawMessage) 
 		return nil, err
 	}
 	if len(tasks) >= maxBackupTasks {
-		return nil, conflict("%d backup tasks at most", maxBackupTasks)
+		return nil, web.Conflict("%d backup tasks at most", maxBackupTasks)
 	}
 	id, err := newBackupID()
 	if err != nil {
@@ -278,7 +279,7 @@ func (b *backups) createTask(_ context.Context, _ string, body json.RawMessage) 
 // task returns one stored task, with all of them.
 func (b *backups) task(id string) (backupTask, map[string]backupTask, error) {
 	if !backupIDPattern.MatchString(id) {
-		return backupTask{}, nil, notFound("backup task")
+		return backupTask{}, nil, web.NotFound("backup task")
 	}
 	tasks, err := b.loadTasks()
 	if err != nil {
@@ -286,7 +287,7 @@ func (b *backups) task(id string) (backupTask, map[string]backupTask, error) {
 	}
 	t, found := tasks[id]
 	if !found {
-		return backupTask{}, nil, notFound("backup task")
+		return backupTask{}, nil, web.NotFound("backup task")
 	}
 	return t, tasks, nil
 }
@@ -299,9 +300,9 @@ func (b *backups) updateTask(_ context.Context, id string, body json.RawMessage)
 		return nil, err
 	}
 	if b.job != nil && b.job.task == id {
-		return nil, conflict("backup task %q is running: cancel it first", current.Name)
+		return nil, web.Conflict("backup task %q is running: cancel it first", current.Name)
 	}
-	in, err := decodeBody[backupTask](body)
+	in, err := web.DecodeBody[backupTask](body)
 	if err != nil {
 		return nil, err
 	}
@@ -325,7 +326,7 @@ func (b *backups) deleteTask(_ context.Context, id string, _ json.RawMessage) (a
 		return nil, err
 	}
 	if b.job != nil && b.job.task == id {
-		return nil, conflict("backup task %q is running: cancel it first", current.Name)
+		return nil, web.Conflict("backup task %q is running: cancel it first", current.Name)
 	}
 	delete(tasks, id)
 	if err := b.saveTasks(tasks); err != nil {
@@ -355,7 +356,7 @@ func (b *backups) cancelTask(_ context.Context, id string, _ json.RawMessage) (a
 		return nil, err
 	}
 	if b.job == nil || b.job.task != id {
-		return nil, conflict("backup task %q is not running", t.Name)
+		return nil, web.Conflict("backup task %q is not running", t.Name)
 	}
 	b.job.cancel()
 	return b.describe(t), nil
