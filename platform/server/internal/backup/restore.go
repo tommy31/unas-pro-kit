@@ -260,20 +260,29 @@ func (b *Service) restoreCopy(_ context.Context, _ string, body json.RawMessage)
 		if err == nil {
 			err = os.Chmod(file, lunImageMode)
 		}
-		b.conclude(ctx, in, file, side, err)
+		b.conclude(ctx, restoredImage{in: in, file: file, side: side}, err)
 	}()
 	return b.restoreState(), nil
 }
 
+// restoredImage is a copy written back next to the LUNs: what was asked,
+// the image file, and the description that came with the copy.
+type restoredImage struct {
+	in   copyRestoreRequest
+	file string
+	side backupSidecar
+}
+
 // conclude ends a restore: the copied image becomes a LUN, or is removed when
 // the copy or LIO failed. The result is kept for the page.
-func (b *Service) conclude(ctx context.Context, in copyRestoreRequest, file string, side backupSidecar, err error) {
+func (b *Service) conclude(ctx context.Context, image restoredImage, err error) {
+	in, file := image.in, image.file
 	b.LIO.Lock()
 	defer b.LIO.Unlock()
 	job := b.job
 	b.job = nil
 	if err == nil {
-		err = b.attach(ctx, in, file, side)
+		err = b.attach(ctx, in, file, image.side)
 	}
 	now := b.Now()
 	doc := &b.restore.doc

@@ -14,7 +14,7 @@ import (
 
 // call sends one request to the handler and returns the status and the body.
 func call(handler http.Handler, method, body string, headers map[string]string) (int, string) {
-	req := httptest.NewRequest(method, web.APIPrefix+"luns", strings.NewReader(body))
+	req := httptest.NewRequest(method, web.DrivePrefix+"luns", strings.NewReader(body))
 	for name, value := range headers {
 		req.Header.Set(name, value)
 	}
@@ -74,7 +74,7 @@ func TestReadJSONBody(t *testing.T) {
 		{"too large", `"` + strings.Repeat("a", web.MaxBodyBytes) + `"`, http.StatusRequestEntityTooLarge, false},
 	}
 	for _, c := range cases {
-		req := httptest.NewRequest(http.MethodPost, web.APIPrefix+"luns", strings.NewReader(c.body))
+		req := httptest.NewRequest(http.MethodPost, web.DrivePrefix+"luns", strings.NewReader(c.body))
 		body, status, err := web.ReadJSONBody(httptest.NewRecorder(), req)
 		if status != c.status || (err == nil) != (c.status == http.StatusOK) || (body != nil) != c.kept {
 			t.Errorf("%s: got %d, %v, body kept %t", c.name, status, err, body != nil)
@@ -99,7 +99,7 @@ func TestDecodeBody(t *testing.T) {
 // another failure is a 500 whose cause stays in the journal.
 func TestRespondError(t *testing.T) {
 	journal := testkit.CaptureJournal(t)
-	req := httptest.NewRequest(http.MethodPost, web.APIPrefix+"luns", nil)
+	req := httptest.NewRequest(http.MethodPost, web.DrivePrefix+"luns", nil)
 	answers := map[string]struct {
 		err    error
 		status int
@@ -140,7 +140,7 @@ func TestAuthorizeChange(t *testing.T) {
 		{"no CSRF to match", "owner", "", "", false},
 	}
 	for _, c := range cases {
-		req := httptest.NewRequest(http.MethodPost, web.APIPrefix+"luns", nil)
+		req := httptest.NewRequest(http.MethodPost, web.DrivePrefix+"luns", nil)
 		req.Header.Set("X-UserRole", c.role)
 		req.Header.Set("X-Expected-Csrf-Token", c.expected)
 		req.Header.Set("X-Provided-Csrf-Token", c.provided)

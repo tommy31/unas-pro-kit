@@ -9,7 +9,7 @@ import (
 )
 
 // Route is where Drive reads the figures of its dashboard.
-const Route = web.APIPrefix + "ext/metrics"
+const Route = web.DrivePrefix + "ext/metrics"
 
 // Handler serves the figures of the dashboard over HTTP.
 type Handler struct {

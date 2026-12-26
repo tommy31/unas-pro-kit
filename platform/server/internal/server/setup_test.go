@@ -69,7 +69,7 @@ func setupOf(t *testing.T, c config.Config) writeSetup {
 // send sends a change as the owner with a valid CSRF token, unless headers say otherwise.
 func (s writeSetup) send(t *testing.T, method, path, body string, headers map[string]string) (int, string) {
 	t.Helper()
-	req, err := http.NewRequest(method, s.srv.URL+web.APIPrefix+path, strings.NewReader(body))
+	req, err := http.NewRequest(method, s.srv.URL+web.DrivePrefix+path, strings.NewReader(body))
 	if err != nil {
 		t.Fatal(err)
 	}

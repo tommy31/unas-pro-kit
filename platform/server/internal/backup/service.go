@@ -28,11 +28,11 @@ import (
 )
 
 const (
-	backupTasksRoute   = web.APIPrefix + "ext/backup-tasks"
+	backupTasksRoute   = web.DrivePrefix + "ext/backup-tasks"
 	backupTaskRoute    = backupTasksRoute + "/{id}"
-	backupSharesRoute  = web.APIPrefix + "ext/backup-destinations"
-	backupFoldersRoute = web.APIPrefix + "ext/backup-folders"
-	backupCopiesRoute  = web.APIPrefix + "ext/backup-copies"
+	backupSharesRoute  = web.DrivePrefix + "ext/backup-destinations"
+	backupFoldersRoute = web.DrivePrefix + "ext/backup-folders"
+	backupCopiesRoute  = web.DrivePrefix + "ext/backup-copies"
 	backupTasksFile    = ".backup-tasks.json"
 	backupSidecarExt   = ".json"
 	backupPartialExt   = ".partial"

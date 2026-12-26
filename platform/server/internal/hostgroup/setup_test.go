@@ -50,7 +50,7 @@ func newSetup(t *testing.T) setup {
 // send sends a call as the owner with a valid CSRF token, unless headers say otherwise.
 func (s setup) send(t *testing.T, method, path, body string, headers map[string]string) (int, string) {
 	t.Helper()
-	return testkit.Call(t, s.h, method, web.APIPrefix+path, body, headers)
+	return testkit.Call(t, s.h, method, web.DrivePrefix+path, body, headers)
 }
 
 // addLUN gives the fake tree one more LUN, exported by no host group, and

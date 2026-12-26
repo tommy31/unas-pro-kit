@@ -9,7 +9,7 @@ import (
 )
 
 // Route is where the Drive UI reads and changes the LUNs.
-const Route = web.APIPrefix + "luns"
+const Route = web.DrivePrefix + "luns"
 
 // Handler serves the LUNs to the Drive UI.
 type Handler struct {

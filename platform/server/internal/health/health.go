@@ -22,7 +22,7 @@ import (
 )
 
 const (
-	Route = web.APIPrefix + "ext/health"
+	Route = web.DrivePrefix + "ext/health"
 
 	OK      = "ok"
 	Warning = "warning"

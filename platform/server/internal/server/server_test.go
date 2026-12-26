@@ -109,11 +109,11 @@ func TestServiceServesWhatTheOtherPackagesAnswer(t *testing.T) {
 	if status, got := do(t, srv, http.MethodGet, health.Route, "", testkit.User); status != http.StatusOK || !strings.Contains(got, `"checks":[`) {
 		t.Errorf("health: got %d %s, want the checks", status, got)
 	}
-	if status, got := do(t, srv, http.MethodGet, web.APIPrefix+"ext/s3/status", "", testkit.User); status != http.StatusOK {
+	if status, got := do(t, srv, http.MethodGet, web.DrivePrefix+"ext/s3/status", "", testkit.User); status != http.StatusOK {
 		t.Errorf("S3 page of a service that writes: got %d %s, want its status", status, got)
 	}
 	readOnly, _ := testServer(t, s.lio.Root, oneNIC)
-	if status, got := do(t, readOnly, http.MethodGet, web.APIPrefix+"ext/s3/status", "", testkit.User); status != http.StatusNotImplemented {
+	if status, got := do(t, readOnly, http.MethodGet, web.DrivePrefix+"ext/s3/status", "", testkit.User); status != http.StatusNotImplemented {
 		t.Errorf("S3 page of a read-only service: got %d %s, want 501", status, got)
 	}
 	req, _ := http.NewRequest(http.MethodPost, srv.URL+unifi.NotifyPath, strings.NewReader("{}"))
@@ -143,7 +143,7 @@ func TestRefusesRolesThatMayNotRead(t *testing.T) {
 	paths := []string{"luns", "host-groups", "host-groups/unknown/chap", "luns/unknown/snapshots", "not-a-route"}
 	for _, role := range []string{"viewer", "admin", ""} {
 		for _, path := range paths {
-			req, err := http.NewRequest(http.MethodGet, srv.URL+web.APIPrefix+path, nil)
+			req, err := http.NewRequest(http.MethodGet, srv.URL+web.DrivePrefix+path, nil)
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -162,7 +162,7 @@ func TestRefusesRolesThatMayNotRead(t *testing.T) {
 	if logged.Applied() != 0 {
 		t.Errorf("refused calls were applied: %s", logged)
 	}
-	if status, _ := do(t, srv, http.MethodGet, web.APIPrefix+"luns", "", "user-1"); status != http.StatusOK {
+	if status, _ := do(t, srv, http.MethodGet, web.DrivePrefix+"luns", "", "user-1"); status != http.StatusOK {
 		t.Errorf("reader role: got %d, want 200", status)
 	}
 }
@@ -221,10 +221,10 @@ func TestRunWithWritesChecksItsSettings(t *testing.T) {
 // TestSchedulesNeedWrites checks that a service that applies no change has no schedule to show.
 func TestSchedulesNeedWrites(t *testing.T) {
 	srv, _ := testServer(t, testkit.FakeLIO(t), oneNIC)
-	if status, _ := do(t, srv, http.MethodGet, web.APIPrefix+"ext/luns/"+testkit.Serial+"/snapshot-schedule", "", testkit.User); status != http.StatusNotImplemented {
+	if status, _ := do(t, srv, http.MethodGet, web.DrivePrefix+"ext/luns/"+testkit.Serial+"/snapshot-schedule", "", testkit.User); status != http.StatusNotImplemented {
 		t.Errorf("got %d, want 501", status)
 	}
-	if status, _ := do(t, srv, http.MethodPost, web.APIPrefix+"ext/luns/"+testkit.Serial+"/snapshots", "", testkit.User); status != http.StatusNotImplemented {
+	if status, _ := do(t, srv, http.MethodPost, web.DrivePrefix+"ext/luns/"+testkit.Serial+"/snapshots", "", testkit.User); status != http.StatusNotImplemented {
 		t.Errorf("snapshot without writes: got %d, want 501", status)
 	}
 }

@@ -50,12 +50,12 @@ func TestSnapshotUsage(t *testing.T) {
 		Dir + "/db9/20261224T100000Z.img":      {{Start: 7000, Size: 5, Used: 5}, {Start: 8000, Size: 40, Used: 5}},
 	}
 	h := usageServer(t, func(_ context.Context, name string) ([]storage.Extent, error) { return places[name], nil })
-	status, answer := testkit.Call(t, h, http.MethodGet, web.APIPrefix+"ext/luns/"+testkit.Serial+"/snapshot-usage", "", nil)
+	status, answer := testkit.Call(t, h, http.MethodGet, web.DrivePrefix+"ext/luns/"+testkit.Serial+"/snapshot-usage", "", nil)
 	want := `{"snapshotBytes":80,"snapshots":[{"id":"20261224T100000Z","heldBytes":150,"ownBytes":0},{"id":"20261224T110000Z-auto","heldBytes":110,"ownBytes":30}],"volumeBytes":`
 	if status != http.StatusOK || !strings.HasPrefix(answer, want) || !strings.Contains(answer, `"freeBytes":`) {
 		t.Errorf("got %d %s, want 200 starting with %s", status, answer, want)
 	}
-	if status, _ := testkit.Call(t, h, http.MethodGet, web.APIPrefix+"ext/luns/nope/snapshot-usage", "", nil); status != http.StatusNotFound {
+	if status, _ := testkit.Call(t, h, http.MethodGet, web.DrivePrefix+"ext/luns/nope/snapshot-usage", "", nil); status != http.StatusNotFound {
 		t.Errorf("unknown LUN: got %d, want 404", status)
 	}
 }
@@ -63,7 +63,7 @@ func TestSnapshotUsage(t *testing.T) {
 // TestSnapshotUsageFailures checks a measure that takes too long, one that
 // cannot read an image, a file deleted while it runs, and too many extents.
 func TestSnapshotUsageFailures(t *testing.T) {
-	path := web.APIPrefix + "ext/luns/" + testkit.Serial + "/snapshot-usage"
+	path := web.DrivePrefix + "ext/luns/" + testkit.Serial + "/snapshot-usage"
 	slowVolume := usageServer(t, func(context.Context, string) ([]storage.Extent, error) { return nil, context.DeadlineExceeded })
 	if status, answer := testkit.Call(t, slowVolume, http.MethodGet, path, "", nil); status != http.StatusServiceUnavailable || !strings.Contains(answer, "took more than") {
 		t.Errorf("too long: got %d %s, want 503", status, answer)

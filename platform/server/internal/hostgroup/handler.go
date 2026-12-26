@@ -11,8 +11,8 @@ import (
 
 // Routes of the host groups: the ones of Drive, and the CHAP setting the kit adds.
 const (
-	Route     = web.APIPrefix + "host-groups"
-	CHAPRoute = web.APIPrefix + "ext/host-groups/{id}/chap"
+	Route     = web.DrivePrefix + "host-groups"
+	CHAPRoute = web.DrivePrefix + "ext/host-groups/{id}/chap"
 )
 
 // Handler serves the host groups to the Drive UI.

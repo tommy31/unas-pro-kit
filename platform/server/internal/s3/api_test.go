@@ -347,7 +347,7 @@ func newS3Bench(t *testing.T) s3Bench {
 // call sends one call of the page as the owner with a valid CSRF token, unless headers say otherwise.
 func (b s3Bench) call(t *testing.T, method, path string, body io.Reader, headers map[string]string) (*http.Response, string) {
 	t.Helper()
-	req, err := http.NewRequest(method, b.api.URL+web.APIPrefix+s3Path+path, body)
+	req, err := http.NewRequest(method, b.api.URL+web.DrivePrefix+s3Path+path, body)
 	if err != nil {
 		t.Fatal(err)
 	}

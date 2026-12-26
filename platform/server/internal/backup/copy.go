@@ -73,7 +73,9 @@ func (b *Service) start(t backupTask, slot time.Time) error {
 	go func() {
 		defer b.jobs.Done()
 		defer cancel()
-		b.record(t.ID, b.finish(ctx, job, t, place, slot))
+		run := b.finish(ctx, job, t, place)
+		run.Slot = slot
+		b.record(t.ID, run)
 	}()
 	return nil
 }
@@ -108,9 +110,9 @@ func (b *Service) freeze(place backupPlace) error {
 
 // finish copies the frozen image to the shared drive, deletes the copies
 // beyond those to keep, and tells how the run ended. The frozen image is
-// removed whatever happens.
-func (b *Service) finish(ctx context.Context, job *backupJob, t backupTask, place backupPlace, slot time.Time) backupRun {
-	run := backupRun{State: backupSuccessful, Slot: slot, Copy: place.stamp.Format(snapshot.Layout) + ".img"}
+// removed whatever happens. The caller sets the slot of the run.
+func (b *Service) finish(ctx context.Context, job *backupJob, t backupTask, place backupPlace) backupRun {
+	run := backupRun{State: backupSuccessful, Copy: place.stamp.Format(snapshot.Layout) + ".img"}
 	err := b.deliver(ctx, job, t, place)
 	if err == nil {
 		err = pruneCopies(place.dir, t.Keep)
@@ -243,7 +245,7 @@ func SparseCopy(ctx context.Context, src, dst string, copied *atomic.Int64) erro
 		if err != nil {
 			return fmt.Errorf("read %s: %w", src, err)
 		}
-		if err := copyRange(ctx, in, out, start, end, copied); err != nil {
+		if err := (sparseFiles{in: in, out: out, copied: copied}).copyRange(ctx, start, end); err != nil {
 			return fmt.Errorf("copy %s to %s: %w", src, dst, err)
 		}
 		offset = end
@@ -268,8 +270,16 @@ func nextData(in *os.File, offset, size int64) (int64, int64, error) {
 	return start, end, err
 }
 
+// sparseFiles is a copy in progress: the two open files, and the count of
+// the bytes written so far.
+type sparseFiles struct {
+	in, out *os.File
+	copied  *atomic.Int64
+}
+
 // copyRange copies one range of data, a chunk at a time.
-func copyRange(ctx context.Context, in, out *os.File, start, end int64, copied *atomic.Int64) error {
+func (f sparseFiles) copyRange(ctx context.Context, start, end int64) error {
+	in, out, copied := f.in, f.out, f.copied
 	for start < end {
 		if err := ctx.Err(); err != nil {
 			return err

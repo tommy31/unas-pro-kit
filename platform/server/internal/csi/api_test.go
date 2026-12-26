@@ -73,7 +73,7 @@ func newCSISetup(t *testing.T) csiSetup {
 // send sends a call of Drive as the owner with a valid CSRF token, unless headers say otherwise.
 func (s csiSetup) send(t *testing.T, method, path, body string, headers map[string]string) (int, string) {
 	t.Helper()
-	return testkit.Call(t, s.h, method, web.APIPrefix+path, body, headers)
+	return testkit.Call(t, s.h, method, web.DrivePrefix+path, body, headers)
 }
 
 // images lists the files left in the LUN directory.

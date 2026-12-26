@@ -64,7 +64,7 @@ func TestSnapshotThenRestore(t *testing.T) {
 	if s.lio.Params["write_back"] != true || s.lio.Params["size"] != int64(1000000000) {
 		t.Errorf("restored with %v, want the cache setting and the size of the original", s.lio.Params)
 	}
-	if !strings.Contains(s.journal.String(), "level=INFO msg=applied method=POST path="+web.APIPrefix+snapshotsPath+" user=") {
+	if !strings.Contains(s.journal.String(), "level=INFO msg=applied method=POST path="+web.DrivePrefix+snapshotsPath+" user=") {
 		t.Errorf("snapshot missing from the journal: %s", s.journal.String())
 	}
 }
@@ -173,12 +173,12 @@ func TestSnapshotsAreListedWithoutWrites(t *testing.T) {
 		testkit.Put(t, filepath.Join(dir, name), "data")
 	}
 	h := readOnly(t, root, storage.FileExtents)
-	path := web.APIPrefix + "ext/luns/" + testkit.Serial + "/snapshots"
+	path := web.DrivePrefix + "ext/luns/" + testkit.Serial + "/snapshots"
 	want := `{"snapshots":[{"id":"` + testSnapshot + `","createdAt":"2026-12-24T12:00:00Z","sizeBytes":5,"scheduled":false}]}`
 	if status, answer := testkit.Call(t, h, http.MethodGet, path, "", nil); status != http.StatusOK || answer != want {
 		t.Errorf("list: got %d %s, want 200 %s", status, answer, want)
 	}
-	if status, _ := testkit.Call(t, h, http.MethodGet, web.APIPrefix+"ext/luns/nope/snapshots", "", nil); status != http.StatusNotFound {
+	if status, _ := testkit.Call(t, h, http.MethodGet, web.DrivePrefix+"ext/luns/nope/snapshots", "", nil); status != http.StatusNotFound {
 		t.Errorf("unknown LUN: got %d, want 404", status)
 	}
 	if err := os.Chmod(dir, 0); err != nil {
