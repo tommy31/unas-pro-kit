@@ -44,7 +44,7 @@ func newBackupSetup(t *testing.T) backupSetup {
 	read := api{lio: lio.Reader{Root: root}, poolID: testkit.Pool, nics: oneNIC, extents: storage.FileExtents}
 	s.wr = &writer{
 		read: read, lio: s.lio, now: testkit.FixedNow, lunDir: s.lunDir, roles: []string{"owner"},
-		checkDir: func(string) error { return nil }, clone: copyStart, overwrite: copyOver, free: storage.FreeBytes, capacity: storage.TotalBytes,
+		volume: newFakeVolume(), notify: silent{},
 	}
 	for _, dir := range []string{filepath.Join(testShare, shareDataDir), ".temp", "homes"} {
 		if err := os.MkdirAll(filepath.Join(s.shares, dir), 0o770); err != nil {
@@ -243,7 +243,7 @@ func TestBackupTaskRefusals(t *testing.T) {
 func TestBackupNeedsRoom(t *testing.T) {
 	s := newBackupSetup(t)
 	id := s.task(t, backupBody)
-	s.wr.free = func(string) (int64, error) { return 1, nil }
+	vol(s.wr).free = func(string) (int64, error) { return 1, nil }
 	status, answer := s.send(t, http.MethodPost, backupTasksPath+"/"+id+"/run", "", nil)
 	if status != http.StatusConflict || !strings.Contains(answer, "free space") {
 		t.Errorf("run on a full shared drive: got %d %s, want 409", status, answer)
@@ -354,12 +354,12 @@ func TestBackupSchedule(t *testing.T) {
 	at(24, 12, 41)
 	due(2, "after a run by hand")
 	at(25, 12, 31)
-	s.wr.free = func(string) (int64, error) { return 1, nil }
+	vol(s.wr).free = func(string) (int64, error) { return 1, nil }
 	due(2, "the next day on a full shared drive")
 	if last := s.tasks(t)[0].Last; last == nil || last.State != backupFailed || !strings.Contains(last.Error, "free space") {
 		t.Errorf("last run %+v, want the refusal kept", last)
 	}
-	s.wr.free = storage.FreeBytes
+	vol(s.wr).free = storage.FreeBytes
 	due(2, "the failed instant again")
 	at(26, 12, 31)
 	due(2, "the day after: the two last copies are kept")
@@ -705,7 +705,7 @@ func TestRestoreCopyRefusals(t *testing.T) {
 			t.Errorf("%s: got %d %s, want %d", c.name, status, answer, c.status)
 		}
 	}
-	s.wr.free = func(string) (int64, error) { return 1, nil }
+	vol(s.wr).free = func(string) (int64, error) { return 1, nil }
 	if status, answer := s.send(t, http.MethodPost, backupCopiesPath+"/restore", restoreBodyOf(copy), nil); status != http.StatusConflict || !strings.Contains(answer, "free space") {
 		t.Errorf("restore on a full volume: got %d %s, want 409", status, answer)
 	}

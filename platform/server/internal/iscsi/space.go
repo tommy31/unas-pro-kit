@@ -39,11 +39,11 @@ type reserveJSON struct {
 // space reads the free space of the volume of dir and compares it with the
 // reserve.
 func (wr *writer) space(dir string) (reserveJSON, error) {
-	free, err := wr.free(dir)
+	free, err := wr.volume.FreeBytes(dir)
 	if err != nil {
 		return reserveJSON{}, err
 	}
-	total, err := wr.capacity(dir)
+	total, err := wr.volume.TotalBytes(dir)
 	if err != nil {
 		return reserveJSON{}, err
 	}
@@ -106,8 +106,8 @@ func (wr *writer) watchSpace() {
 	}
 	free := fmt.Sprintf("%.1f GB free of %.1f GB", float64(space.FreeBytes)/bytesPerGB, float64(space.TotalBytes)/bytesPerGB)
 	if space.State == spaceBlocked {
-		wr.alarms.Raise(unifi.VolumeFull, fmt.Sprintf("%s: snapshots and backups are refused under %d%% free.", free, space.BlockPercent))
+		wr.notify.Raise(unifi.VolumeFull, fmt.Sprintf("%s: snapshots and backups are refused under %d%% free.", free, space.BlockPercent))
 		return
 	}
-	wr.alarms.Raise(unifi.VolumeLow, fmt.Sprintf("%s: snapshots and backups stop under %d%% free.", free, space.BlockPercent))
+	wr.notify.Raise(unifi.VolumeLow, fmt.Sprintf("%s: snapshots and backups stop under %d%% free.", free, space.BlockPercent))
 }

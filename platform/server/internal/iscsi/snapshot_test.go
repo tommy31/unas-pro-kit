@@ -139,20 +139,20 @@ func TestSnapshotRefusals(t *testing.T) {
 // hold a rewrite of the data it shares.
 func TestSnapshotNeedsRoom(t *testing.T) {
 	s := snapshotSetup(t)
-	s.wr.free = func(string) (int64, error) { return 1, nil }
+	vol(s.wr).free = func(string) (int64, error) { return 1, nil }
 	if status, answer := s.send(t, http.MethodPost, snapshotsPath, "", nil); status != http.StatusConflict || !strings.Contains(answer, "free space") {
 		t.Errorf("snapshot on a full volume: got %d %s, want 409", status, answer)
 	}
-	s.wr.free = storage.FreeBytes
+	vol(s.wr).free = storage.FreeBytes
 	if status, answer := s.send(t, http.MethodPost, snapshotsPath, "", nil); status != http.StatusOK {
 		t.Fatalf("snapshot: %d %s", status, answer)
 	}
-	s.wr.free = func(string) (int64, error) { return 1, nil }
+	vol(s.wr).free = func(string) (int64, error) { return 1, nil }
 	status, answer := s.send(t, http.MethodPost, snapshotsPath+"/"+testSnapshot+"/restore", restoreBody, nil)
 	if status != http.StatusConflict || !strings.Contains(answer, "free space") {
 		t.Errorf("restore on a full volume: got %d %s, want 409", status, answer)
 	}
-	s.wr.free = func(string) (int64, error) { return 0, errors.New("volume gone") }
+	vol(s.wr).free = func(string) (int64, error) { return 0, errors.New("volume gone") }
 	if status, _ := s.send(t, http.MethodPost, snapshotsPath+"/"+testSnapshot+"/restore", restoreBody, nil); status != http.StatusInternalServerError {
 		t.Errorf("unreadable free space: got %d, want 500", status)
 	}
@@ -174,7 +174,7 @@ func TestRestoreLeavesNoImageOnFailure(t *testing.T) {
 		t.Errorf("restore refused by LIO: got %d, want 500", status)
 	}
 	s.lio.fail = ""
-	s.wr.clone = func(string, string) error { return errors.New("not a btrfs volume") }
+	vol(s.wr).clone = func(string, string) error { return errors.New("not a btrfs volume") }
 	if status, _ := s.send(t, http.MethodPost, restore, restoreBody, nil); status != http.StatusInternalServerError {
 		t.Errorf("restore that cannot be copied: got %d, want 500", status)
 	}
@@ -300,7 +300,7 @@ func TestRevertRefusals(t *testing.T) {
 		{"to a bad identifier", snapshotsPath + "/yesterday/revert", nil, nil, http.StatusBadRequest, ""},
 		{"while a host is connected", revert, nil, session, http.StatusConflict, testkit.Host},
 		{"on a full volume", revert, nil, func(_ *testing.T, s writeSetup) {
-			s.wr.free = func(string) (int64, error) { return 1, nil }
+			vol(s.wr).free = func(string) (int64, error) { return 1, nil }
 		}, http.StatusConflict, "free space"},
 		{"in the second of a snapshot", revert, nil, func(_ *testing.T, s writeSetup) { s.wr.now = testkit.FixedNow }, http.StatusConflict, "this second"},
 		{"to a snapshot of another size", revert, nil, func(t *testing.T, s writeSetup) {
@@ -333,7 +333,7 @@ func TestRevertRefusals(t *testing.T) {
 // leaves the LUN as it was.
 func TestRevertThatCannotBeWritten(t *testing.T) {
 	s := revertSetup(t)
-	s.wr.overwrite = func(string, string) error { return errors.New("not a btrfs volume") }
+	vol(s.wr).overwrite = func(string, string) error { return errors.New("not a btrfs volume") }
 	if status, answer := s.send(t, http.MethodPost, snapshotsPath+"/"+testSnapshot+"/revert", "", nil); status != http.StatusInternalServerError {
 		t.Errorf("got %d %s, want 500", status, answer)
 	}

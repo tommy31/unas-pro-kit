@@ -40,6 +40,8 @@ type service struct {
 	metrics *metrics
 	// health tells what an update of UniFi OS or of Drive broke, when it is set.
 	health *health.Checker
+	// alarms sends the notifications to UniFi OS, and takes its callback, when it is set.
+	alarms *unifi.Notifier
 }
 
 // newServer builds the HTTP server: the two lists are read from LIO, the
@@ -72,9 +74,9 @@ func newServer(addr string, s service) *http.Server {
 	// The Alarm Manager calls back on the loopback, outside the path the
 	// UniFi OS proxy serves, with the token the kit gave it: it has no user.
 	var handler http.Handler = web.RequireUser(web.RequireRole(s.readRoles, mux))
-	if wr != nil && wr.alarms != nil {
+	if s.alarms != nil {
 		outer := http.NewServeMux()
-		outer.HandleFunc(unifi.NotifyPath, wr.alarms.Notify)
+		outer.HandleFunc(unifi.NotifyPath, s.alarms.Notify)
 		outer.Handle("/", handler)
 		handler = outer
 	}
@@ -111,8 +113,8 @@ func Run(ctx context.Context, s config.Config) error {
 	// backup in progress is cancelled and removes its incomplete copy.
 	stop()
 	tasks.Wait()
-	if svc.wr != nil && svc.wr.alarms != nil {
-		svc.wr.alarms.Pending.Wait()
+	if svc.alarms != nil {
+		svc.alarms.Pending.Wait()
 	}
 	return err
 }
@@ -131,8 +133,8 @@ func newService(work context.Context, s config.Config) (service, error) {
 	}
 	wr := &writer{
 		read: read, lio: lio.Helper{Python: config.PythonPath, Script: s.Helper}, now: time.Now,
-		lunDir: s.LunDir, roles: config.Roles(s.WriteRoles), checkDir: storage.CheckLUNDir, clone: storage.ReflinkCopy, overwrite: storage.ReflinkOver, free: storage.FreeBytes,
-		capacity: storage.TotalBytes, reserve: spaceReserve{warnPercent: s.SpaceWarn, blockPercent: s.SpaceBlock},
+		lunDir: s.LunDir, roles: config.Roles(s.WriteRoles), volume: storage.Btrfs{}, notify: silent{},
+		reserve: spaceReserve{warnPercent: s.SpaceWarn, blockPercent: s.SpaceBlock},
 	}
 	wr.backups = &backups{wr: wr, sharesDir: s.SharedDrives(), ctx: work, copy: sparseCopy}
 	if s.AlarmAgent != "" {
@@ -140,7 +142,7 @@ func newService(work context.Context, s config.Config) (service, error) {
 		if err != nil {
 			return service{}, err
 		}
-		wr.alarms = alarms
+		wr.notify, svc.alarms = alarms, alarms
 	}
 	svc.wr = wr
 	return svc, nil
@@ -166,17 +168,17 @@ func (s service) start(ctx context.Context, tasks *sync.WaitGroup) {
 	tasks.Go(func() { s.metrics.run(ctx, sampleEvery, spaceEvery) })
 	wr := s.wr
 	if s.health != nil {
-		var alarms *unifi.Notifier
-		if wr != nil {
-			alarms = wr.alarms
+		tell := func(string) {}
+		if s.alarms != nil {
+			tell = func(found string) { s.alarms.Raise(unifi.KitBroken, found) }
 		}
-		go s.health.TellAfter(ctx, health.Grace, alarms)
+		go s.health.TellAfter(ctx, health.Grace, tell)
 	}
 	if wr == nil {
 		return
 	}
-	if wr.alarms != nil {
-		go wr.alarms.Run(ctx)
+	if s.alarms != nil {
+		go s.alarms.Run(ctx)
 	}
 	tasks.Go(func() { afterEach(ctx, scheduleTick, "scheduled snapshots", wr.takeDue) })
 	tasks.Go(func() {

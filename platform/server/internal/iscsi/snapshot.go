@@ -196,7 +196,7 @@ func (wr *writer) checkRoom(name string, used int64) error {
 	if err := wr.checkReserve(wr.lunDir); err != nil {
 		return err
 	}
-	free, err := wr.free(wr.lunDir)
+	free, err := wr.volume.FreeBytes(wr.lunDir)
 	if err != nil {
 		return err
 	}
@@ -241,7 +241,7 @@ func (wr *writer) snapshotAs(b lio.Backstore, suffix string) (snapshotJSON, erro
 	}
 	created := wr.now().UTC().Truncate(time.Second)
 	id := created.Format(snapshotLayout) + suffix
-	err := wr.clone(b.File, filepath.Join(dir, id+".img"))
+	err := wr.volume.Clone(b.File, filepath.Join(dir, id+".img"))
 	if errors.Is(err, os.ErrExist) {
 		return snapshotJSON{}, web.Conflict("a snapshot of %q was already taken this second", b.Name)
 	}
@@ -393,7 +393,7 @@ func (wr *writer) restoreSnapshot(snap string) change {
 			return nil, err
 		}
 		file := filepath.Join(wr.lunDir, in.Name+".img")
-		if err := wr.clone(source.File, file); errors.Is(err, os.ErrExist) {
+		if err := wr.volume.Clone(source.File, file); errors.Is(err, os.ErrExist) {
 			return nil, web.Conflict("an image named %s already exists", filepath.Base(file))
 		} else if err != nil {
 			return nil, err
@@ -450,7 +450,7 @@ func (wr *writer) revertSnapshot(snap string) change {
 		if err != nil {
 			return nil, err
 		}
-		if err := wr.overwrite(source.File, b.File); err != nil {
+		if err := wr.volume.CloneOver(source.File, b.File); err != nil {
 			return nil, err
 		}
 		return map[string]*snapshotJSON{"kept": kept}, nil

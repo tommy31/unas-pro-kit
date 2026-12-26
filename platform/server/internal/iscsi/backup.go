@@ -417,7 +417,7 @@ func (b *backups) startDue() error {
 		if err := b.start(t, slot); err != nil {
 			slog.Error("scheduled backup failed", "task", t.Name, "err", err)
 			t.Last = &backupRun{At: now, State: backupFailed, Error: err.Error(), Slot: slot}
-			b.wr.alarms.Raise(unifi.BackupFailed, fmt.Sprintf("The scheduled backup task %s did not start: %v", t.Name, err))
+			b.wr.notify.Raise(unifi.BackupFailed, fmt.Sprintf("The scheduled backup task %s did not start: %v", t.Name, err))
 			tasks[id] = t
 			return b.saveTasks(tasks)
 		}

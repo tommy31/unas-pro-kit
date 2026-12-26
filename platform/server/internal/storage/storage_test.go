@@ -136,3 +136,27 @@ func TestVolumeSpace(t *testing.T) {
 		t.Error("the size of the volume of a missing directory was read")
 	}
 }
+
+// TestBtrfsAnswersAsTheFunctionsOfThePackage checks that the volume given to
+// the service reads the same space, and refuses the same directory, as the
+// functions it stands for.
+func TestBtrfsAnswersAsTheFunctionsOfThePackage(t *testing.T) {
+	dir := t.TempDir()
+	vol := Btrfs{}
+	if total, err := vol.TotalBytes(dir); err != nil || total <= 0 {
+		t.Errorf("TotalBytes = %d, %v, want the size of the volume", total, err)
+	}
+	if free, err := vol.FreeBytes(dir); err != nil || free <= 0 {
+		t.Errorf("FreeBytes = %d, %v, want the space left", free, err)
+	}
+	if got, want := vol.Check(dir) == nil, CheckLUNDir(dir) == nil; got != want {
+		t.Errorf("Check accepts the directory: %v, CheckLUNDir: %v", got, want)
+	}
+	missing := filepath.Join(dir, "missing.img")
+	if err := vol.Clone(missing, filepath.Join(dir, "copy.img")); err == nil {
+		t.Error("Clone of a missing image must fail")
+	}
+	if err := vol.CloneOver(missing, filepath.Join(dir, "other.img")); err == nil {
+		t.Error("CloneOver of a missing image must fail")
+	}
+}

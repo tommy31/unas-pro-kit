@@ -101,7 +101,7 @@ func newWriteSetup(t *testing.T) writeSetup {
 	read := api{lio: lio.Reader{Root: root}, poolID: testkit.Pool, nics: oneNIC, extents: storage.FileExtents}
 	s.wr = &writer{
 		read: read, lio: s.lio, now: testkit.FixedNow, lunDir: s.lunDir, roles: []string{"owner"},
-		checkDir: func(string) error { return nil }, clone: copyStart, overwrite: copyOver, free: storage.FreeBytes, capacity: storage.TotalBytes,
+		volume: newFakeVolume(), notify: silent{},
 	}
 	s.srv = httptest.NewServer(newServer("127.0.0.1:0", serviceOf(read, s.wr)).Handler)
 	t.Cleanup(s.srv.Close)
@@ -292,3 +292,25 @@ func (s writeSetup) connect(t *testing.T) {
 	t.Helper()
 	testkit.Put(t, filepath.Join(s.lio.root, "iscsi", testkit.Target, lio.PortalGroup, "acls", testkit.Host, "info"), "InitiatorName: "+testkit.Host)
 }
+
+// fakeVolume stands for the volume of the LUN images: it copies files
+// whole and reads the real space, unless a test replaces one of its calls.
+type fakeVolume struct {
+	checkDir         func(dir string) error
+	clone, overwrite func(src, dst string) error
+	free, capacity   func(dir string) (int64, error)
+}
+
+// newFakeVolume returns a volume that accepts every directory.
+func newFakeVolume() *fakeVolume {
+	return &fakeVolume{checkDir: func(string) error { return nil }, clone: copyStart, overwrite: copyOver, free: storage.FreeBytes, capacity: storage.TotalBytes}
+}
+
+func (v *fakeVolume) Check(dir string) error               { return v.checkDir(dir) }
+func (v *fakeVolume) Clone(src, dst string) error          { return v.clone(src, dst) }
+func (v *fakeVolume) CloneOver(src, dst string) error      { return v.overwrite(src, dst) }
+func (v *fakeVolume) FreeBytes(dir string) (int64, error)  { return v.free(dir) }
+func (v *fakeVolume) TotalBytes(dir string) (int64, error) { return v.capacity(dir) }
+
+// vol returns the fake volume of a writer of the tests.
+func vol(wr *writer) *fakeVolume { return wr.volume.(*fakeVolume) }

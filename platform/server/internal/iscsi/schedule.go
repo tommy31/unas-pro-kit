@@ -276,7 +276,7 @@ func (wr *writer) takeDue() error {
 		if err := wr.followPlan(b, p, slot); err != nil {
 			slog.Error("scheduled snapshot failed", "lun", b.Name, "err", err)
 			wr.attempts[b.Serial] = attempt{slot: slot, err: err.Error()}
-			wr.alarms.Raise(unifi.SnapshotFailed, fmt.Sprintf("The scheduled snapshot of %s was not taken: %v", b.Name, err))
+			wr.notify.Raise(unifi.SnapshotFailed, fmt.Sprintf("The scheduled snapshot of %s was not taken: %v", b.Name, err))
 		}
 	}
 	return nil

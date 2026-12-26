@@ -45,7 +45,7 @@ func newScheduleSetup(t *testing.T) scheduleSetup {
 	s := scheduleSetup{writeSetup: snapshotSetup(t), clock: new(time.Time), clones: new(int)}
 	*s.clock = testkit.FixedNow()
 	s.wr.now = func() time.Time { return *s.clock }
-	s.wr.clone = func(src, dst string) error {
+	vol(s.wr).clone = func(src, dst string) error {
 		*s.clones++
 		return copyStart(src, dst)
 	}
@@ -194,14 +194,14 @@ func TestScheduledSnapshotFailureIsShown(t *testing.T) {
 	if status, answer := s.send(t, http.MethodPatch, schedulePath, hourlyBody, nil); status != http.StatusOK {
 		t.Fatalf("set: %d %s", status, answer)
 	}
-	s.wr.free = func(string) (int64, error) { return 1, nil }
+	vol(s.wr).free = func(string) (int64, error) { return 1, nil }
 	if got := s.tick(t, "12-24 13:00:00"); len(got) != 0 {
 		t.Errorf("snapshot taken on a full volume: %v", got)
 	}
 	if _, answer := s.send(t, http.MethodGet, schedulePath, "", nil); !strings.Contains(answer, "free space") {
 		t.Errorf("the failure is not shown: %s", answer)
 	}
-	s.wr.free = storage.FreeBytes
+	vol(s.wr).free = storage.FreeBytes
 	if got := s.tick(t, "12-24 13:30:00"); len(got) != 0 {
 		t.Errorf("a failed instant was tried again: %v", got)
 	}

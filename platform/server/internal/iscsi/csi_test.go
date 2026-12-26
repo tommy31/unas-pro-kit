@@ -156,7 +156,7 @@ func TestCSIPutVolumeRefusals(t *testing.T) {
 // TestCSIPutVolumeFailures checks that a failure leaves nothing half-made that a repeat cannot complete.
 func TestCSIPutVolumeFailures(t *testing.T) {
 	s := newCSISetup(t)
-	s.wr.checkDir = func(string) error { return os.ErrNotExist }
+	vol(s.wr).checkDir = func(string) error { return os.ErrNotExist }
 	if status, body := s.as(t, http.MethodPut, "volumes/"+csiVolume, volumeBody); status != http.StatusServiceUnavailable || testkit.ErrCode(t, body) != "ErrUnavailable" {
 		t.Errorf("unusable directory: got %d %s, want 503", status, body)
 	}

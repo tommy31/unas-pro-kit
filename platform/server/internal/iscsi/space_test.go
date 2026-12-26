@@ -19,8 +19,8 @@ const testVolumeBytes = int64(100) << 30
 // given share of its space free.
 func reserve(wr *writer, freePercent int64) {
 	wr.reserve = spaceReserve{warnPercent: 15, blockPercent: 10}
-	wr.capacity = func(string) (int64, error) { return testVolumeBytes, nil }
-	wr.free = func(string) (int64, error) { return testVolumeBytes / 100 * freePercent, nil }
+	vol(wr).capacity = func(string) (int64, error) { return testVolumeBytes, nil }
+	vol(wr).free = func(string) (int64, error) { return testVolumeBytes / 100 * freePercent, nil }
 }
 
 // TestSpaceStates checks the state the pages read at each side of the two
@@ -52,11 +52,11 @@ func TestSpaceWithoutBackups(t *testing.T) {
 func TestSpaceThatCannotBeRead(t *testing.T) {
 	s := newBackupSetup(t)
 	gone := func(string) (int64, error) { return 0, errors.New("volume gone") }
-	s.wr.capacity = gone
+	vol(s.wr).capacity = gone
 	if status, _ := s.send(t, http.MethodGet, "ext/space", "", nil); status != http.StatusInternalServerError {
 		t.Errorf("unreadable size: got %d, want 500", status)
 	}
-	s.wr.capacity = func(dir string) (int64, error) {
+	vol(s.wr).capacity = func(dir string) (int64, error) {
 		if dir == s.shares {
 			return 0, errors.New("volume gone")
 		}
@@ -65,7 +65,7 @@ func TestSpaceThatCannotBeRead(t *testing.T) {
 	if status, _ := s.send(t, http.MethodGet, "ext/space", "", nil); status != http.StatusInternalServerError {
 		t.Errorf("unreadable shared drives: got %d, want 500", status)
 	}
-	s.wr.capacity, s.wr.free = storage.TotalBytes, gone
+	vol(s.wr).capacity, vol(s.wr).free = storage.TotalBytes, gone
 	if status, _ := s.send(t, http.MethodGet, "ext/space", "", nil); status != http.StatusInternalServerError {
 		t.Errorf("unreadable free space: got %d, want 500", status)
 	}
@@ -111,7 +111,7 @@ func TestRevertUnderTheReserve(t *testing.T) {
 	if logged := s.journal.String(); !strings.Contains(logged, `level=WARN msg="revert without a safety snapshot: the volume is under its reserve" lun=db1`) {
 		t.Errorf("the journal must tell the revert kept nothing: %s", logged)
 	}
-	s.wr.free = func(string) (int64, error) { return 0, errors.New("volume gone") }
+	vol(s.wr).free = func(string) (int64, error) { return 0, errors.New("volume gone") }
 	if status, _ := s.send(t, http.MethodPost, snapshotsPath+"/"+testSnapshot+"/revert", "", nil); status != http.StatusInternalServerError {
 		t.Errorf("revert on an unreadable volume: got %d, want 500", status)
 	}
@@ -134,11 +134,12 @@ func TestBackupUnderTheReserve(t *testing.T) {
 func TestWatchSpace(t *testing.T) {
 	f := unifitest.NewUniFiOS(t)
 	s := newWriteSetup(t)
-	s.wr.alarms = unifitest.Notifier(t, f)
+	told := unifitest.Notifier(t, f)
+	s.wr.notify = told
 	look := func(percent int64) []string {
 		reserve(s.wr, percent)
 		s.wr.watchSpace()
-		s.wr.alarms.Pending.Wait()
+		told.Pending.Wait()
 		return f.Asked("/alarms/events")
 	}
 	if got := look(50); len(got) != 0 {
@@ -156,7 +157,7 @@ func TestWatchSpace(t *testing.T) {
 	if got := look(12); len(got) != 0 {
 		t.Errorf("back over 10%%: %v, want no alarm", got)
 	}
-	s.wr.free = func(string) (int64, error) { return 0, errors.New("volume gone") }
+	vol(s.wr).free = func(string) (int64, error) { return 0, errors.New("volume gone") }
 	s.wr.watchSpace()
 	if got := f.Asked("/alarms/events"); len(got) != 0 {
 		t.Errorf("unreadable volume: %v, want no alarm", got)

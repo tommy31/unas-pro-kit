@@ -9,7 +9,6 @@ import (
 	"time"
 
 	"github.com/tommy31/unas-pro-kit/platform/server/internal/lio"
-	"github.com/tommy31/unas-pro-kit/platform/server/internal/unifi"
 	"github.com/tommy31/unas-pro-kit/platform/server/internal/web"
 )
 
@@ -19,20 +18,42 @@ type lioState struct {
 	targets []lio.Target
 }
 
+// volume is what the service asks of the volume that holds the LUN images.
+type volume interface {
+	// Check verifies that dir can hold LUN images.
+	Check(dir string) error
+	// Clone creates dst as a copy of src that shares its data on disk.
+	Clone(src, dst string) error
+	// CloneOver gives the existing file dst the data of src.
+	CloneOver(src, dst string) error
+	// FreeBytes returns the space a write can still use in dir.
+	FreeBytes(dir string) (int64, error)
+	// TotalBytes returns the size of the volume that holds dir.
+	TotalBytes(dir string) (int64, error)
+}
+
+// notifier tells the owner of the NAS that something needs attention.
+type notifier interface {
+	// Raise sends the event of this id, with this text.
+	Raise(id, body string)
+}
+
+// silent is the notifier of a service that tells nobody.
+type silent struct{}
+
+// Raise drops the event.
+func (silent) Raise(string, string) {}
+
 // writer applies the changes asked by the Drive UI, one at a time.
 type writer struct {
-	read      api
-	lio       lio.Changer
-	now       func() time.Time
-	lunDir    string
-	roles     []string
-	checkDir  func(dir string) error
-	clone     func(src, dst string) error
-	overwrite func(src, dst string) error
-	free      func(dir string) (int64, error)
-	capacity  func(dir string) (int64, error)
-	reserve   spaceReserve
-	alarms    *unifi.Notifier
+	read    api
+	lio     lio.Changer
+	now     func() time.Time
+	lunDir  string
+	roles   []string
+	volume  volume
+	reserve spaceReserve
+	notify  notifier
 	// spaceState is the state of the LUN volume at the last look, to tell a change once.
 	spaceState string
 	attempts   map[string]attempt

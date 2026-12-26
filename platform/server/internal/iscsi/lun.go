@@ -170,10 +170,10 @@ func (wr *writer) lunSize(in lunRequest) (int64, error) {
 		return 0, web.BadRequest("size must be at least %d GB", minQuotaGB)
 	}
 	size := int64(math.Ceil(in.Quota*bytesPerGB/sectorBytes)) * sectorBytes
-	if err := wr.checkDir(wr.lunDir); err != nil {
+	if err := wr.volume.Check(wr.lunDir); err != nil {
 		return 0, web.Refuse(http.StatusServiceUnavailable, "ErrUnavailable", err.Error())
 	}
-	free, err := wr.free(wr.lunDir)
+	free, err := wr.volume.FreeBytes(wr.lunDir)
 	if err != nil {
 		return 0, err
 	}
