@@ -3,7 +3,7 @@
 // the API of the kit. The tests load the script as build.js assembles it, with the real React 18.
 // Usage, in a disposable container (each test file follows the path of the file it tests):
 //   docker run --rm -v "$PWD/ui:/src:ro" node:22-alpine sh -c \
-//     'mkdir /deps && cd /deps && npm install --silent --no-audit --no-fund react@18.3.1 react-test-renderer@18.3.1 \
+//     'mkdir /deps && cd /deps && npm install --silent --no-audit --no-fund react@18.3.1 react-test-renderer@18.3.1 jsdom@24.1.3 \
 //      && NODE_PATH=/deps/node_modules node --test --experimental-test-coverage "/src/tests/**/*.test.js"'
 "use strict";
 
@@ -255,7 +255,7 @@ function load(options = {}) {
 // real files must never do.
 function tree(changes) {
   const root = fs.mkdtempSync(path.join(os.tmpdir(), "unas-kit-tree-"));
-  for (const folder of ["core", "pages", "drive"]) fs.cpSync(path.join(SOURCES, folder), path.join(root, folder), { recursive: true });
+  for (const folder of ["core", "pages", "drive", "portal"]) fs.cpSync(path.join(SOURCES, folder), path.join(root, folder), { recursive: true });
   for (const [file, text] of Object.entries(changes)) {
     fs.mkdirSync(path.dirname(path.join(root, file)), { recursive: true });
     fs.writeFileSync(path.join(root, file), text);

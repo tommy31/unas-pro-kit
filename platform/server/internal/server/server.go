@@ -22,6 +22,7 @@ import (
 	"github.com/tommy31/unas-pro-kit/platform/server/internal/hostgroup"
 	"github.com/tommy31/unas-pro-kit/platform/server/internal/lio"
 	"github.com/tommy31/unas-pro-kit/platform/server/internal/periodic"
+	"github.com/tommy31/unas-pro-kit/platform/server/internal/release"
 	"github.com/tommy31/unas-pro-kit/platform/server/internal/snapshot"
 	"github.com/tommy31/unas-pro-kit/platform/server/internal/storage"
 	"github.com/tommy31/unas-pro-kit/platform/server/internal/unifi"
@@ -95,6 +96,9 @@ func assemble(work context.Context, c config.Config) (service, error) {
 		s.health = health.OfNAS(c.KitDir, c.ConfigFS, c.LunDir)
 		s.health.NoteChanges()
 	}
+	if c.Releases != "" {
+		s.releases = release.New(c.Version, c.Releases)
+	}
 	return s, nil
 }
 
@@ -125,6 +129,9 @@ func (s service) start(ctx context.Context, tasks *sync.WaitGroup) {
 			tell = func(found string) { s.alarms.Raise(unifi.KitBroken, found) }
 		}
 		go s.health.TellAfter(ctx, health.Grace, tell)
+	}
+	if s.releases != nil {
+		go periodic.Every(ctx, release.CheckEvery, "look for a release of the kit", func() error { return s.releases.Check(ctx) })
 	}
 	if !s.writes {
 		return
