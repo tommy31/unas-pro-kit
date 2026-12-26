@@ -13,6 +13,7 @@ import (
 	"testing"
 
 	"github.com/tommy31/unas-pro-kit/platform/server/internal/lio"
+	"github.com/tommy31/unas-pro-kit/platform/server/internal/space"
 	"github.com/tommy31/unas-pro-kit/platform/server/internal/storage"
 	"github.com/tommy31/unas-pro-kit/platform/server/internal/testkit"
 	"github.com/tommy31/unas-pro-kit/platform/server/internal/web"
@@ -103,6 +104,7 @@ func newWriteSetup(t *testing.T) writeSetup {
 		read: read, lio: lio.NewStore(read.lio, s.lio), now: testkit.FixedNow, lunDir: s.lunDir, roles: []string{"owner"},
 		volume: newFakeVolume(), notify: silent{},
 	}
+	s.wr.space = &space.Service{Volume: s.wr.volume, Notify: silent{}, LunDir: s.lunDir}
 	s.srv = httptest.NewServer(newServer("127.0.0.1:0", serviceOf(read, s.wr)).Handler)
 	t.Cleanup(s.srv.Close)
 	return s

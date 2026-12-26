@@ -17,6 +17,7 @@ import (
 	"time"
 
 	"github.com/tommy31/unas-pro-kit/platform/server/internal/lio"
+	"github.com/tommy31/unas-pro-kit/platform/server/internal/space"
 	"github.com/tommy31/unas-pro-kit/platform/server/internal/storage"
 	"github.com/tommy31/unas-pro-kit/platform/server/internal/testkit"
 )
@@ -46,6 +47,7 @@ func newBackupSetup(t *testing.T) backupSetup {
 		read: read, lio: lio.NewStore(read.lio, s.lio), now: testkit.FixedNow, lunDir: s.lunDir, roles: []string{"owner"},
 		volume: newFakeVolume(), notify: silent{},
 	}
+	s.wr.space = &space.Service{Volume: s.wr.volume, Notify: silent{}, LunDir: s.lunDir}
 	for _, dir := range []string{filepath.Join(testShare, shareDataDir), ".temp", "homes"} {
 		if err := os.MkdirAll(filepath.Join(s.shares, dir), 0o770); err != nil {
 			t.Fatal(err)
@@ -54,6 +56,7 @@ func newBackupSetup(t *testing.T) backupSetup {
 	ctx, cancel := context.WithCancel(context.Background())
 	s.b = &backups{wr: s.wr, sharesDir: s.shares, ctx: ctx, copy: sparseCopy}
 	s.wr.backups = s.b
+	s.wr.space.SharesDir = s.shares
 	t.Cleanup(func() {
 		cancel()
 		s.b.jobs.Wait()

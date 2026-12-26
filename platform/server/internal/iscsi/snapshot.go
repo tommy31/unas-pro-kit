@@ -19,6 +19,7 @@ import (
 	"golang.org/x/sys/unix"
 
 	"github.com/tommy31/unas-pro-kit/platform/server/internal/lio"
+	"github.com/tommy31/unas-pro-kit/platform/server/internal/space"
 	"github.com/tommy31/unas-pro-kit/platform/server/internal/web"
 )
 
@@ -193,7 +194,7 @@ func (wr *writer) lunInDir(id string) (lio.Backstore, error) {
 // write to shared data takes new space, and a LUN that runs out of space
 // fails its host. The check holds when it is made: it reserves nothing.
 func (wr *writer) checkRoom(name string, used int64) error {
-	if err := wr.checkReserve(wr.lunDir); err != nil {
+	if err := wr.space.Check(wr.lunDir); err != nil {
 		return err
 	}
 	free, err := wr.volume.FreeBytes(wr.lunDir)
@@ -461,12 +462,12 @@ func (wr *writer) revertSnapshot(snap string) change {
 // blocking threshold of the reserve it takes none: a revert is how a volume
 // that is filling up gets its space back, so it is not refused.
 func (wr *writer) keepBeforeRevert(b lio.Backstore, source snapshotImage) (*snapshotJSON, error) {
-	space, err := wr.space(wr.lunDir)
+	room, err := wr.space.Of(wr.lunDir)
 	if err != nil {
 		return nil, err
 	}
-	if space.State == spaceBlocked {
-		slog.Warn("revert without a safety snapshot: the volume is under its reserve", "lun", b.Name, "reservePercent", space.BlockPercent)
+	if room.State == space.Blocked {
+		slog.Warn("revert without a safety snapshot: the volume is under its reserve", "lun", b.Name, "reservePercent", room.BlockPercent)
 		return nil, nil
 	}
 	if err := wr.checkRoom(b.Name, source.UsedBytes); err != nil {

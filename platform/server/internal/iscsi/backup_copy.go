@@ -80,7 +80,7 @@ func (b *backups) start(t backupTask, slot time.Time) error {
 // checkRoomIn refuses a copy the shared drive could not hold, or that would
 // be written under its reserve.
 func (b *backups) checkRoomIn(data string, lun lio.Backstore) error {
-	if err := b.wr.checkReserve(data); err != nil {
+	if err := b.wr.space.Check(data); err != nil {
 		return err
 	}
 	free, err := b.wr.volume.FreeBytes(data)

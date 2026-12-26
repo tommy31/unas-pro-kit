@@ -21,6 +21,7 @@ import (
 	"github.com/tommy31/unas-pro-kit/platform/server/internal/health"
 	"github.com/tommy31/unas-pro-kit/platform/server/internal/lio"
 	"github.com/tommy31/unas-pro-kit/platform/server/internal/s3"
+	"github.com/tommy31/unas-pro-kit/platform/server/internal/space"
 	"github.com/tommy31/unas-pro-kit/platform/server/internal/storage"
 	"github.com/tommy31/unas-pro-kit/platform/server/internal/unifi"
 	"github.com/tommy31/unas-pro-kit/platform/server/internal/web"
@@ -134,15 +135,16 @@ func newService(work context.Context, s config.Config) (service, error) {
 	wr := &writer{
 		read: read, lio: lio.NewStore(read.lio, lio.Helper{Python: config.PythonPath, Script: s.Helper}), now: time.Now,
 		lunDir: s.LunDir, roles: config.Roles(s.WriteRoles), volume: storage.Btrfs{}, notify: silent{},
-		reserve: spaceReserve{warnPercent: s.SpaceWarn, blockPercent: s.SpaceBlock},
+		space: &space.Service{Volume: storage.Btrfs{}, Reserve: space.Reserve{WarnPercent: s.SpaceWarn, BlockPercent: s.SpaceBlock}, Notify: silent{}, LunDir: s.LunDir},
 	}
 	wr.backups = &backups{wr: wr, sharesDir: s.SharedDrives(), ctx: work, copy: sparseCopy}
+	wr.space.SharesDir = s.SharedDrives()
 	if s.AlarmAgent != "" {
 		alarms, err := unifi.NewNotifier(s.AlarmAgent, s.UnifiCore, s.Addr, filepath.Join(s.LunDir, snapshotDir, unifi.MarkerFile))
 		if err != nil {
 			return service{}, err
 		}
-		wr.notify, svc.alarms = alarms, alarms
+		wr.notify, wr.space.Notify, svc.alarms = alarms, alarms, alarms
 	}
 	svc.wr = wr
 	return svc, nil

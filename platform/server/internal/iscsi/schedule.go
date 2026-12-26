@@ -250,7 +250,7 @@ func (wr *writer) currentPlans() (map[string]plan, error) {
 func (wr *writer) takeDue() error {
 	wr.lio.Lock()
 	defer wr.lio.Unlock()
-	wr.watchSpace()
+	wr.space.Watch()
 	plans, err := loadSchedules(wr.lunDir)
 	if err != nil || len(plans) == 0 {
 		return err

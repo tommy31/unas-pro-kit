@@ -8,9 +8,8 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/tommy31/unas-pro-kit/platform/server/internal/storage"
+	"github.com/tommy31/unas-pro-kit/platform/server/internal/space"
 	"github.com/tommy31/unas-pro-kit/platform/server/internal/testkit"
-	"github.com/tommy31/unas-pro-kit/platform/server/internal/unifi/unifitest"
 )
 
 const testVolumeBytes = int64(100) << 30
@@ -18,16 +17,16 @@ const testVolumeBytes = int64(100) << 30
 // reserve gives the writer the default reserve, on a volume that has the
 // given share of its space free.
 func reserve(wr *writer, freePercent int64) {
-	wr.reserve = spaceReserve{warnPercent: 15, blockPercent: 10}
+	wr.space.Reserve = space.Reserve{WarnPercent: 15, BlockPercent: 10}
 	vol(wr).capacity = func(string) (int64, error) { return testVolumeBytes, nil }
 	vol(wr).free = func(string) (int64, error) { return testVolumeBytes / 100 * freePercent, nil }
 }
 
-// TestSpaceStates checks the state the pages read at each side of the two
-// thresholds, for the volume of the LUNs and for the shared drives.
+// TestSpaceStates checks that the service serves the space of the volume of
+// the LUNs and of the shared drives, against the reserve it was given.
 func TestSpaceStates(t *testing.T) {
 	s := newBackupSetup(t)
-	for percent, state := range map[int64]string{50: spaceOK, 15: spaceOK, 14: spaceLow, 10: spaceLow, 9: spaceBlocked, 0: spaceBlocked} {
+	for percent, state := range map[int64]string{50: space.OK, 14: space.Low, 9: space.Blocked} {
 		reserve(s.wr, percent)
 		status, answer := s.send(t, http.MethodGet, "ext/space", "", nil)
 		want := `"warnPercent":15,"blockPercent":10,"state":"` + state + `"`
@@ -44,33 +43,6 @@ func TestSpaceWithoutBackups(t *testing.T) {
 	status, answer := s.send(t, http.MethodGet, "ext/space", "", nil)
 	if status != http.StatusOK || !strings.Contains(answer, `"state":"ok"`) || strings.Contains(answer, "sharedDrives") {
 		t.Errorf("got %d %s, want the LUN volume alone, with no reserve", status, answer)
-	}
-}
-
-// TestSpaceThatCannotBeRead checks that an unreadable volume is an error, not
-// a volume with room.
-func TestSpaceThatCannotBeRead(t *testing.T) {
-	s := newBackupSetup(t)
-	gone := func(string) (int64, error) { return 0, errors.New("volume gone") }
-	vol(s.wr).capacity = gone
-	if status, _ := s.send(t, http.MethodGet, "ext/space", "", nil); status != http.StatusInternalServerError {
-		t.Errorf("unreadable size: got %d, want 500", status)
-	}
-	vol(s.wr).capacity = func(dir string) (int64, error) {
-		if dir == s.shares {
-			return 0, errors.New("volume gone")
-		}
-		return testVolumeBytes, nil
-	}
-	if status, _ := s.send(t, http.MethodGet, "ext/space", "", nil); status != http.StatusInternalServerError {
-		t.Errorf("unreadable shared drives: got %d, want 500", status)
-	}
-	vol(s.wr).capacity, vol(s.wr).free = storage.TotalBytes, gone
-	if status, _ := s.send(t, http.MethodGet, "ext/space", "", nil); status != http.StatusInternalServerError {
-		t.Errorf("unreadable free space: got %d, want 500", status)
-	}
-	if _, err := storage.TotalBytes(filepath.Join(t.TempDir(), "missing")); err == nil {
-		t.Error("the size of the volume of a missing directory was read")
 	}
 }
 
@@ -126,40 +98,5 @@ func TestBackupUnderTheReserve(t *testing.T) {
 	status, answer := s.send(t, http.MethodPost, backupTasksPath+"/"+id+"/run", "", nil)
 	if status != http.StatusConflict || !strings.Contains(answer, "stop under 10%") || len(s.copies(t)) != 0 {
 		t.Errorf("run at 9%% free: got %d %s, want 409 and no copy", status, answer)
-	}
-}
-
-// TestWatchSpace checks that a volume that fills up is told once per
-// threshold, and not again while it stays there or gets room back.
-func TestWatchSpace(t *testing.T) {
-	f := unifitest.NewUniFiOS(t)
-	s := newWriteSetup(t)
-	told := unifitest.Notifier(t, f)
-	s.wr.notify = told
-	look := func(percent int64) []string {
-		reserve(s.wr, percent)
-		s.wr.watchSpace()
-		told.Pending.Wait()
-		return f.Asked("/alarms/events")
-	}
-	if got := look(50); len(got) != 0 {
-		t.Errorf("room: %v, want no alarm", got)
-	}
-	if got := look(12); len(got) != 1 || !strings.Contains(got[0], `"id":"lun.volume.low"`) || !strings.Contains(got[0], "stop under 10% free") {
-		t.Errorf("under 15%%: %v, want the alarm of a volume almost full", got)
-	}
-	if got := look(11); len(got) != 0 {
-		t.Errorf("still under 15%%: %v, want no second alarm", got)
-	}
-	if got := look(9); len(got) != 1 || !strings.Contains(got[0], `"id":"lun.volume.full"`) {
-		t.Errorf("under 10%%: %v, want the alarm of a full volume", got)
-	}
-	if got := look(12); len(got) != 0 {
-		t.Errorf("back over 10%%: %v, want no alarm", got)
-	}
-	vol(s.wr).free = func(string) (int64, error) { return 0, errors.New("volume gone") }
-	s.wr.watchSpace()
-	if got := f.Asked("/alarms/events"); len(got) != 0 {
-		t.Errorf("unreadable volume: %v, want no alarm", got)
 	}
 }

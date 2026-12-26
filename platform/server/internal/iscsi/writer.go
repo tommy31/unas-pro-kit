@@ -8,6 +8,7 @@ import (
 	"time"
 
 	"github.com/tommy31/unas-pro-kit/platform/server/internal/lio"
+	"github.com/tommy31/unas-pro-kit/platform/server/internal/space"
 	"github.com/tommy31/unas-pro-kit/platform/server/internal/web"
 )
 
@@ -41,17 +42,16 @@ func (silent) Raise(string, string) {}
 type writer struct {
 	read api
 	// lio is the LIO tree, its changes and the lock shared by every change.
-	lio     *lio.Store
-	now     func() time.Time
-	lunDir  string
-	roles   []string
-	volume  volume
-	reserve spaceReserve
-	notify  notifier
-	// spaceState is the state of the LUN volume at the last look, to tell a change once.
-	spaceState string
-	attempts   map[string]attempt
-	backups    *backups
+	lio    *lio.Store
+	now    func() time.Time
+	lunDir string
+	roles  []string
+	volume volume
+	// space is the reserve of free space that snapshots and backups respect.
+	space    *space.Service
+	notify   notifier
+	attempts map[string]attempt
+	backups  *backups
 }
 
 // change is one operation of the API: it returns the document to answer.
@@ -59,7 +59,7 @@ type change func(ctx context.Context, id string, body json.RawMessage) (any, err
 
 // routes registers the changes the service can apply.
 func (wr *writer) routes(mux *http.ServeMux) {
-	mux.HandleFunc("GET "+spaceRoute, wr.getSpace)
+	space.Handler{Space: wr.space}.Routes(mux)
 	mux.HandleFunc("POST "+beforeStopRoute, wr.handle(wr.snapshotBeforeStop))
 	mux.HandleFunc("POST "+web.APIPrefix+"luns", wr.handle(wr.createLUN))
 	mux.HandleFunc("PATCH "+web.APIPrefix+"luns/{id}", wr.handle(wr.updateLUN))
