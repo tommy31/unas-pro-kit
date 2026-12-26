@@ -45,7 +45,7 @@ docker run --rm --platform linux/arm64 -v "$PWD/from-unas:/in:ro" -v "$PWD/out:/
 **4. Workstation: build the service and the interface override.** Both are written to `out/ui/`.
 
 ```bash
-mkdir -p out/ui && docker run --rm -v "$PWD/platform/server:/src:ro" -v "$PWD/out/ui:/out" golang:1 sh -c 'cp -r /src /tmp/s && cd /tmp/s && CGO_ENABLED=0 GOOS=linux GOARCH=arm64 go build -trimpath -ldflags="-s -w" -o /out/unas-kitd .'
+mkdir -p out/ui && docker run --rm -v "$PWD/platform/server:/src:ro" -v "$PWD/out/ui:/out" golang:1 sh -c 'cp -r /src /tmp/s && cd /tmp/s && CGO_ENABLED=0 GOOS=linux GOARCH=arm64 go build -trimpath -ldflags="-s -w" -o /out/unas-kitd ./cmd/unas-kitd'
 docker run --rm -v "$PWD:/repo" node:22-alpine node /repo/platform/ui/build.js
 ```
 

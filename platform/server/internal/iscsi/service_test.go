@@ -10,13 +10,14 @@ import (
 	"strings"
 	"testing"
 	"time"
-	"unas-kitd/internal/health"
-	"unas-kitd/internal/lio"
-	"unas-kitd/internal/storage"
-	"unas-kitd/internal/testkit"
-	"unas-kitd/internal/unifi"
-	"unas-kitd/internal/unifi/unifitest"
-	"unas-kitd/internal/web"
+
+	"github.com/tommy31/unas-pro-kit/platform/server/internal/health"
+	"github.com/tommy31/unas-pro-kit/platform/server/internal/lio"
+	"github.com/tommy31/unas-pro-kit/platform/server/internal/storage"
+	"github.com/tommy31/unas-pro-kit/platform/server/internal/testkit"
+	"github.com/tommy31/unas-pro-kit/platform/server/internal/unifi"
+	"github.com/tommy31/unas-pro-kit/platform/server/internal/unifi/unifitest"
+	"github.com/tommy31/unas-pro-kit/platform/server/internal/web"
 )
 
 // testServer serves the API over a fake LIO tree and returns what it logs.

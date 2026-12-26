@@ -9,9 +9,10 @@ import (
 	"net/url"
 	"strings"
 	"testing"
-	"unas-kitd/internal/s3"
-	"unas-kitd/internal/testkit"
-	"unas-kitd/internal/web"
+
+	"github.com/tommy31/unas-pro-kit/platform/server/internal/s3"
+	"github.com/tommy31/unas-pro-kit/platform/server/internal/testkit"
+	"github.com/tommy31/unas-pro-kit/platform/server/internal/web"
 )
 
 func TestAnObjectIsDownloadedAsAFileNeverAsAPage(t *testing.T) {

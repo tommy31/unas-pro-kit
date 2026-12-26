@@ -17,8 +17,9 @@ import (
 	"strconv"
 	"strings"
 	"time"
-	"unas-kitd/internal/web"
 	"unicode/utf8"
+
+	"github.com/tommy31/unas-pro-kit/platform/server/internal/web"
 )
 
 // The API of the S3 page of the Drive interface. It is a client of the S3 server that

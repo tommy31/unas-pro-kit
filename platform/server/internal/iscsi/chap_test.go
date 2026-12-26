@@ -7,9 +7,10 @@ import (
 	"reflect"
 	"strings"
 	"testing"
-	"unas-kitd/internal/lio"
-	"unas-kitd/internal/testkit"
-	"unas-kitd/internal/web"
+
+	"github.com/tommy31/unas-pro-kit/platform/server/internal/lio"
+	"github.com/tommy31/unas-pro-kit/platform/server/internal/testkit"
+	"github.com/tommy31/unas-pro-kit/platform/server/internal/web"
 )
 
 const (

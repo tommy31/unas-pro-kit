@@ -6,7 +6,8 @@ import (
 	"reflect"
 	"strings"
 	"testing"
-	"unas-kitd/internal/testkit"
+
+	"github.com/tommy31/unas-pro-kit/platform/server/internal/testkit"
 )
 
 // TestListHostGroups checks the document the Drive UI receives for host groups.

@@ -8,7 +8,8 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
-	"unas-kitd/internal/testkit"
+
+	"github.com/tommy31/unas-pro-kit/platform/server/internal/testkit"
 )
 
 // TestCallsAreRefused checks the calls the service rejects before it looks at them.

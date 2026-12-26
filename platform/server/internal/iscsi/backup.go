@@ -16,9 +16,10 @@ import (
 	"sync"
 	"sync/atomic"
 	"time"
-	"unas-kitd/internal/storage"
-	"unas-kitd/internal/unifi"
-	"unas-kitd/internal/web"
+
+	"github.com/tommy31/unas-pro-kit/platform/server/internal/storage"
+	"github.com/tommy31/unas-pro-kit/platform/server/internal/unifi"
+	"github.com/tommy31/unas-pro-kit/platform/server/internal/web"
 )
 
 const (

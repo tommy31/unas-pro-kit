@@ -12,12 +12,13 @@ import (
 	"net/http"
 	"path/filepath"
 	"time"
-	"unas-kitd/internal/health"
-	"unas-kitd/internal/lio"
-	"unas-kitd/internal/s3"
-	"unas-kitd/internal/storage"
-	"unas-kitd/internal/unifi"
-	"unas-kitd/internal/web"
+
+	"github.com/tommy31/unas-pro-kit/platform/server/internal/health"
+	"github.com/tommy31/unas-pro-kit/platform/server/internal/lio"
+	"github.com/tommy31/unas-pro-kit/platform/server/internal/s3"
+	"github.com/tommy31/unas-pro-kit/platform/server/internal/storage"
+	"github.com/tommy31/unas-pro-kit/platform/server/internal/unifi"
+	"github.com/tommy31/unas-pro-kit/platform/server/internal/web"
 )
 
 // service is what the HTTP server of Drive serves.

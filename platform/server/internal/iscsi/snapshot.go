@@ -15,8 +15,11 @@ import (
 	"strings"
 	"syscall"
 	"time"
-	"unas-kitd/internal/lio"
-	"unas-kitd/internal/web"
+
+	"golang.org/x/sys/unix"
+
+	"github.com/tommy31/unas-pro-kit/platform/server/internal/lio"
+	"github.com/tommy31/unas-pro-kit/platform/server/internal/web"
 )
 
 const (
@@ -355,7 +358,7 @@ func removeSnapshots(b lio.Backstore) (int, error) {
 	}
 	// A directory that still holds files is left with them.
 	err = os.Remove(dir)
-	if err != nil && !errors.Is(err, os.ErrNotExist) && !errors.Is(err, syscall.ENOTEMPTY) {
+	if err != nil && !errors.Is(err, os.ErrNotExist) && !errors.Is(err, unix.ENOTEMPTY) {
 		return 0, fmt.Errorf("remove the snapshot directory of %s: %w", b.Name, err)
 	}
 	return deleted, nil

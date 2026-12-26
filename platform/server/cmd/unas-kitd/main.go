@@ -17,8 +17,9 @@ import (
 	"os/signal"
 	"strings"
 	"syscall"
-	"unas-kitd/internal/health"
-	"unas-kitd/internal/iscsi"
+
+	"github.com/tommy31/unas-pro-kit/platform/server/internal/health"
+	"github.com/tommy31/unas-pro-kit/platform/server/internal/iscsi"
 )
 
 // main parses the flags and runs the service until SIGINT or SIGTERM.

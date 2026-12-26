@@ -10,7 +10,8 @@ import (
 	"strings"
 	"sync"
 	"testing"
-	"unas-kitd/internal/unifi"
+
+	"github.com/tommy31/unas-pro-kit/platform/server/internal/unifi"
 )
 
 const (

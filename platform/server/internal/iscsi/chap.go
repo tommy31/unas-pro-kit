@@ -5,8 +5,9 @@ import (
 	"encoding/json"
 	"net/http"
 	"regexp"
-	"unas-kitd/internal/lio"
-	"unas-kitd/internal/web"
+
+	"github.com/tommy31/unas-pro-kit/platform/server/internal/lio"
+	"github.com/tommy31/unas-pro-kit/platform/server/internal/web"
 )
 
 const chapRoute = web.APIPrefix + "ext/host-groups/{id}/chap"

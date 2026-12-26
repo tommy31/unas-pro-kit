@@ -6,8 +6,9 @@ import (
 	"strings"
 	"testing"
 	"time"
-	"unas-kitd/internal/testkit"
-	"unas-kitd/internal/throughput"
+
+	"github.com/tommy31/unas-pro-kit/platform/server/internal/testkit"
+	"github.com/tommy31/unas-pro-kit/platform/server/internal/throughput"
 )
 
 // TestHistoryIsKeptAcrossARestart checks that the points of a history that

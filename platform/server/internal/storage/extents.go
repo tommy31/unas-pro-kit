@@ -8,8 +8,9 @@ import (
 	"math"
 	"os"
 	"sort"
-	"syscall"
 	"unsafe"
+
+	"golang.org/x/sys/unix"
 )
 
 const (
@@ -74,8 +75,8 @@ func FileExtents(ctx context.Context, path string) ([]Extent, error) {
 		return nil, err
 	}
 	defer f.Close()
-	var info syscall.Stat_t
-	if err := syscall.Fstat(int(f.Fd()), &info); err != nil {
+	var info unix.Stat_t
+	if err := unix.Fstat(int(f.Fd()), &info); err != nil {
 		return nil, fmt.Errorf("stat %s: %w", path, err)
 	}
 	order := binary.NativeEndian
@@ -96,7 +97,7 @@ func FileExtents(ctx context.Context, path string) ([]Extent, error) {
 		order.PutUint32(args[60:], btrfsExtentDataKey)      // max_type
 		order.PutUint32(args[64:], math.MaxUint32)          // nr_items
 		order.PutUint64(args[104:], btrfsSearchBufferBytes) // buf_size
-		if _, _, errno := syscall.Syscall(syscall.SYS_IOCTL, f.Fd(), btrfsTreeSearch, uintptr(unsafe.Pointer(&args[0]))); errno != 0 {
+		if _, _, errno := unix.Syscall(unix.SYS_IOCTL, f.Fd(), btrfsTreeSearch, uintptr(unsafe.Pointer(&args[0]))); errno != 0 {
 			return nil, fmt.Errorf("list the extents of %s: %w", path, errno)
 		}
 		items := int(order.Uint32(args[64:]))

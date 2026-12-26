@@ -5,7 +5,8 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
-	"unas-kitd/internal/s3"
+
+	"github.com/tommy31/unas-pro-kit/platform/server/internal/s3"
 )
 
 func TestSetupStates(t *testing.T) {

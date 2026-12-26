@@ -6,8 +6,9 @@ import (
 	"path/filepath"
 	"testing"
 	"time"
-	"unas-kitd/internal/testkit"
-	"unas-kitd/internal/web"
+
+	"github.com/tommy31/unas-pro-kit/platform/server/internal/testkit"
+	"github.com/tommy31/unas-pro-kit/platform/server/internal/web"
 )
 
 // validSettings returns settings the service accepts, on a free port.

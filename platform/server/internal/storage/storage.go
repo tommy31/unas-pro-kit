@@ -9,15 +9,14 @@ import (
 	"log"
 	"os"
 	"path/filepath"
-	"syscall"
-	"unas-kitd/internal/web"
-	"unsafe"
+
+	"golang.org/x/sys/unix"
+
+	"github.com/tommy31/unas-pro-kit/platform/server/internal/web"
 )
 
-const (
-	fsIocGetFlags = 0x80086601 // FS_IOC_GETFLAGS on 64-bit Linux
-	fsNoCOW       = 0x00800000 // FS_NOCOW_FL
-)
+// noCOW is FS_NOCOW_FL, the attribute of a file that btrfs writes in place.
+const noCOW = 0x00800000
 
 // CreateImage creates a new image file: sparse for thin, fully allocated for thick.
 func CreateImage(path string, size int64, thick bool) error {
@@ -30,7 +29,7 @@ func CreateImage(path string, size int64, thick bool) error {
 	}
 	defer f.Close()
 	if thick {
-		err = syscall.Fallocate(int(f.Fd()), 0, 0, size)
+		err = unix.Fallocate(int(f.Fd()), 0, 0, size)
 	} else {
 		err = f.Truncate(size)
 	}
@@ -53,11 +52,11 @@ func FreeBytes(dir string) (int64, error) {
 // copy-on-write: an image written elsewhere would fill the system disk, and
 // copy-on-write fragments a LUN on btrfs.
 func CheckLUNDir(dir string) error {
-	var here, parent syscall.Stat_t
-	if err := syscall.Stat(dir, &here); err != nil {
+	var here, parent unix.Stat_t
+	if err := unix.Stat(dir, &here); err != nil {
 		return fmt.Errorf("LUN directory %s: %w", dir, err)
 	}
-	if err := syscall.Stat(filepath.Dir(dir), &parent); err != nil {
+	if err := unix.Stat(filepath.Dir(dir), &parent); err != nil {
 		return fmt.Errorf("LUN directory %s: %w", dir, err)
 	}
 	if here.Dev == parent.Dev {
@@ -68,17 +67,15 @@ func CheckLUNDir(dir string) error {
 		return fmt.Errorf("LUN directory %s: %w", dir, err)
 	}
 	defer f.Close()
-	var flags int64
-	if _, _, errno := syscall.Syscall(syscall.SYS_IOCTL, f.Fd(), fsIocGetFlags, uintptr(unsafe.Pointer(&flags))); errno != 0 {
-		return fmt.Errorf("attributes of %s: %w", dir, errno)
+	flags, err := unix.IoctlGetInt(int(f.Fd()), unix.FS_IOC_GETFLAGS)
+	if err != nil {
+		return fmt.Errorf("attributes of %s: %w", dir, err)
 	}
-	if flags&fsNoCOW == 0 {
+	if flags&noCOW == 0 {
 		return fmt.Errorf("LUN directory %s lacks the no-copy-on-write attribute", dir)
 	}
 	return nil
 }
-
-const ficlone = 0x40049409 // FICLONE on Linux
 
 // ReflinkCopy creates dst as a copy of src that shares its data on disk: it
 // takes no space and no time, whatever the size. Both files must be on the
@@ -94,8 +91,8 @@ func ReflinkCopy(src, dst string) error {
 		return fmt.Errorf("create %s: %w", dst, err)
 	}
 	defer out.Close()
-	if _, _, errno := syscall.Syscall(syscall.SYS_IOCTL, out.Fd(), ficlone, in.Fd()); errno != 0 {
-		err = fmt.Errorf("clone %s to %s: %w", src, dst, errno)
+	if cloneErr := unix.IoctlFileClone(int(out.Fd()), int(in.Fd())); cloneErr != nil {
+		err = fmt.Errorf("clone %s to %s: %w", src, dst, cloneErr)
 	} else {
 		err = out.Sync()
 	}
@@ -121,16 +118,16 @@ func ReflinkOver(src, dst string) error {
 		return fmt.Errorf("open %s: %w", dst, err)
 	}
 	defer out.Close()
-	if _, _, errno := syscall.Syscall(syscall.SYS_IOCTL, out.Fd(), ficlone, in.Fd()); errno != 0 {
-		return fmt.Errorf("clone %s over %s: %w", src, dst, errno)
+	if err := unix.IoctlFileClone(int(out.Fd()), int(in.Fd())); err != nil {
+		return fmt.Errorf("clone %s over %s: %w", src, dst, err)
 	}
 	return out.Sync()
 }
 
 // VolumeSpace returns the size and the free space of the volume that holds dir.
 func VolumeSpace(dir string) (total, free uint64, err error) {
-	var volume syscall.Statfs_t
-	if err := syscall.Statfs(dir, &volume); err != nil {
+	var volume unix.Statfs_t
+	if err := unix.Statfs(dir, &volume); err != nil {
 		return 0, 0, fmt.Errorf("space of %s: %w", dir, err)
 	}
 	return volume.Blocks * uint64(volume.Bsize), volume.Bavail * uint64(volume.Bsize), nil

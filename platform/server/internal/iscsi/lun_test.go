@@ -10,8 +10,9 @@ import (
 	"strings"
 	"syscall"
 	"testing"
-	"unas-kitd/internal/lio"
-	"unas-kitd/internal/testkit"
+
+	"github.com/tommy31/unas-pro-kit/platform/server/internal/lio"
+	"github.com/tommy31/unas-pro-kit/platform/server/internal/testkit"
 )
 
 // TestListLUNs checks the document the Drive UI receives for the LUN table.

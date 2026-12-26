@@ -10,8 +10,9 @@ import (
 	"io/fs"
 	"os"
 	"time"
-	"unas-kitd/internal/storage"
-	"unas-kitd/internal/web"
+
+	"github.com/tommy31/unas-pro-kit/platform/server/internal/storage"
+	"github.com/tommy31/unas-pro-kit/platform/server/internal/web"
 )
 
 // historyVersion is the format of the file that keeps the throughput.

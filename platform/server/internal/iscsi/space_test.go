@@ -7,9 +7,10 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
-	"unas-kitd/internal/storage"
-	"unas-kitd/internal/testkit"
-	"unas-kitd/internal/unifi/unifitest"
+
+	"github.com/tommy31/unas-pro-kit/platform/server/internal/storage"
+	"github.com/tommy31/unas-pro-kit/platform/server/internal/testkit"
+	"github.com/tommy31/unas-pro-kit/platform/server/internal/unifi/unifitest"
 )
 
 const testVolumeBytes = int64(100) << 30

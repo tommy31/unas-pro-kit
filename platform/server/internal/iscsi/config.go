@@ -9,8 +9,9 @@ import (
 	"regexp"
 	"slices"
 	"strings"
-	"unas-kitd/internal/health"
-	"unas-kitd/internal/storage"
+
+	"github.com/tommy31/unas-pro-kit/platform/server/internal/health"
+	"github.com/tommy31/unas-pro-kit/platform/server/internal/storage"
 )
 
 // loopbackAddr rejects any listen address that is not a loopback IP: the
