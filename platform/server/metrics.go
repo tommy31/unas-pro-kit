@@ -13,6 +13,7 @@ import (
 	"time"
 	"unas-kitd/internal/lio"
 	"unas-kitd/internal/storage"
+	"unas-kitd/internal/throughput"
 	"unas-kitd/internal/web"
 )
 
@@ -27,9 +28,9 @@ const (
 
 // throughputJSON is the iSCSI throughput over one range, oldest point first.
 type throughputJSON struct {
-	Range           string                `json:"range"`
-	IntervalSeconds int                   `json:"intervalSeconds"`
-	Points          []throughputPointJSON `json:"points"`
+	Range           string             `json:"range"`
+	IntervalSeconds int                `json:"intervalSeconds"`
+	Points          []throughput.Point `json:"points"`
 }
 
 // hostsJSON counts the hosts allowed in a host group, and those of them
@@ -85,7 +86,7 @@ type metrics struct {
 	mu         sync.Mutex
 	last       map[string]lio.Counters
 	lastAt     time.Time
-	history    history
+	history    throughput.History
 	snapshots  map[string]uint64 // by LUN serial
 	measuredAt time.Time
 	spaceError string
@@ -105,11 +106,11 @@ func grown(before, after uint64) uint64 {
 // and left aside, and the service starts with an empty one: a week of
 // throughput figures is not worth keeping the iSCSI API down.
 func newMetrics(lio lio.Reader, historyFile string) *metrics {
-	m := &metrics{lio: lio, extents: storage.FileExtents, volume: storage.VolumeSpace, now: time.Now, historyFile: historyFile, history: newHistory()}
+	m := &metrics{lio: lio, extents: storage.FileExtents, volume: storage.VolumeSpace, now: time.Now, historyFile: historyFile, history: throughput.NewHistory()}
 	if historyFile == "" {
 		return m
 	}
-	kept, err := loadHistory(historyFile, m.now())
+	kept, err := throughput.Load(historyFile, m.now())
 	if err != nil {
 		log.Printf("ERROR %v: the throughput starts from nothing", err)
 		return m
@@ -138,7 +139,7 @@ func (m *metrics) count() (bool, error) {
 				write += grown(before.Write, after.Write)
 			}
 		}
-		due = m.history.add(at, float64(read)/elapsed, float64(write)/elapsed)
+		due = m.history.Add(at, float64(read)/elapsed, float64(write)/elapsed)
 	}
 	m.last, m.lastAt = found, at
 	return due, nil
@@ -150,9 +151,9 @@ func (m *metrics) save() error {
 		return nil
 	}
 	m.mu.Lock()
-	file := m.history.stored()
+	file := m.history.Stored()
 	m.mu.Unlock()
-	return saveHistory(m.historyFile, file)
+	return throughput.Save(m.historyFile, file)
 }
 
 // sample adds one reading to the throughput, and writes the history each
@@ -307,7 +308,7 @@ func (m *metrics) space() (spaceJSON, error) {
 // get answers GET /ext/metrics?range=1h|1d|1w. The range only chooses the
 // throughput; without it the answer gives the last hour.
 func (m *metrics) get(w http.ResponseWriter, req *http.Request) {
-	span, err := rangeNamed(req.URL.Query().Get("range"))
+	span, err := throughput.RangeNamed(req.URL.Query().Get("range"))
 	if err != nil {
 		web.RespondError(w, req, err)
 		return
@@ -323,11 +324,11 @@ func (m *metrics) get(w http.ResponseWriter, req *http.Request) {
 		return
 	}
 	m.mu.Lock()
-	points := m.history[span.name].recent(m.now())
+	points := m.history[span.Name].Recent(m.now())
 	m.mu.Unlock()
 	web.WriteJSON(w, http.StatusOK, metricsJSON{
 		Hosts:      hosts,
-		Throughput: throughputJSON{Range: span.name, IntervalSeconds: int(span.bucket / time.Second), Points: points},
+		Throughput: throughputJSON{Range: span.Name, IntervalSeconds: int(span.Bucket / time.Second), Points: points},
 		Space:      space,
 	})
 }
