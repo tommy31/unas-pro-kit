@@ -9,6 +9,7 @@ import (
 	"net/url"
 	"strings"
 	"testing"
+	"unas-kitd/internal/testkit"
 	"unas-kitd/internal/web"
 )
 
@@ -35,7 +36,7 @@ func TestAnObjectIsDownloadedAsAFileNeverAsAPage(t *testing.T) {
 			t.Errorf("GET %s: got %d %s, want %d", path, resp.StatusCode, got, status)
 		}
 	}
-	if b.journal.applied() != 0 {
+	if b.journal.Applied() != 0 {
 		t.Errorf("a download is not a change: %s", b.journal.String())
 	}
 }
@@ -66,7 +67,7 @@ func TestAnObjectIsUploadedAsItArrives(t *testing.T) {
 		}
 	}
 	logged := b.journal.String()
-	if !strings.Contains(logged, `"backup/dir/été 1+1.bin" (1000000 bytes) user="`+testUser+`"`) || strings.Contains(logged, "0123456789") {
+	if !strings.Contains(logged, `"backup/dir/été 1+1.bin" (1000000 bytes) user="`+testkit.User+`"`) || strings.Contains(logged, "0123456789") {
 		t.Errorf("journal: %.600s", logged)
 	}
 }
@@ -79,13 +80,13 @@ func TestAnUploadLargerThanTheLimitIsRefusedBeforeItIsRead(t *testing.T) {
 	}
 	defer conn.Close()
 	fmt.Fprintf(conn, "PUT %s%sbuckets/backup/object?key=big HTTP/1.1\r\nHost: nas\r\nX-UserId: %s\r\nX-UserRole: owner\r\n"+
-		"X-Expected-Csrf-Token: %s\r\nX-Provided-Csrf-Token: %s\r\nContent-Length: %d\r\n\r\n", web.APIPrefix, s3Path, testUser, csrfToken, csrfToken, int64(maxUploadBytes)+1)
+		"X-Expected-Csrf-Token: %s\r\nX-Provided-Csrf-Token: %s\r\nContent-Length: %d\r\n\r\n", web.APIPrefix, s3Path, testkit.User, csrfToken, csrfToken, int64(maxUploadBytes)+1)
 	resp, err := http.ReadResponse(bufio.NewReader(conn), nil)
 	if err != nil {
 		t.Fatal(err)
 	}
 	defer resp.Body.Close()
-	if resp.StatusCode != http.StatusRequestEntityTooLarge || b.fake.sawCall("PUT") || b.journal.applied() != 0 {
+	if resp.StatusCode != http.StatusRequestEntityTooLarge || b.fake.sawCall("PUT") || b.journal.Applied() != 0 {
 		t.Errorf("got %d, calls %v, journal %q", resp.StatusCode, b.fake.calls, b.journal.String())
 	}
 }

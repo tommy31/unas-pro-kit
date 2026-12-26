@@ -11,6 +11,7 @@ import (
 	"strings"
 	"sync"
 	"testing"
+	"unas-kitd/internal/testkit"
 )
 
 const (
@@ -85,7 +86,7 @@ func testNotifier(t *testing.T, f *fakeUniFiOS) *notifier {
 // TestDeclareAlarms checks that the kit gives its triggers at every start,
 // and creates the alarms of the owner the first time only.
 func TestDeclareAlarms(t *testing.T) {
-	captureJournal(t)
+	testkit.CaptureJournal(t)
 	f := newFakeUniFiOS(t)
 	n := testNotifier(t, f)
 	n.run(context.Background())
@@ -110,7 +111,7 @@ func TestDeclareAlarms(t *testing.T) {
 // TestDeclareAlarmsFailures checks that nothing is marked as done while the
 // Alarm Manager refuses, names no owner, or the service stops.
 func TestDeclareAlarmsFailures(t *testing.T) {
-	captureJournal(t)
+	testkit.CaptureJournal(t)
 	f := newFakeUniFiOS(t)
 	n := testNotifier(t, f)
 	f.mu.Lock()
@@ -134,7 +135,7 @@ func TestDeclareAlarmsFailures(t *testing.T) {
 // TestRaiseAlarm checks the event the Alarm Manager gets, and that a service
 // without notifier or with a deaf Alarm Manager goes on.
 func TestRaiseAlarm(t *testing.T) {
-	journal := captureJournal(t)
+	journal := testkit.CaptureJournal(t)
 	var none *notifier
 	none.raise(alarmBackupFailed, "ignored")
 	f := newFakeUniFiOS(t)

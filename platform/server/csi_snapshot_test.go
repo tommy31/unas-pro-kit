@@ -8,6 +8,7 @@ import (
 	"strings"
 	"testing"
 	"time"
+	"unas-kitd/internal/testkit"
 )
 
 const (
@@ -56,7 +57,7 @@ func TestCSISnapshot(t *testing.T) {
 	if status != http.StatusOK || body != want {
 		t.Fatalf("got %d %s\nwant 200 %s", status, body, want)
 	}
-	s.wr.now = func() time.Time { return fixedNow().Add(time.Hour) }
+	s.wr.now = func() time.Time { return testkit.FixedNow().Add(time.Hour) }
 	if status, body = s.as(t, http.MethodPut, csiSnapshotPath, ""); status != http.StatusOK || body != want {
 		t.Errorf("repeat: got %d %s, want the snapshot already taken", status, body)
 	}
@@ -92,7 +93,7 @@ func TestCSISnapshotInDrive(t *testing.T) {
 	s := newCSISetup(t)
 	s.as(t, http.MethodPut, "volumes/"+csiVolume, volumeBody)
 	s.as(t, http.MethodPut, csiSnapshotPath, "")
-	s.wr.now = func() time.Time { return fixedNow().Add(time.Minute) }
+	s.wr.now = func() time.Time { return testkit.FixedNow().Add(time.Minute) }
 	snapshots := "ext/luns/" + s.serial(t, csiVolume) + "/snapshots"
 	if status, body := s.send(t, http.MethodPost, snapshots, "", nil); status != http.StatusOK {
 		t.Fatalf("snapshot by hand: got %d %s", status, body)
@@ -149,9 +150,9 @@ func TestCSIVolumeFromSnapshot(t *testing.T) {
 	s := newCSISetup(t)
 	s.as(t, http.MethodPut, "volumes/"+csiVolume, volumeBody)
 	image := filepath.Join(s.lunDir, csiVolume+".img")
-	writeStart(t, image, "before")
+	testkit.WriteStart(t, image, "before")
 	s.as(t, http.MethodPut, csiSnapshotPath, "")
-	writeStart(t, image, "after!")
+	testkit.WriteStart(t, image, "after!")
 	source := `{"sizeBytes":1048576,"source":{"volume":"` + csiVolume + `","snapshot":"` + csiSnapshot + `"}}`
 	status, body := s.as(t, http.MethodPut, "volumes/"+csiCopy, source)
 	if status != http.StatusOK || !strings.Contains(body, `"name":"`+csiCopy+`","sizeBytes":1048576`) {
@@ -160,15 +161,15 @@ func TestCSIVolumeFromSnapshot(t *testing.T) {
 	if got := s.lio.ops[len(s.lio.ops)-2:]; !reflect.DeepEqual(got, []string{"create_lun", "create_target"}) {
 		t.Errorf("sent %v, want the storage object then its target", got)
 	}
-	if got := readStart(t, filepath.Join(s.lunDir, csiCopy+".img"), 6); got != "before" {
+	if got := testkit.ReadStart(t, filepath.Join(s.lunDir, csiCopy+".img"), 6); got != "before" {
 		t.Errorf("the new volume starts with %q, want the data of the snapshot", got)
 	}
-	s.wr.now = func() time.Time { return fixedNow().Add(time.Minute) }
+	s.wr.now = func() time.Time { return testkit.FixedNow().Add(time.Minute) }
 	if status, body = s.send(t, http.MethodPost, "ext/luns/"+s.serial(t, csiVolume)+"/snapshots", "", nil); status != http.StatusOK {
 		t.Fatalf("snapshot by hand: got %d %s", status, body)
 	}
 	byHand := `{"sizeBytes":1048576,"source":{"volume":"` + csiVolume + `","snapshot":"20261224T120100Z"}}`
-	if status, body = s.as(t, http.MethodPut, "volumes/pvc-by-hand", byHand); status != http.StatusOK || readStart(t, filepath.Join(s.lunDir, "pvc-by-hand.img"), 6) != "after!" {
+	if status, body = s.as(t, http.MethodPut, "volumes/pvc-by-hand", byHand); status != http.StatusOK || testkit.ReadStart(t, filepath.Join(s.lunDir, "pvc-by-hand.img"), 6) != "after!" {
 		t.Errorf("from a snapshot taken in Drive: got %d %s", status, body)
 	}
 }

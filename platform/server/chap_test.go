@@ -8,6 +8,7 @@ import (
 	"strings"
 	"testing"
 	"unas-kitd/internal/lio"
+	"unas-kitd/internal/testkit"
 	"unas-kitd/internal/web"
 )
 
@@ -17,7 +18,7 @@ const (
 )
 
 // chapPath is the CHAP call of the host group of the fake tree.
-func chapPath() string { return "ext/host-groups/" + hostGroupID(testTarget) + "/chap" }
+func chapPath() string { return "ext/host-groups/" + hostGroupID(testkit.Target) + "/chap" }
 
 // setCHAP applies the change to the fake tree as LIO shows it afterwards.
 func (f *fakeChanger) setCHAP(params map[string]any) {
@@ -26,26 +27,26 @@ func (f *fakeChanger) setCHAP(params map[string]any) {
 	if params["enabled"].(bool) {
 		required, user = "1", params["userid"].(string)
 	}
-	put(f.t, filepath.Join(tpg, "attrib", "authentication"), required)
-	put(f.t, filepath.Join(tpg, "auth", "userid"), user)
+	testkit.Put(f.t, filepath.Join(tpg, "attrib", "authentication"), required)
+	testkit.Put(f.t, filepath.Join(tpg, "auth", "userid"), user)
 }
 
 // TestGetCHAP checks the setting read from LIO, and the answer for an unknown group.
 func TestGetCHAP(t *testing.T) {
-	root := fakeLIO(t)
+	root := testkit.FakeLIO(t)
 	srv, _ := testServer(t, root, oneNIC)
-	status, body := do(t, srv, http.MethodGet, web.APIPrefix+chapPath(), "", testUser)
+	status, body := do(t, srv, http.MethodGet, web.APIPrefix+chapPath(), "", testkit.User)
 	if status != http.StatusOK || body != `{"enabled":false,"username":""}` {
 		t.Errorf("CHAP off: got %d %s", status, body)
 	}
-	tpg := filepath.Join(root, "iscsi", testTarget, lio.PortalGroup)
-	put(t, filepath.Join(tpg, "attrib", "authentication"), "1")
-	put(t, filepath.Join(tpg, "auth", "userid"), "kube")
-	status, body = do(t, srv, http.MethodGet, web.APIPrefix+chapPath(), "", testUser)
+	tpg := filepath.Join(root, "iscsi", testkit.Target, lio.PortalGroup)
+	testkit.Put(t, filepath.Join(tpg, "attrib", "authentication"), "1")
+	testkit.Put(t, filepath.Join(tpg, "auth", "userid"), "kube")
+	status, body = do(t, srv, http.MethodGet, web.APIPrefix+chapPath(), "", testkit.User)
 	if status != http.StatusOK || body != `{"enabled":true,"username":"kube"}` {
 		t.Errorf("CHAP on: got %d %s", status, body)
 	}
-	status, body = do(t, srv, http.MethodGet, web.APIPrefix+"ext/host-groups/0000000000000000/chap", "", testUser)
+	status, body = do(t, srv, http.MethodGet, web.APIPrefix+"ext/host-groups/0000000000000000/chap", "", testkit.User)
 	if status != http.StatusNotFound || errCode(t, body) != "ErrNotFound" {
 		t.Errorf("unknown group: got %d %s", status, body)
 	}
@@ -54,12 +55,12 @@ func TestGetCHAP(t *testing.T) {
 // TestGetCHAPAnswers500WhenStateIsUnreadable checks that a broken LIO tree is not shown as "CHAP off".
 func TestGetCHAPAnswers500WhenStateIsUnreadable(t *testing.T) {
 	for _, missing := range []string{filepath.Join("attrib", "authentication"), filepath.Join("auth", "userid")} {
-		root := fakeLIO(t)
-		if err := os.Remove(filepath.Join(root, "iscsi", testTarget, lio.PortalGroup, missing)); err != nil {
+		root := testkit.FakeLIO(t)
+		if err := os.Remove(filepath.Join(root, "iscsi", testkit.Target, lio.PortalGroup, missing)); err != nil {
 			t.Fatal(err)
 		}
 		srv, _ := testServer(t, root, oneNIC)
-		if status, body := do(t, srv, http.MethodGet, web.APIPrefix+chapPath(), "", testUser); status != http.StatusInternalServerError {
+		if status, body := do(t, srv, http.MethodGet, web.APIPrefix+chapPath(), "", testkit.User); status != http.StatusInternalServerError {
 			t.Errorf("%s missing: got %d %s, want 500", missing, status, body)
 		}
 	}
@@ -72,12 +73,12 @@ func TestSetCHAP(t *testing.T) {
 	if status != http.StatusOK || body != `{"enabled":true,"username":"kube"}` {
 		t.Fatalf("enable: got %d %s", status, body)
 	}
-	want := map[string]any{"iqn": testTarget, "enabled": true, "userid": "kube", "password": chapSecret}
+	want := map[string]any{"iqn": testkit.Target, "enabled": true, "userid": "kube", "password": chapSecret}
 	if !reflect.DeepEqual(s.lio.ops, []string{"set_chap"}) || !reflect.DeepEqual(s.lio.params, want) {
 		t.Errorf("sent %v %v, want set_chap %v", s.lio.ops, s.lio.params, want)
 	}
 	logged := s.journal.String()
-	if strings.Contains(logged, chapSecret) || !strings.Contains(logged, "INFO applied PATCH "+web.APIPrefix+chapPath()+` user="`+testUser+`"`) {
+	if strings.Contains(logged, chapSecret) || !strings.Contains(logged, "INFO applied PATCH "+web.APIPrefix+chapPath()+` user="`+testkit.User+`"`) {
 		t.Errorf("the journal must name the change and its user, and never hold the secret: %s", logged)
 	}
 
@@ -85,7 +86,7 @@ func TestSetCHAP(t *testing.T) {
 	if status != http.StatusOK || body != `{"enabled":false,"username":""}` {
 		t.Fatalf("disable: got %d %s", status, body)
 	}
-	if want := map[string]any{"iqn": testTarget, "enabled": false}; !reflect.DeepEqual(s.lio.params, want) {
+	if want := map[string]any{"iqn": testkit.Target, "enabled": false}; !reflect.DeepEqual(s.lio.params, want) {
 		t.Errorf("sent %v, want %v", s.lio.params, want)
 	}
 }
@@ -123,7 +124,7 @@ func TestSetCHAPNeedsRoleAndCSRFToken(t *testing.T) {
 	for name, headers := range map[string]map[string]string{"other role": {"X-UserRole": "viewer"}, "wrong CSRF": {"X-Provided-Csrf-Token": "guess"}} {
 		s := newWriteSetup(t)
 		status, body := s.send(t, http.MethodPatch, chapPath(), chapOn, headers)
-		if status != http.StatusForbidden || len(s.lio.ops) != 0 || s.journal.applied() != 0 {
+		if status != http.StatusForbidden || len(s.lio.ops) != 0 || s.journal.Applied() != 0 {
 			t.Errorf("%s: got %d %s, sent %v, want 403 and nothing sent", name, status, body, s.lio.ops)
 		}
 	}
@@ -140,8 +141,8 @@ func TestSetCHAPFailuresAreNotHidden(t *testing.T) {
 
 // TestReadOnlyServiceNeverLogsTheSecret checks that a read-only service refuses CHAP without logging its secret.
 func TestReadOnlyServiceNeverLogsTheSecret(t *testing.T) {
-	srv, logged := testServer(t, fakeLIO(t), oneNIC)
-	status, body := do(t, srv, http.MethodPatch, web.APIPrefix+chapPath(), chapOn, testUser)
+	srv, logged := testServer(t, testkit.FakeLIO(t), oneNIC)
+	status, body := do(t, srv, http.MethodPatch, web.APIPrefix+chapPath(), chapOn, testkit.User)
 	if status != http.StatusNotImplemented || errCode(t, body) != "ErrNotImplemented" || strings.Contains(logged.String(), chapSecret) {
 		t.Errorf("got %d %s, journal %q, want 501 and no secret logged", status, body, logged.String())
 	}

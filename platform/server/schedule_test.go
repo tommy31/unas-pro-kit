@@ -11,6 +11,7 @@ import (
 	"strings"
 	"testing"
 	"time"
+	"unas-kitd/internal/testkit"
 	"unas-kitd/internal/web"
 )
 
@@ -40,7 +41,7 @@ type scheduleSetup struct {
 func newScheduleSetup(t *testing.T) scheduleSetup {
 	t.Helper()
 	s := scheduleSetup{writeSetup: snapshotSetup(t), clock: new(time.Time), clones: new(int)}
-	*s.clock = fixedNow()
+	*s.clock = testkit.FixedNow()
 	s.wr.now = func() time.Time { return *s.clock }
 	s.wr.clone = func(src, dst string) error {
 		*s.clones++
@@ -136,7 +137,7 @@ func TestScheduleRefusals(t *testing.T) {
 		{"no body", schedulePath, "", nil, http.StatusBadRequest},
 		{"viewer", schedulePath, hourlyBody, map[string]string{"X-UserRole": "viewer"}, http.StatusForbidden},
 		{"unknown LUN", "ext/luns/nope/snapshot-schedule", hourlyBody, nil, http.StatusNotFound},
-		{"image kept elsewhere", "ext/luns/" + testSerial + "/snapshot-schedule", hourlyBody, nil, http.StatusConflict},
+		{"image kept elsewhere", "ext/luns/" + testkit.Serial + "/snapshot-schedule", hourlyBody, nil, http.StatusConflict},
 	}
 	s := newScheduleSetup(t)
 	for _, c := range cases {
@@ -248,7 +249,7 @@ func TestSchedulesOfDeletedLUNsAreDropped(t *testing.T) {
 	if err != nil || len(plans) != 1 || plans["serial-db1"].Keep != 2 {
 		t.Errorf("stored schedules are %v (%v), want the one of db1", plans, err)
 	}
-	put(t, schedulesPath(s.lunDir), "{not json")
+	testkit.Put(t, schedulesPath(s.lunDir), "{not json")
 	if err := s.wr.takeDue(); err == nil {
 		t.Error("a damaged schedule file was not reported")
 	}
@@ -294,8 +295,8 @@ func TestRunSchedulesUntilCancelled(t *testing.T) {
 
 // TestSchedulesNeedWrites checks that a service that applies no change has no schedule to show.
 func TestSchedulesNeedWrites(t *testing.T) {
-	srv, _ := testServer(t, fakeLIO(t), oneNIC)
-	if status, _ := do(t, srv, http.MethodGet, web.APIPrefix+"ext/luns/"+testSerial+"/snapshot-schedule", "", testUser); status != http.StatusNotImplemented {
+	srv, _ := testServer(t, testkit.FakeLIO(t), oneNIC)
+	if status, _ := do(t, srv, http.MethodGet, web.APIPrefix+"ext/luns/"+testkit.Serial+"/snapshot-schedule", "", testkit.User); status != http.StatusNotImplemented {
 		t.Errorf("got %d, want 501", status)
 	}
 }
@@ -317,7 +318,7 @@ func TestDeleteAllSnapshots(t *testing.T) {
 		t.Fatalf("snapshots are %v, want one by hand and one scheduled", got)
 	}
 	notes := filepath.Join(s.lunDir, snapshotDir, "db1", "notes.txt")
-	put(t, notes, "kept")
+	testkit.Put(t, notes, "kept")
 	for _, refused := range []struct {
 		path    string
 		headers map[string]string
@@ -325,7 +326,7 @@ func TestDeleteAllSnapshots(t *testing.T) {
 	}{
 		{snapshotsPath, map[string]string{"X-UserRole": "viewer"}, http.StatusForbidden},
 		{"ext/luns/nope/snapshots", nil, http.StatusNotFound},
-		{"ext/luns/" + testSerial + "/snapshots", nil, http.StatusConflict},
+		{"ext/luns/" + testkit.Serial + "/snapshots", nil, http.StatusConflict},
 	} {
 		if status, answer := s.send(t, http.MethodDelete, refused.path, "", refused.headers); status != refused.status {
 			t.Errorf("%s: got %d %s, want %d", refused.path, status, answer, refused.status)
@@ -393,7 +394,7 @@ func TestDeletingALUNKeepsWhatItCannotDelete(t *testing.T) {
 		t.Fatalf("snapshot: %d %s", status, answer)
 	}
 	// A directory that has the name of a snapshot and holds a file cannot be removed as one.
-	put(t, filepath.Join(s.lunDir, snapshotDir, "db1", "20260101T000000Z.img", "inside"), "kept")
+	testkit.Put(t, filepath.Join(s.lunDir, snapshotDir, "db1", "20260101T000000Z.img", "inside"), "kept")
 	status, answer := s.send(t, http.MethodDelete, "luns/serial-db1", "", nil)
 	if status != http.StatusInternalServerError {
 		t.Errorf("delete with a snapshot that stays: got %d %s, want 500", status, answer)

@@ -7,6 +7,7 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+	"unas-kitd/internal/testkit"
 )
 
 const testVolumeBytes = int64(100) << 30
@@ -97,7 +98,7 @@ func TestRevertUnderTheReserve(t *testing.T) {
 	if status != http.StatusOK || !strings.Contains(answer, `"kept":null`) {
 		t.Fatalf("revert at 9%% free: got %d %s, want 200 with no snapshot kept", status, answer)
 	}
-	if got := readStart(t, filepath.Join(s.lunDir, "db1.img"), 6); got != "before" {
+	if got := testkit.ReadStart(t, filepath.Join(s.lunDir, "db1.img"), 6); got != "before" {
 		t.Errorf("LUN holds %q after the revert, want the data of the snapshot", got)
 	}
 	taken, err := os.ReadDir(filepath.Join(s.lunDir, snapshotDir, "db1"))

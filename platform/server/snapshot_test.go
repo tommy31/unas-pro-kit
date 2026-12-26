@@ -11,6 +11,7 @@ import (
 	"testing"
 	"time"
 	"unas-kitd/internal/lio"
+	"unas-kitd/internal/testkit"
 	"unas-kitd/internal/web"
 )
 
@@ -46,37 +47,6 @@ func copyStart(src, dst string) error {
 	return out.Sync()
 }
 
-// writeStart writes text at the start of an image and keeps its size.
-func writeStart(t *testing.T, file, text string) {
-	t.Helper()
-	f, err := os.OpenFile(file, os.O_WRONLY, 0)
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer f.Close()
-	if _, err := f.WriteAt([]byte(text), 0); err != nil {
-		t.Fatal(err)
-	}
-	if err := f.Sync(); err != nil {
-		t.Fatal(err)
-	}
-}
-
-// readStart returns the first bytes of an image.
-func readStart(t *testing.T, file string, length int) string {
-	t.Helper()
-	f, err := os.Open(file)
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer f.Close()
-	start := make([]byte, length)
-	if _, err := io.ReadFull(f, start); err != nil {
-		t.Fatal(err)
-	}
-	return string(start)
-}
-
 // snapshotSetup is a service with one LUN, db1, that holds "before".
 func snapshotSetup(t *testing.T) writeSetup {
 	t.Helper()
@@ -84,7 +54,7 @@ func snapshotSetup(t *testing.T) writeSetup {
 	if status, answer := s.send(t, http.MethodPost, "luns", lunBody, nil); status != http.StatusOK {
 		t.Fatalf("create: %d %s", status, answer)
 	}
-	writeStart(t, filepath.Join(s.lunDir, "db1.img"), "before")
+	testkit.WriteStart(t, filepath.Join(s.lunDir, "db1.img"), "before")
 	return s
 }
 
@@ -97,7 +67,7 @@ func TestSnapshotThenRestore(t *testing.T) {
 	if status, answer := s.send(t, http.MethodPost, snapshotsPath, "", nil); status != http.StatusOK || answer != want {
 		t.Fatalf("snapshot: got %d %s, want 200 %s", status, answer, want)
 	}
-	writeStart(t, image, "after!")
+	testkit.WriteStart(t, image, "after!")
 	if status, answer := s.send(t, http.MethodGet, snapshotsPath, "", nil); status != http.StatusOK || answer != `{"snapshots":[`+want+`]}` {
 		t.Errorf("list: got %d %s", status, answer)
 	}
@@ -106,10 +76,10 @@ func TestSnapshotThenRestore(t *testing.T) {
 	if status != http.StatusOK || !strings.Contains(answer, `"name":"db2"`) || !strings.Contains(answer, `"id":"serial-db2"`) {
 		t.Fatalf("restore: got %d %s, want the new LUN", status, answer)
 	}
-	if got := readStart(t, filepath.Join(s.lunDir, "db2.img"), 6); got != "before" {
+	if got := testkit.ReadStart(t, filepath.Join(s.lunDir, "db2.img"), 6); got != "before" {
 		t.Errorf("restored LUN holds %q, want the data of the snapshot", got)
 	}
-	if got := readStart(t, image, 6); got != "after!" {
+	if got := testkit.ReadStart(t, image, 6); got != "after!" {
 		t.Errorf("original LUN holds %q after the restore, want it untouched", got)
 	}
 	if !reflect.DeepEqual(s.lio.ops, []string{"create_lun", "create_lun"}) {
@@ -135,7 +105,7 @@ func TestSnapshotRefusals(t *testing.T) {
 		{"second snapshot in one second", http.MethodPost, snapshotsPath, "", nil, http.StatusConflict},
 		{"snapshot by a viewer", http.MethodPost, snapshotsPath, "", viewer, http.StatusForbidden},
 		{"snapshot of an unknown LUN", http.MethodPost, "ext/luns/nope/snapshots", "", nil, http.StatusNotFound},
-		{"snapshot of an image kept elsewhere", http.MethodPost, "ext/luns/" + testSerial + "/snapshots", "", nil, http.StatusConflict},
+		{"snapshot of an image kept elsewhere", http.MethodPost, "ext/luns/" + testkit.Serial + "/snapshots", "", nil, http.StatusConflict},
 		{"delete with a bad identifier", http.MethodDelete, snapshotsPath + "/yesterday", "", nil, http.StatusBadRequest},
 		{"delete an unknown snapshot", http.MethodDelete, snapshotsPath + "/20200101T000000Z", "", nil, http.StatusNotFound},
 		{"delete by a viewer", http.MethodDelete, one, "", viewer, http.StatusForbidden},
@@ -217,32 +187,32 @@ func TestRestoreLeavesNoImageOnFailure(t *testing.T) {
 // TestSnapshotsAreListedWithoutWrites checks the list on a service that
 // applies no change, and that it shows snapshot images only.
 func TestSnapshotsAreListedWithoutWrites(t *testing.T) {
-	root := fakeLIO(t)
+	root := testkit.FakeLIO(t)
 	image, err := lio.ReadTrimmed(filepath.Join(root, "core", "fileio_0", "vm1", "udev_path"))
 	if err != nil {
 		t.Fatal(err)
 	}
 	dir := filepath.Join(filepath.Dir(image), snapshotDir, "vm1")
 	for _, name := range []string{testSnapshot + ".img", "notes.txt", "copy-of-monday.img"} {
-		put(t, filepath.Join(dir, name), "data")
+		testkit.Put(t, filepath.Join(dir, name), "data")
 	}
 	srv, _ := testServer(t, root, oneNIC)
-	path := web.APIPrefix + "ext/luns/" + testSerial + "/snapshots"
+	path := web.APIPrefix + "ext/luns/" + testkit.Serial + "/snapshots"
 	want := `{"snapshots":[{"id":"` + testSnapshot + `","createdAt":"2026-12-24T12:00:00Z","sizeBytes":5,"scheduled":false}]}`
-	if status, answer := do(t, srv, http.MethodGet, path, "", testUser); status != http.StatusOK || answer != want {
+	if status, answer := do(t, srv, http.MethodGet, path, "", testkit.User); status != http.StatusOK || answer != want {
 		t.Errorf("list: got %d %s, want 200 %s", status, answer, want)
 	}
-	if status, _ := do(t, srv, http.MethodGet, web.APIPrefix+"ext/luns/nope/snapshots", "", testUser); status != http.StatusNotFound {
+	if status, _ := do(t, srv, http.MethodGet, web.APIPrefix+"ext/luns/nope/snapshots", "", testkit.User); status != http.StatusNotFound {
 		t.Errorf("unknown LUN: got %d, want 404", status)
 	}
-	if status, _ := do(t, srv, http.MethodPost, path, "", testUser); status != http.StatusNotImplemented {
+	if status, _ := do(t, srv, http.MethodPost, path, "", testkit.User); status != http.StatusNotImplemented {
 		t.Errorf("snapshot without writes: got %d, want 501", status)
 	}
 	if err := os.Chmod(dir, 0); err != nil {
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { os.Chmod(dir, 0o700) })
-	if status, _ := do(t, srv, http.MethodGet, path, "", testUser); os.Geteuid() != 0 && status != http.StatusInternalServerError {
+	if status, _ := do(t, srv, http.MethodGet, path, "", testkit.User); os.Geteuid() != 0 && status != http.StatusInternalServerError {
 		t.Errorf("unreadable snapshot directory: got %d, want 500", status)
 	}
 }
@@ -272,17 +242,17 @@ func copyOver(src, dst string) error {
 func revertSetup(t *testing.T) writeSetup {
 	t.Helper()
 	s := newWriteSetup(t)
-	body := strings.Replace(lunBody, `"hostGroupIds":[]`, `"hostGroupIds":["`+hostGroupID(testTarget)+`"]`, 1)
+	body := strings.Replace(lunBody, `"hostGroupIds":[]`, `"hostGroupIds":["`+hostGroupID(testkit.Target)+`"]`, 1)
 	if status, answer := s.send(t, http.MethodPost, "luns", body, nil); status != http.StatusOK {
 		t.Fatalf("create: %d %s", status, answer)
 	}
 	image := filepath.Join(s.lunDir, "db1.img")
-	writeStart(t, image, "before")
+	testkit.WriteStart(t, image, "before")
 	if status, answer := s.send(t, http.MethodPost, snapshotsPath, "", nil); status != http.StatusOK {
 		t.Fatalf("snapshot: %d %s", status, answer)
 	}
-	writeStart(t, image, "after!")
-	s.wr.now = func() time.Time { return fixedNow().Add(time.Minute) }
+	testkit.WriteStart(t, image, "after!")
+	s.wr.now = func() time.Time { return testkit.FixedNow().Add(time.Minute) }
 	return s
 }
 
@@ -295,16 +265,16 @@ func TestRevertPutsTheLUNBack(t *testing.T) {
 	if status != http.StatusOK || !strings.Contains(answer, `"kept":{"id":"`+kept+`"`) {
 		t.Fatalf("revert: got %d %s, want 200 naming the snapshot kept", status, answer)
 	}
-	if got := readStart(t, filepath.Join(s.lunDir, "db1.img"), 6); got != "before" {
+	if got := testkit.ReadStart(t, filepath.Join(s.lunDir, "db1.img"), 6); got != "before" {
 		t.Errorf("LUN holds %q after the revert, want the data of the snapshot", got)
 	}
-	if got := readStart(t, filepath.Join(s.lunDir, snapshotDir, "db1", kept+".img"), 6); got != "after!" {
+	if got := testkit.ReadStart(t, filepath.Join(s.lunDir, snapshotDir, "db1", kept+".img"), 6); got != "after!" {
 		t.Errorf("snapshot kept holds %q, want what the LUN held before the revert", got)
 	}
 	if !reflect.DeepEqual(s.lio.ops, []string{"create_lun"}) {
 		t.Errorf("sent %v, want no change to LIO", s.lio.ops)
 	}
-	if status, answer := s.send(t, http.MethodGet, "luns", "", nil); !strings.Contains(answer, `"id":"serial-db1"`) || !strings.Contains(answer, hostGroupID(testTarget)) {
+	if status, answer := s.send(t, http.MethodGet, "luns", "", nil); !strings.Contains(answer, `"id":"serial-db1"`) || !strings.Contains(answer, hostGroupID(testkit.Target)) {
 		t.Errorf("LUN after the revert: got %d %s, want its identifier and its host group", status, answer)
 	}
 }
@@ -313,7 +283,7 @@ func TestRevertPutsTheLUNBack(t *testing.T) {
 func TestRevertRefusals(t *testing.T) {
 	revert := snapshotsPath + "/" + testSnapshot + "/revert"
 	session := func(t *testing.T, s writeSetup) {
-		put(t, filepath.Join(s.lio.root, "iscsi", testTarget, lio.PortalGroup, "acls", testHost, "info"), "InitiatorName: "+testHost)
+		testkit.Put(t, filepath.Join(s.lio.root, "iscsi", testkit.Target, lio.PortalGroup, "acls", testkit.Host, "info"), "InitiatorName: "+testkit.Host)
 	}
 	cases := []struct {
 		name, path string
@@ -326,11 +296,11 @@ func TestRevertRefusals(t *testing.T) {
 		{"of an unknown LUN", "ext/luns/nope/snapshots/" + testSnapshot + "/revert", nil, nil, http.StatusNotFound, ""},
 		{"to an unknown snapshot", snapshotsPath + "/20200101T000000Z/revert", nil, nil, http.StatusNotFound, ""},
 		{"to a bad identifier", snapshotsPath + "/yesterday/revert", nil, nil, http.StatusBadRequest, ""},
-		{"while a host is connected", revert, nil, session, http.StatusConflict, testHost},
+		{"while a host is connected", revert, nil, session, http.StatusConflict, testkit.Host},
 		{"on a full volume", revert, nil, func(_ *testing.T, s writeSetup) {
 			s.wr.free = func(string) (int64, error) { return 1, nil }
 		}, http.StatusConflict, "free space"},
-		{"in the second of a snapshot", revert, nil, func(_ *testing.T, s writeSetup) { s.wr.now = fixedNow }, http.StatusConflict, "this second"},
+		{"in the second of a snapshot", revert, nil, func(_ *testing.T, s writeSetup) { s.wr.now = testkit.FixedNow }, http.StatusConflict, "this second"},
 		{"to a snapshot of another size", revert, nil, func(t *testing.T, s writeSetup) {
 			if err := os.Truncate(filepath.Join(s.lunDir, snapshotDir, "db1", testSnapshot+".img"), 4096); err != nil {
 				t.Fatal(err)
@@ -347,7 +317,7 @@ func TestRevertRefusals(t *testing.T) {
 			if status != c.status || !strings.Contains(answer, c.says) {
 				t.Errorf("got %d %s, want %d saying %q", status, answer, c.status, c.says)
 			}
-			if got := readStart(t, filepath.Join(s.lunDir, "db1.img"), 6); got != "after!" || len(s.lio.ops) != 1 {
+			if got := testkit.ReadStart(t, filepath.Join(s.lunDir, "db1.img"), 6); got != "after!" || len(s.lio.ops) != 1 {
 				t.Errorf("a refused revert changed something: LUN holds %q, sent %v", got, s.lio.ops)
 			}
 			if status, answer := s.send(t, http.MethodGet, snapshotsPath, "", nil); strings.Count(answer, `"id"`) != 1 {
@@ -365,7 +335,7 @@ func TestRevertThatCannotBeWritten(t *testing.T) {
 	if status, answer := s.send(t, http.MethodPost, snapshotsPath+"/"+testSnapshot+"/revert", "", nil); status != http.StatusInternalServerError {
 		t.Errorf("got %d %s, want 500", status, answer)
 	}
-	if got := readStart(t, filepath.Join(s.lunDir, "db1.img"), 6); got != "after!" || len(s.lio.ops) != 1 {
+	if got := testkit.ReadStart(t, filepath.Join(s.lunDir, "db1.img"), 6); got != "after!" || len(s.lio.ops) != 1 {
 		t.Errorf("LUN holds %q after %v, want it and LIO as before", got, s.lio.ops)
 	}
 }
@@ -376,7 +346,7 @@ func TestSnapshotBeforeStop(t *testing.T) {
 	s := revertSetup(t)
 	const route = "ext/snapshots/before-stop"
 	for minute := 1; minute <= 4; minute++ {
-		at := fixedNow().Add(time.Duration(minute) * time.Minute)
+		at := testkit.FixedNow().Add(time.Duration(minute) * time.Minute)
 		s.wr.now = func() time.Time { return at }
 		status, answer := s.send(t, http.MethodPost, route, "", nil)
 		if status != http.StatusOK || answer != `{"failed":{},"taken":["db1"]}` {
