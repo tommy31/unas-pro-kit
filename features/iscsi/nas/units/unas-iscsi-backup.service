@@ -3,6 +3,9 @@ Description=Copy the saved iSCSI target configuration to /persistent
 # /etc lives on the root overlay, which a firmware update resets; /persistent is kept.
 ConditionPathExists=/etc/rtslib-fb-target/saveconfig.json
 RequiresMountsFor=/persistent
+# Each change of LIO starts this unit. A burst of changes, from the CSI driver or a script, must not
+# hit the start limit of systemd: the watch would stop and the copy in /persistent would go stale.
+StartLimitIntervalSec=0
 
 [Service]
 Type=oneshot
