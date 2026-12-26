@@ -2,6 +2,7 @@ package main
 
 import (
 	"fmt"
+	"log"
 	"net/http"
 )
 
@@ -94,11 +95,24 @@ func (wr *writer) getSpace(w http.ResponseWriter, _ *http.Request) {
 	writeJSON(w, http.StatusOK, answer)
 }
 
-// totalBytes returns the size of the volume that holds dir.
-func totalBytes(dir string) (int64, error) {
-	total, _, err := volumeSpace(dir)
+// watchSpace raises an alarm when the volume of the LUNs goes under a
+// threshold of the reserve: once per change, not at every look.
+func (wr *writer) watchSpace() {
+	space, err := wr.space(wr.lunDir)
 	if err != nil {
-		return 0, fmt.Errorf("size of the volume of %s: %w", dir, err)
+		log.Printf("ERROR free space of the LUN volume: %v", err)
+		return
 	}
-	return int64(total), nil
+	rank := map[string]int{spaceOK: 0, spaceLow: 1, spaceBlocked: 2}
+	worse := rank[space.State] > rank[wr.spaceState]
+	wr.spaceState = space.State
+	if !worse {
+		return
+	}
+	free := fmt.Sprintf("%.1f GB free of %.1f GB", float64(space.FreeBytes)/bytesPerGB, float64(space.TotalBytes)/bytesPerGB)
+	if space.State == spaceBlocked {
+		wr.alarms.raise(alarmVolumeFull, fmt.Sprintf("%s: snapshots and backups are refused under %d%% free.", free, space.BlockPercent))
+		return
+	}
+	wr.alarms.raise(alarmVolumeLow, fmt.Sprintf("%s: snapshots and backups stop under %d%% free.", free, space.BlockPercent))
 }

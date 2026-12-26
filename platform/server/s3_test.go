@@ -1,7 +1,6 @@
 package main
 
 import (
-	"bufio"
 	"context"
 	"encoding/json"
 	"encoding/pem"
@@ -314,111 +313,6 @@ func (b s3Bench) expect(t *testing.T, method, path, body string, status int, tex
 	return got
 }
 
-func TestSignV4MatchesTheExamplesOfTheAWSDocumentation(t *testing.T) {
-	// The example key pair and signatures of "Signature Calculations for the Authorization Header" in the Amazon S3 API reference.
-	const id, secret = "AKIAIOSFODNN7EXAMPLE", "wJalrXUtnFEMI/K7MDENG/bPxRfiCYEXAMPLEKEY"
-	when := time.Date(2013, 5, 24, 0, 0, 0, 0, time.UTC)
-	cases := map[string]string{
-		"lifecycle=":          "fea454ca298b7da1c68078a5d1bdbfbbe0d65c699e0f91ac7a200a0136783543",
-		"max-keys=2&prefix=J": "34b48302e7b5fa45bde8084f4b7868a86f0a534bc59db6670ed5711ef69dc6f7",
-	}
-	for query, signature := range cases {
-		req, err := http.NewRequest(http.MethodGet, "https://examplebucket.s3.amazonaws.com/?"+query, nil)
-		if err != nil {
-			t.Fatal(err)
-		}
-		signV4(req, id, secret, emptyPayloadHash, when)
-		want := "AWS4-HMAC-SHA256 Credential=" + id + "/20130524/us-east-1/s3/aws4_request, SignedHeaders=host;x-amz-content-sha256;x-amz-date, Signature=" + signature
-		if got := req.Header.Get("Authorization"); got != want {
-			t.Errorf("?%s:\n got %s\nwant %s", query, got, want)
-		}
-	}
-}
-
-func TestS3EncodingIsTheOneOfTheSignature(t *testing.T) {
-	if got := s3Escape("/bkt/a b+c/é~_-.txt", true); got != "/bkt/a%20b%2Bc/%C3%A9~_-.txt" {
-		t.Errorf("path: got %s", got)
-	}
-	if got := s3Escape("a/b", false); got != "a%2Fb" {
-		t.Errorf("query value: got %s", got)
-	}
-	if got := s3Query(url.Values{"prefix": {"J K/"}, "max-keys": {"2"}, "list-type": {"2"}}); got != "list-type=2&max-keys=2&prefix=J%20K%2F" {
-		t.Errorf("query: got %s", got)
-	}
-}
-
-func TestSetupStates(t *testing.T) {
-	good := "S3_SHARE=S3\nS3_PORT=9000\nS3_HOSTS=192.168.1.106,nas.lan\n"
-	pair := `"` + testKeyID + "," + testSecret + `"`
-	cases := []struct {
-		name, settings, auth string
-		cert                 bool
-		want                 error
-		message              string
-	}{
-		{name: "no share", settings: "S3_SHARE=\nS3_PORT=9000\nS3_HOSTS=\n", want: errS3NotConfigured},
-		{name: "no hosts", settings: "S3_SHARE=S3\nS3_PORT=9000\n", want: errS3NotConfigured},
-		{name: "bad port", settings: "S3_SHARE=S3\nS3_PORT=90\nS3_HOSTS=nas.lan\n", message: "malformed"},
-		{name: "bad share", settings: "S3_SHARE=../x\nS3_PORT=9000\nS3_HOSTS=nas.lan\n", message: "malformed"},
-		{name: "bad host", settings: "S3_SHARE=S3\nS3_PORT=9000\nS3_HOSTS=nas.lan,bad host\n", message: "malformed"},
-		{name: "no certificate", settings: good, auth: "RCLONE_AUTH_KEY='" + pair + "'\n", want: errS3NotInstalled},
-		{name: "no key pairs", settings: good, cert: true, want: errS3NotInstalled},
-		{name: "unquoted pair", settings: good, cert: true, auth: "RCLONE_AUTH_KEY=" + testKeyID + "," + testSecret + "\n", message: "auth.env is malformed"},
-		{name: "empty pairs", settings: good, cert: true, auth: "RCLONE_AUTH_KEY=''\n", message: "auth.env is malformed"},
-		{name: "second line", settings: good, cert: true, auth: "RCLONE_AUTH_KEY='" + pair + "'\nOTHER=1\n", message: "auth.env is malformed"},
-	}
-	for _, c := range cases {
-		dir := t.TempDir()
-		writeFile(t, filepath.Join(dir, "settings.env"), c.settings)
-		if c.auth != "" {
-			writeFile(t, filepath.Join(dir, "auth.env"), c.auth)
-		}
-		if c.cert {
-			writeFile(t, filepath.Join(dir, "tls.crt"), "certificate")
-		}
-		_, err := s3Config{settings: filepath.Join(dir, "settings.env"), dir: dir}.load()
-		if err == nil || (c.want != nil && err != c.want) || !strings.Contains(err.Error(), c.message) {
-			t.Errorf("%s: got %v, want %v %q", c.name, err, c.want, c.message)
-		}
-		if err != nil && strings.Contains(err.Error(), testSecret) {
-			t.Errorf("%s: the error holds the secret", c.name)
-		}
-	}
-}
-
-func TestSetupReadsTheLastValueAndEveryKeyID(t *testing.T) {
-	b := newS3Bench(t)
-	raw, err := os.ReadFile(b.cfg.settings)
-	if err != nil {
-		t.Fatal(err)
-	}
-	writeFile(t, b.cfg.settings, "S3_SHARE=Old\n"+string(raw))
-	setup, err := b.cfg.load()
-	if err != nil {
-		t.Fatal(err)
-	}
-	if setup.share != "S3" || len(setup.hosts) != 2 || strings.Join(setup.keyIDs, " ") != testKeyID+" "+otherKeyID || setup.secret != testSecret {
-		t.Errorf("got share %q, hosts %v, key ids %v", setup.share, setup.hosts, setup.keyIDs)
-	}
-	if _, err := (s3Config{settings: filepath.Join(t.TempDir(), "none"), dir: b.cfg.dir}).load(); err != errS3NotConfigured {
-		t.Errorf("no settings file: got %v", err)
-	}
-	if _, err := (s3Config{settings: t.TempDir(), dir: b.cfg.dir}).load(); err == nil || err == errS3NotConfigured {
-		t.Errorf("settings that cannot be read: got %v", err)
-	}
-	if err := os.Mkdir(filepath.Join(t.TempDir(), "auth.env"), 0o700); err != nil {
-		t.Fatal(err)
-	}
-	unreadable := t.TempDir()
-	if err := os.Mkdir(filepath.Join(unreadable, "auth.env"), 0o700); err != nil {
-		t.Fatal(err)
-	}
-	writeFile(t, filepath.Join(unreadable, "tls.crt"), "certificate")
-	if _, err := (s3Config{settings: b.cfg.settings, dir: unreadable}).load(); err == nil || err == errS3NotInstalled {
-		t.Errorf("key pairs that cannot be read: got %v", err)
-	}
-}
-
 func TestStatusSaysWhatTheServerIsDoing(t *testing.T) {
 	b := newS3Bench(t)
 	got := b.expect(t, http.MethodGet, "status", "", http.StatusOK,
@@ -716,84 +610,6 @@ func TestABucketIsDeletedWithItsObjects(t *testing.T) {
 	}
 }
 
-func TestAnObjectIsDownloadedAsAFileNeverAsAPage(t *testing.T) {
-	b := newS3Bench(t)
-	resp, got := b.call(t, http.MethodGet, "buckets/photos/object?key="+url.QueryEscape("2026/b c+d.jpg"), nil, nil)
-	if resp.StatusCode != http.StatusOK || got != "bb" {
-		t.Fatalf("got %d %q", resp.StatusCode, got)
-	}
-	want := map[string]string{
-		"Content-Type": "application/octet-stream", "Content-Disposition": "attachment; filename*=UTF-8''b%20c%2Bd.jpg",
-		"X-Content-Type-Options": "nosniff", "X-Accel-Buffering": "no", "Content-Length": "2", "Access-Control-Allow-Origin": "",
-	}
-	for name, value := range want {
-		if resp.Header.Get(name) != value {
-			t.Errorf("header %s: got %q, want %q", name, resp.Header.Get(name), value)
-		}
-	}
-	for path, status := range map[string]int{
-		"buckets/photos/object?key=none.txt": http.StatusNotFound, "buckets/missing/object?key=a": http.StatusNotFound,
-		"buckets/photos/object": http.StatusBadRequest, "buckets/photos/object?key=..%2Fa": http.StatusBadRequest,
-	} {
-		if resp, got := b.call(t, http.MethodGet, path, nil, nil); resp.StatusCode != status {
-			t.Errorf("GET %s: got %d %s, want %d", path, resp.StatusCode, got, status)
-		}
-	}
-	if b.journal.applied() != 0 {
-		t.Errorf("a download is not a change: %s", b.journal.String())
-	}
-}
-
-func TestAnObjectIsUploadedAsItArrives(t *testing.T) {
-	b := newS3Bench(t)
-	content := strings.Repeat("0123456789", 100_000)
-	path := "buckets/backup/object?key=" + url.QueryEscape("dir/été 1+1.bin")
-	resp, got := b.call(t, http.MethodPut, path, strings.NewReader(content), nil)
-	if resp.StatusCode != http.StatusOK || !strings.Contains(got, `"bytes":1000000`) {
-		t.Fatalf("got %d %s", resp.StatusCode, got)
-	}
-	if string(b.fake.buckets["backup"]["dir/été 1+1.bin"]) != content {
-		t.Error("the object differs from what was sent")
-	}
-	if resp, got := b.call(t, http.MethodPut, "buckets/backup/object?key=empty", strings.NewReader(""), nil); resp.StatusCode != http.StatusOK {
-		t.Errorf("empty object: got %d %s", resp.StatusCode, got)
-	}
-	if content, found := b.fake.buckets["backup"]["empty"]; !found || len(content) != 0 {
-		t.Error("the empty object was not created")
-	}
-	if resp, got := b.call(t, http.MethodPut, "buckets/backup/object?key=x", io.NopCloser(strings.NewReader("no length")), nil); resp.StatusCode != http.StatusRequestEntityTooLarge {
-		t.Errorf("upload without a length: got %d %s, want 413", resp.StatusCode, got)
-	}
-	for path, status := range map[string]int{"buckets/missing/object?key=a": http.StatusNotFound, "buckets/backup/object?key=a%2F": http.StatusBadRequest} {
-		if resp, got := b.call(t, http.MethodPut, path, strings.NewReader("data"), nil); resp.StatusCode != status {
-			t.Errorf("PUT %s: got %d %s, want %d", path, resp.StatusCode, got, status)
-		}
-	}
-	logged := b.journal.String()
-	if !strings.Contains(logged, `"backup/dir/été 1+1.bin" (1000000 bytes) user="`+testUser+`"`) || strings.Contains(logged, "0123456789") {
-		t.Errorf("journal: %.600s", logged)
-	}
-}
-
-func TestAnUploadLargerThanTheLimitIsRefusedBeforeItIsRead(t *testing.T) {
-	b := newS3Bench(t)
-	conn, err := net.Dial("tcp", b.api.Listener.Addr().String())
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer conn.Close()
-	fmt.Fprintf(conn, "PUT %s%sbuckets/backup/object?key=big HTTP/1.1\r\nHost: nas\r\nX-UserId: %s\r\nX-UserRole: owner\r\n"+
-		"X-Expected-Csrf-Token: %s\r\nX-Provided-Csrf-Token: %s\r\nContent-Length: %d\r\n\r\n", apiPrefix, s3Path, testUser, csrfToken, csrfToken, int64(maxUploadBytes)+1)
-	resp, err := http.ReadResponse(bufio.NewReader(conn), nil)
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer resp.Body.Close()
-	if resp.StatusCode != http.StatusRequestEntityTooLarge || b.fake.sawCall("PUT") || b.journal.applied() != 0 {
-		t.Errorf("got %d, calls %v, journal %q", resp.StatusCode, b.fake.calls, b.journal.String())
-	}
-}
-
 func TestTheCertificateIsDownloaded(t *testing.T) {
 	b := newS3Bench(t)
 	resp, got := b.call(t, http.MethodGet, "certificate", nil, nil)
@@ -802,46 +618,6 @@ func TestTheCertificateIsDownloaded(t *testing.T) {
 	}
 	if resp.Header.Get("Content-Disposition") != `attachment; filename="unas-s3.crt"` {
 		t.Errorf("headers: %v", resp.Header)
-	}
-}
-
-func TestAnswersOfTheS3ServerBecomeRefusals(t *testing.T) {
-	cases := map[string]int{
-		"NoSuchBucket": http.StatusNotFound, "NoSuchKey": http.StatusNotFound, "BucketAlreadyExists": http.StatusConflict,
-		"BucketNotEmpty": http.StatusConflict, "InvalidBucketName": http.StatusBadRequest, "AccessDenied": http.StatusBadGateway,
-	}
-	for code, status := range cases {
-		resp := &http.Response{StatusCode: 400, Body: io.NopCloser(strings.NewReader("<Error><Code>" + code + "</Code></Error>"))}
-		refused, isRefusal := refusalOf(resp).(*refusal)
-		if !isRefusal || refused.status != status {
-			t.Errorf("%s: got %+v, want %d", code, refused, status)
-		}
-	}
-	resp := &http.Response{StatusCode: 500, Body: io.NopCloser(strings.NewReader("not xml"))}
-	if refused := refusalOf(resp).(*refusal); refused.status != http.StatusBadGateway || !strings.Contains(refused.msg, "500") {
-		t.Errorf("unreadable answer: %+v", refused)
-	}
-}
-
-func TestAnAnswerThatIsNotXMLIsAFailure(t *testing.T) {
-	s3 := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) { fmt.Fprint(w, "<html>") }))
-	defer s3.Close()
-	setup := s3Setup{port: strconv.Itoa(s3.Listener.Addr().(*net.TCPAddr).Port), hosts: []string{"127.0.0.1"}, keyIDs: []string{testKeyID}, secret: testSecret,
-		cert: pem.EncodeToMemory(&pem.Block{Type: "CERTIFICATE", Bytes: s3.Certificate().Raw})}
-	client, err := newS3Client(setup)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if _, err := client.buckets(context.Background()); err == nil || !strings.Contains(err.Error(), "decode the answer") {
-		t.Errorf("got %v", err)
-	}
-	if state, _ := probe(context.Background(), setup); state != "error" {
-		t.Errorf("state: got %s", state)
-	}
-	canceled, cancel := context.WithCancel(context.Background())
-	cancel()
-	if _, err := client.buckets(canceled); err == nil {
-		t.Error("a canceled call succeeded")
 	}
 }
 

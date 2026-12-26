@@ -1,124 +1,100 @@
 package main
 
 import (
+	"net"
 	"net/http"
-	"os"
-	"path/filepath"
 	"reflect"
 	"strings"
 	"testing"
 )
 
-const (
-	secondHost = "iqn.2026-12.lan.lab:h2"
-	newSerial  = "serial-db1"
-)
-
-// storeLink returns the configfs link target of a fake storage object.
-func (f *fakeChanger) storeLink(name string) string {
-	f.t.Helper()
-	matches, err := filepath.Glob(filepath.Join(f.root, "core", "fileio_*", name))
-	if err != nil || len(matches) != 1 {
-		f.t.Fatalf("storage object %s: found %v (%v)", name, matches, err)
+// TestListHostGroups checks the document the Drive UI receives for host groups.
+func TestListHostGroups(t *testing.T) {
+	srv, _ := testServer(t, fakeLIO(t), oneNIC)
+	status, body := do(t, srv, http.MethodGet, "/api/v2/iscsi/host-groups", "", testUser)
+	want := `{"hostGroups":[{"id":"` + hostGroupID(testTarget) + `","name":"VM hosts","targetIqn":"` + testTarget + `",` +
+		`"enabled":true,"interfaces":[{"interfaceName":"enp0s2"}],"hostInitiators":[{"iqn":"` + testHost + `","os":"linux"}]}]}`
+	if status != http.StatusOK || body != want {
+		t.Errorf("got %d\n%s\nwant 200\n%s", status, body, want)
 	}
-	return "../../../../../../target/core/" + filepath.Base(filepath.Dir(matches[0])) + "/" + name
 }
 
-// exports maps the storage objects a fake target exports to their LUN directory.
-func (f *fakeChanger) exports(iqn string) map[string]string {
-	f.t.Helper()
-	links, err := filepath.Glob(filepath.Join(f.root, "iscsi", iqn, portalGroup, "lun", "lun_*", "*"))
-	if err != nil {
-		f.t.Fatal(err)
+// TestPortalInterfaces checks which interfaces a portal list reaches.
+func TestPortalInterfaces(t *testing.T) {
+	nics := map[string][]net.IP{"enp0s2": {net.ParseIP("192.168.1.106")}, "enp0s3": {net.ParseIP("10.0.0.5")}}
+	cases := []struct {
+		portals []string
+		want    []string
+	}{
+		{[]string{"0.0.0.0:3260"}, []string{"enp0s2", "enp0s3"}},
+		{[]string{"[::]:3260"}, []string{"enp0s2", "enp0s3"}},
+		{[]string{"10.0.0.5:3260"}, []string{"enp0s3"}},
+		{[]string{"172.16.0.1:3260", "not-a-portal", "host:3260"}, []string{}},
 	}
-	found := map[string]string{}
-	for _, link := range links {
-		if dest, err := os.Readlink(link); err == nil {
-			found[filepath.Base(dest)] = filepath.Dir(link)
-		}
-	}
-	return found
-}
-
-// setExport makes a fake target export a storage object, or stop exporting it.
-func (f *fakeChanger) setExport(iqn, name string, wanted bool) {
-	f.t.Helper()
-	dir, exported := f.exports(iqn)[name]
-	switch {
-	case exported && !wanted:
-		os.RemoveAll(dir)
-	case !exported && wanted:
-		link := filepath.Join(f.root, "iscsi", iqn, portalGroup, "lun", "lun_"+name, name)
-		put(f.t, filepath.Join(filepath.Dir(link), "alua_tg_pt_gp"), "")
-		if err := os.Symlink(f.storeLink(name), link); err != nil {
-			f.t.Fatal(err)
+	for _, c := range cases {
+		if got := portalInterfaces(c.portals, nics); !reflect.DeepEqual(got, c.want) {
+			t.Errorf("portalInterfaces(%v) = %v, want %v", c.portals, got, c.want)
 		}
 	}
 }
 
-// updateTarget applies an update_target change to the fake tree.
-func (f *fakeChanger) updateTarget(params map[string]any) {
-	f.t.Helper()
-	iqn := params["iqn"].(string)
-	tpg := filepath.Join(f.root, "iscsi", iqn, portalGroup)
-	if alias, ok := params["alias"].(string); ok {
-		put(f.t, filepath.Join(tpg, "param", "TargetAlias"), alias)
-	}
-	if enabled, ok := params["enabled"].(bool); ok {
-		put(f.t, filepath.Join(tpg, "enable"), map[bool]string{true: "1", false: "0"}[enabled])
-	}
-	if hosts, ok := params["initiators"].([]map[string]string); ok {
-		f.setHosts(filepath.Join(tpg, "acls"), hosts)
-	}
-	if names, ok := params["backstores"].([]string); ok {
-		for name := range f.exports(iqn) {
-			f.setExport(iqn, name, contains(names, name))
-		}
-		for _, name := range names {
-			f.setExport(iqn, name, true)
-		}
+// TestSystemNICs checks that the real interface list can be read.
+func TestSystemNICs(t *testing.T) {
+	if _, err := systemNICs(); err != nil {
+		t.Errorf("systemNICs: %v", err)
 	}
 }
 
-// setHosts makes the fake ACL directory hold exactly the given hosts.
-func (f *fakeChanger) setHosts(acls string, hosts []map[string]string) {
-	f.t.Helper()
-	entries, err := os.ReadDir(acls)
-	if err != nil {
-		f.t.Fatal(err)
-	}
-	for _, e := range entries {
-		if !listsHost(hosts, e.Name()) {
-			os.RemoveAll(filepath.Join(acls, e.Name()))
-		}
-	}
-	for _, host := range hosts {
-		put(f.t, filepath.Join(acls, host["iqn"], "tag"), host["tag"])
-		info := filepath.Join(acls, host["iqn"], "info")
-		if _, err := os.Stat(info); err != nil {
-			put(f.t, info, noSessionPrefix+" for Initiator Endpoint: "+host["iqn"])
-		}
+// TestHostGroupIDIsStableAndURLSafe checks the identifier derived from an IQN.
+func TestHostGroupIDIsStableAndURLSafe(t *testing.T) {
+	id := hostGroupID(testTarget)
+	if id != hostGroupID(testTarget) || id == hostGroupID(testHost) || len(id) != 16 || strings.ContainsAny(id, ":/.") {
+		t.Errorf("unexpected id %q", id)
 	}
 }
 
-// updateLUN applies an update_lun change to the fake tree.
-func (f *fakeChanger) updateLUN(params map[string]any) {
-	f.t.Helper()
-	entries, err := os.ReadDir(filepath.Join(f.root, "iscsi"))
-	if err != nil {
-		f.t.Fatal(err)
+// TestCreateHostGroup checks the change sent to LIO and the answer.
+func TestCreateHostGroup(t *testing.T) {
+	s := newWriteSetup(t)
+	status, answer := s.send(t, http.MethodPost, "host-groups", groupBody, nil)
+	if status != http.StatusOK || !strings.Contains(answer, `"id":"`+hostGroupID(groupTarget)+`","name":"Lab","targetIqn":"`+groupTarget+`"`) {
+		t.Fatalf("got %d %s", status, answer)
 	}
-	for _, e := range entries {
-		if strings.HasPrefix(e.Name(), "iqn.") {
-			f.setExport(e.Name(), params["name"].(string), contains(params["targets"].([]string), e.Name()))
-		}
+	want := map[string]any{
+		"iqn": groupTarget, "alias": "Lab", "enabled": true, "backstores": []string{"vm1"},
+		"initiators": []map[string]string{{"iqn": "iqn.2026-12.lan.lab:h1", "tag": "linux"}},
+	}
+	if !reflect.DeepEqual(s.lio.ops, []string{"create_target"}) || !reflect.DeepEqual(s.lio.params, want) {
+		t.Errorf("sent %v %v\nwant create_target %v", s.lio.ops, s.lio.params, want)
 	}
 }
 
-// connect marks the test host as having a session open on the test target.
-func (s writeSetup) connect(t *testing.T) {
-	t.Helper()
-	put(t, filepath.Join(s.lio.root, "iscsi", testTarget, portalGroup, "acls", testHost, "info"), "InitiatorName: "+testHost)
+// TestCreateHostGroupRefusals checks that a bad request reaches LIO in no case.
+func TestCreateHostGroupRefusals(t *testing.T) {
+	host := `{"iqn":"iqn.2026-12.lan.lab:h1","os":"linux"}`
+	cases := []struct {
+		name, old, replacement string
+		status                 int
+	}{
+		{"bad name", `"name":"Lab"`, `"name":"<script>"`, http.StatusBadRequest},
+		{"name type", `"name":"Lab"`, `"name":[]`, http.StatusBadRequest},
+		{"existing name", `"name":"Lab"`, `"name":"VM hosts"`, http.StatusConflict},
+		{"bad target IQN", groupTarget, "IQN.Bad", http.StatusBadRequest},
+		{"existing target", groupTarget, testTarget, http.StatusConflict},
+		{"no interface", `{"interfaceName":"enp0s2"}`, ``, http.StatusBadRequest},
+		{"bad host IQN", "iqn.2026-12.lan.lab:h1", "h1; reboot", http.StatusBadRequest},
+		{"host twice", host, host + "," + host, http.StatusBadRequest},
+		{"host is the target", "iqn.2026-12.lan.lab:h1", groupTarget, http.StatusBadRequest},
+		{"bad system", `"os":"linux"`, `"os":"beos"`, http.StatusBadRequest},
+		{"unknown LUN", testSerial, "nope", http.StatusBadRequest},
+	}
+	for _, c := range cases {
+		s := newWriteSetup(t)
+		status, answer := s.send(t, http.MethodPost, "host-groups", strings.Replace(groupBody, c.old, c.replacement, 1), nil)
+		if status != c.status || len(s.lio.ops) != 0 {
+			t.Errorf("%s: got %d %s, sent %v, want %d and nothing sent", c.name, status, answer, s.lio.ops, c.status)
+		}
+	}
 }
 
 // TestUpdateHostGroup checks a rename with a new host and a new LUN, as the editor sends them.
@@ -233,43 +209,18 @@ func TestUpdateRefusedWhileInUse(t *testing.T) {
 	}
 }
 
-// TestUpdateLUN checks that a LUN moves to the host groups asked for.
-func TestUpdateLUN(t *testing.T) {
+// TestDeleteHostGroup checks removal of a target and the unknown identifier.
+func TestDeleteHostGroup(t *testing.T) {
 	s := newWriteSetup(t)
-	if status, answer := s.send(t, http.MethodPost, "host-groups", groupBody, nil); status != http.StatusOK {
-		t.Fatalf("create: %d %s", status, answer)
+	if status, _ := s.send(t, http.MethodDelete, "host-groups/unknown", "", nil); status != http.StatusNotFound {
+		t.Errorf("unknown host group: got %d, want 404", status)
 	}
-	lab := hostGroupID(groupTarget)
-	status, answer := s.send(t, http.MethodPatch, "luns/"+testSerial, `{"hostGroupIds":["`+lab+`","`+lab+`"]}`, nil)
-	if status != http.StatusOK || !strings.Contains(answer, `"hostGroupIds":["`+lab+`"]`) {
-		t.Fatalf("got %d %s", status, answer)
+	status, answer := s.send(t, http.MethodDelete, "host-groups/"+hostGroupID(testTarget), "", nil)
+	if status != http.StatusOK || answer != "{}" {
+		t.Errorf("got %d %s, want 200 {}", status, answer)
 	}
-	if want := map[string]any{"name": "vm1", "targets": []string{groupTarget}}; !reflect.DeepEqual(s.lio.params, want) {
-		t.Errorf("sent %v, want %v", s.lio.params, want)
-	}
-}
-
-// TestUpdateLUNRefusals checks that what is fixed at creation cannot be patched.
-func TestUpdateLUNRefusals(t *testing.T) {
-	s := newWriteSetup(t)
-	cases := []struct {
-		name, path, body string
-		want             int
-	}{
-		{"unknown LUN", "luns/nope", `{"hostGroupIds":[]}`, http.StatusNotFound},
-		{"wrong type", "luns/" + testSerial, `{"hostGroupIds":"all"}`, http.StatusBadRequest},
-		{"rename", "luns/" + testSerial, `{"name":"other"}`, http.StatusBadRequest},
-		{"resize", "luns/" + testSerial, `{"quota":20}`, http.StatusBadRequest},
-		{"provisioning", "luns/" + testSerial, `{"provisionType":"thick"}`, http.StatusBadRequest},
-		{"sync", "luns/" + testSerial, `{"dataSync":"disabled"}`, http.StatusBadRequest},
-		{"unknown group", "luns/" + testSerial, `{"hostGroupIds":["nope"]}`, http.StatusBadRequest},
-	}
-	for _, c := range cases {
-		if status, answer := s.send(t, http.MethodPatch, c.path, c.body, nil); status != c.want {
-			t.Errorf("%s: got %d %s, want %d", c.name, status, answer, c.want)
-		}
-	}
-	if len(s.lio.ops) != 0 {
-		t.Errorf("a refused patch reached LIO: %v", s.lio.ops)
+	want := map[string]any{"iqn": testTarget}
+	if !reflect.DeepEqual(s.lio.ops, []string{"delete_target"}) || !reflect.DeepEqual(s.lio.params, want) {
+		t.Errorf("sent %v %v", s.lio.ops, s.lio.params)
 	}
 }

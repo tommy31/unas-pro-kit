@@ -1,0 +1,145 @@
+package main
+
+import (
+	"errors"
+	"fmt"
+	"log"
+	"os"
+	"path/filepath"
+	"syscall"
+	"unsafe"
+)
+
+const (
+	fsIocGetFlags = 0x80086601 // FS_IOC_GETFLAGS on 64-bit Linux
+	fsNoCOW       = 0x00800000 // FS_NOCOW_FL
+)
+
+// createImage creates a new image file: sparse for thin, fully allocated for thick.
+func createImage(path string, size int64, thick bool) error {
+	f, err := os.OpenFile(path, os.O_CREATE|os.O_EXCL|os.O_WRONLY, 0o600)
+	if errors.Is(err, os.ErrExist) {
+		return conflict("an image named %s already exists", filepath.Base(path))
+	}
+	if err != nil {
+		return fmt.Errorf("create image: %w", err)
+	}
+	defer f.Close()
+	if thick {
+		err = syscall.Fallocate(int(f.Fd()), 0, 0, size)
+	} else {
+		err = f.Truncate(size)
+	}
+	if err != nil {
+		if removeErr := os.Remove(path); removeErr != nil {
+			log.Printf("ERROR image %s left behind: %v", path, removeErr)
+		}
+		return fmt.Errorf("size image %s: %w", path, err)
+	}
+	return nil
+}
+
+// freeBytes returns the space an unprivileged write can still use in dir.
+func freeBytes(dir string) (int64, error) {
+	var stat syscall.Statfs_t
+	if err := syscall.Statfs(dir, &stat); err != nil {
+		return 0, fmt.Errorf("free space of %s: %w", dir, err)
+	}
+	return int64(stat.Bavail) * int64(stat.Bsize), nil
+}
+
+// checkLUNDir verifies that dir is a mounted volume whose new files skip
+// copy-on-write: an image written elsewhere would fill the system disk, and
+// copy-on-write fragments a LUN on btrfs.
+func checkLUNDir(dir string) error {
+	var here, parent syscall.Stat_t
+	if err := syscall.Stat(dir, &here); err != nil {
+		return fmt.Errorf("LUN directory %s: %w", dir, err)
+	}
+	if err := syscall.Stat(filepath.Dir(dir), &parent); err != nil {
+		return fmt.Errorf("LUN directory %s: %w", dir, err)
+	}
+	if here.Dev == parent.Dev {
+		return fmt.Errorf("LUN directory %s is not mounted", dir)
+	}
+	f, err := os.Open(dir)
+	if err != nil {
+		return fmt.Errorf("LUN directory %s: %w", dir, err)
+	}
+	defer f.Close()
+	var flags int64
+	if _, _, errno := syscall.Syscall(syscall.SYS_IOCTL, f.Fd(), fsIocGetFlags, uintptr(unsafe.Pointer(&flags))); errno != 0 {
+		return fmt.Errorf("attributes of %s: %w", dir, errno)
+	}
+	if flags&fsNoCOW == 0 {
+		return fmt.Errorf("LUN directory %s lacks the no-copy-on-write attribute", dir)
+	}
+	return nil
+}
+
+const ficlone = 0x40049409 // FICLONE on Linux
+
+// reflinkCopy creates dst as a copy of src that shares its data on disk: it
+// takes no space and no time, whatever the size. Both files must be on the
+// same btrfs volume. The pending writes of src are on disk before it returns.
+func reflinkCopy(src, dst string) error {
+	in, err := os.Open(src)
+	if err != nil {
+		return fmt.Errorf("open %s: %w", src, err)
+	}
+	defer in.Close()
+	out, err := os.OpenFile(dst, os.O_CREATE|os.O_EXCL|os.O_WRONLY, 0o600)
+	if err != nil {
+		return fmt.Errorf("create %s: %w", dst, err)
+	}
+	defer out.Close()
+	if _, _, errno := syscall.Syscall(syscall.SYS_IOCTL, out.Fd(), ficlone, in.Fd()); errno != 0 {
+		err = fmt.Errorf("clone %s to %s: %w", src, dst, errno)
+	} else {
+		err = out.Sync()
+	}
+	if err != nil {
+		if removeErr := os.Remove(dst); removeErr != nil {
+			log.Printf("ERROR incomplete copy %s left behind: %v", dst, removeErr)
+		}
+	}
+	return err
+}
+
+// reflinkOver gives the existing file dst the data of src, which it then
+// shares on disk. Both files must be on the same btrfs volume. Either dst
+// holds all the data of src, or it is left as it was.
+func reflinkOver(src, dst string) error {
+	in, err := os.Open(src)
+	if err != nil {
+		return fmt.Errorf("open %s: %w", src, err)
+	}
+	defer in.Close()
+	out, err := os.OpenFile(dst, os.O_WRONLY, 0)
+	if err != nil {
+		return fmt.Errorf("open %s: %w", dst, err)
+	}
+	defer out.Close()
+	if _, _, errno := syscall.Syscall(syscall.SYS_IOCTL, out.Fd(), ficlone, in.Fd()); errno != 0 {
+		return fmt.Errorf("clone %s over %s: %w", src, dst, errno)
+	}
+	return out.Sync()
+}
+
+// volumeSpace returns the size and the free space of the volume that holds dir.
+func volumeSpace(dir string) (total, free uint64, err error) {
+	var volume syscall.Statfs_t
+	if err := syscall.Statfs(dir, &volume); err != nil {
+		return 0, 0, fmt.Errorf("space of %s: %w", dir, err)
+	}
+	return volume.Blocks * uint64(volume.Bsize), volume.Bavail * uint64(volume.Bsize), nil
+}
+
+// totalBytes returns the size of the volume that holds dir.
+func totalBytes(dir string) (int64, error) {
+	total, _, err := volumeSpace(dir)
+	if err != nil {
+		return 0, fmt.Errorf("size of the volume of %s: %w", dir, err)
+	}
+	return int64(total), nil
+}

@@ -29,7 +29,6 @@ const (
 	// quick, but it first waits for the pending writes of a busy LUN to reach
 	// the disk. It stays under the 60 seconds nginx waits for an answer.
 	snapshotTimeout = 55 * time.Second
-	ficlone         = 0x40049409 // FICLONE on Linux
 )
 
 // kubernetesMark comes before the name Kubernetes gave to a snapshot, in the
@@ -80,53 +79,6 @@ type snapshotImage struct {
 type restoreRequest struct {
 	Name         string   `json:"name"`
 	HostGroupIDs []string `json:"hostGroupIds"`
-}
-
-// reflinkCopy creates dst as a copy of src that shares its data on disk: it
-// takes no space and no time, whatever the size. Both files must be on the
-// same btrfs volume. The pending writes of src are on disk before it returns.
-func reflinkCopy(src, dst string) error {
-	in, err := os.Open(src)
-	if err != nil {
-		return fmt.Errorf("open %s: %w", src, err)
-	}
-	defer in.Close()
-	out, err := os.OpenFile(dst, os.O_CREATE|os.O_EXCL|os.O_WRONLY, 0o600)
-	if err != nil {
-		return fmt.Errorf("create %s: %w", dst, err)
-	}
-	defer out.Close()
-	if _, _, errno := syscall.Syscall(syscall.SYS_IOCTL, out.Fd(), ficlone, in.Fd()); errno != 0 {
-		err = fmt.Errorf("clone %s to %s: %w", src, dst, errno)
-	} else {
-		err = out.Sync()
-	}
-	if err != nil {
-		if removeErr := os.Remove(dst); removeErr != nil {
-			log.Printf("ERROR incomplete copy %s left behind: %v", dst, removeErr)
-		}
-	}
-	return err
-}
-
-// reflinkOver gives the existing file dst the data of src, which it then
-// shares on disk. Both files must be on the same btrfs volume. Either dst
-// holds all the data of src, or it is left as it was.
-func reflinkOver(src, dst string) error {
-	in, err := os.Open(src)
-	if err != nil {
-		return fmt.Errorf("open %s: %w", src, err)
-	}
-	defer in.Close()
-	out, err := os.OpenFile(dst, os.O_WRONLY, 0)
-	if err != nil {
-		return fmt.Errorf("open %s: %w", dst, err)
-	}
-	defer out.Close()
-	if _, _, errno := syscall.Syscall(syscall.SYS_IOCTL, out.Fd(), ficlone, in.Fd()); errno != 0 {
-		return fmt.Errorf("clone %s over %s: %w", src, dst, errno)
-	}
-	return out.Sync()
 }
 
 // snapshotsOf returns the directory that holds the snapshots of a LUN.

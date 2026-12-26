@@ -10,210 +10,17 @@ package main
 
 import (
 	"context"
-	"encoding/json"
-	"errors"
 	"flag"
 	"fmt"
-	"io"
 	"log"
-	"net"
 	"net/http"
 	"os"
 	"os/signal"
 	"path/filepath"
-	"regexp"
 	"strings"
 	"syscall"
 	"time"
 )
-
-const (
-	apiPrefix    = "/api/v2/iscsi/"
-	maxBodyBytes = 64 << 10
-)
-
-// requireUser refuses calls that did not pass the UniFi OS session check of nginx.
-func requireUser(next http.Handler) http.Handler {
-	return http.HandlerFunc(func(w http.ResponseWriter, req *http.Request) {
-		if req.Header.Get("X-UserId") == "" {
-			writeError(w, http.StatusForbidden, "ErrForbidden", "no authenticated user: call through the UniFi OS proxy")
-			return
-		}
-		next.ServeHTTP(w, req)
-	})
-}
-
-// requireRole refuses calls from a UniFi OS role that may not use the service:
-// the LUNs, the hosts and the figures are not for every user of Drive.
-func requireRole(roles []string, next http.Handler) http.Handler {
-	return http.HandlerFunc(func(w http.ResponseWriter, req *http.Request) {
-		if role := req.Header.Get("X-UserRole"); !contains(roles, role) {
-			log.Printf("INFO refused %s %.80q: role %.40q may not read", req.Method, req.URL.Path, role)
-			writeError(w, http.StatusForbidden, "ErrForbidden", fmt.Sprintf("role %.40q may not use the iSCSI and S3 screens", role))
-			return
-		}
-		next.ServeHTTP(w, req)
-	})
-}
-
-// notImplemented answers a call the service does not know with 501, in the
-// error format of Drive. The journal keeps its method and path, never its body.
-func notImplemented(w http.ResponseWriter, req *http.Request) {
-	if !allowedMethod(req.Method) {
-		writeError(w, http.StatusMethodNotAllowed, "ErrMethodNotAllowed", "method not allowed")
-		return
-	}
-	log.Printf("INFO unknown call %s %.200q", req.Method, req.URL.Path)
-	writeError(w, http.StatusNotImplemented, "ErrNotImplemented", "unas-kitd does not support this call")
-}
-
-// allowedMethod reports whether the Drive UI uses this method on the iSCSI API.
-func allowedMethod(method string) bool {
-	switch method {
-	case http.MethodGet, http.MethodPost, http.MethodPatch, http.MethodDelete:
-		return true
-	}
-	return false
-}
-
-// readJSONBody returns the request body, which must be empty or valid JSON of
-// at most maxBodyBytes. On failure it returns the HTTP status to answer.
-func readJSONBody(w http.ResponseWriter, req *http.Request) (json.RawMessage, int, error) {
-	body, err := io.ReadAll(http.MaxBytesReader(w, req.Body, maxBodyBytes))
-	var tooLarge *http.MaxBytesError
-	if errors.As(err, &tooLarge) {
-		return nil, http.StatusRequestEntityTooLarge, fmt.Errorf("body larger than %d bytes", maxBodyBytes)
-	}
-	if err != nil {
-		return nil, http.StatusBadRequest, fmt.Errorf("read body: %w", err)
-	}
-	if len(body) == 0 {
-		return nil, http.StatusOK, nil
-	}
-	if !json.Valid(body) {
-		return nil, http.StatusBadRequest, errors.New("body is not valid JSON")
-	}
-	return body, http.StatusOK, nil
-}
-
-// writeError answers with the error envelope the Drive UI already reads.
-func writeError(w http.ResponseWriter, status int, code, msg string) {
-	w.Header().Set("Content-Type", "application/json")
-	w.WriteHeader(status)
-	payload := map[string]map[string]string{"err": {"msg": msg, "code": code}}
-	if err := json.NewEncoder(w).Encode(payload); err != nil {
-		log.Printf("ERROR write response: %v", err)
-	}
-}
-
-// loopbackAddr rejects any listen address that is not a loopback IP: the
-// service trusts the X-UserId header, which only the local nginx may set.
-func loopbackAddr(addr string) error {
-	host, _, err := net.SplitHostPort(addr)
-	if err != nil {
-		return fmt.Errorf("listen address %q: %w", addr, err)
-	}
-	ip := net.ParseIP(host)
-	if ip == nil || !ip.IsLoopback() {
-		return fmt.Errorf("listen address %q is not a loopback IP", addr)
-	}
-	return nil
-}
-
-// settings are the command-line options of the service.
-type settings struct {
-	addr       string
-	configfs   string
-	poolID     string
-	writeRoles string
-	readRoles  string
-	lunDir     string
-	helper     string
-	csiAddr    string
-	csiToken   string
-	csiIQNBase string
-	s3Settings string
-	s3Dir      string
-	throughput string
-	sharesDir  string
-	spaceWarn  int
-	spaceBlock int
-	alarmAgent string
-	unifiCore  string
-	kitDir     string
-}
-
-// sharedDrives returns the directory that holds the Drive shared drives:
-// the one the options name, else the one Drive keeps in the pool.
-func (s settings) sharedDrives() string {
-	if s.sharesDir != "" {
-		return s.sharesDir
-	}
-	return filepath.Join("/volume", s.poolID, ".srv", ".unifi-drive")
-}
-
-// health returns the check of a kit installed in the directory of the settings.
-func (s settings) health() *health {
-	return &health{paths: nasPaths(s.kitDir), configfs: s.configfs, lunDir: s.lunDir, checkDir: checkLUNDir}
-}
-
-// pythonPath is the interpreter of the rtslib helper on the NAS.
-const pythonPath = "/usr/bin/python3"
-
-var poolIDPattern = regexp.MustCompile(`^[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}$`)
-
-// validate rejects the settings the service cannot run with.
-func (s settings) validate() error {
-	if err := loopbackAddr(s.addr); err != nil {
-		return err
-	}
-	if err := (spaceReserve{warnPercent: s.spaceWarn, blockPercent: s.spaceBlock}).validate(); err != nil {
-		return err
-	}
-	if !poolIDPattern.MatchString(s.poolID) {
-		return fmt.Errorf("-pool-id %q is not a UUID", s.poolID)
-	}
-	info, err := os.Stat(s.configfs)
-	if err != nil {
-		return fmt.Errorf("-configfs: %w", err)
-	}
-	if !info.IsDir() {
-		return fmt.Errorf("-configfs %s is not a directory", s.configfs)
-	}
-	readers := roleList(s.readRoles)
-	if len(readers) == 0 {
-		return errors.New("-read-roles is required: without a role, nobody reads the service from Drive")
-	}
-	for _, role := range roleList(s.writeRoles) {
-		if !contains(readers, role) {
-			return fmt.Errorf("-write-roles names %q, which -read-roles does not: a role that changes must read", role)
-		}
-	}
-	if s.writeRoles == "" && s.csiAddr == "" {
-		return nil
-	}
-	if info, err := os.Stat(s.lunDir); err != nil || !info.IsDir() {
-		return fmt.Errorf("-lun-dir %q is not a directory", s.lunDir)
-	}
-	if info, err := os.Stat(s.helper); err != nil || !info.Mode().IsRegular() {
-		return fmt.Errorf("-helper %q is not a file", s.helper)
-	}
-	if s.csiAddr == "" {
-		return nil
-	}
-	if !iqnBasePattern.MatchString(s.csiIQNBase) {
-		return fmt.Errorf("-csi-iqn-base %q must look like iqn.2026-12.lan.unas", s.csiIQNBase)
-	}
-	return loopbackAddr(s.csiAddr)
-}
-
-// roleList returns the roles an option names, none when it is empty.
-func roleList(option string) []string {
-	if option == "" {
-		return nil
-	}
-	return strings.Split(option, ",")
-}
 
 // newServer builds the HTTP server: the two lists are read from LIO, the
 // changes of wr are applied when it is set, and every other call is refused.
@@ -411,5 +218,26 @@ func main() {
 	defer cancel()
 	if err := run(ctx, s); err != nil {
 		log.Fatalf("ERROR %v", err)
+	}
+}
+
+// every runs work now, then at each period until ctx is cancelled. A
+// failure that repeats is logged once.
+func every(ctx context.Context, period time.Duration, what string, work func() error) {
+	ticker := time.NewTicker(period)
+	defer ticker.Stop()
+	logged := ""
+	for {
+		if err := work(); err == nil {
+			logged = ""
+		} else if ctx.Err() == nil && err.Error() != logged {
+			logged = err.Error()
+			log.Printf("ERROR %s: %v", what, err)
+		}
+		select {
+		case <-ctx.Done():
+			return
+		case <-ticker.C:
+		}
 	}
 }

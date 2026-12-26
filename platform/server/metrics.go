@@ -11,7 +11,6 @@ import (
 	"sort"
 	"strconv"
 	"sync"
-	"syscall"
 	"time"
 )
 
@@ -102,15 +101,6 @@ type metrics struct {
 	snapshots  map[string]uint64 // by LUN serial
 	measuredAt time.Time
 	spaceError string
-}
-
-// volumeSpace returns the size and the free space of the volume that holds dir.
-func volumeSpace(dir string) (total, free uint64, err error) {
-	var volume syscall.Statfs_t
-	if err := syscall.Statfs(dir, &volume); err != nil {
-		return 0, 0, fmt.Errorf("space of %s: %w", dir, err)
-	}
-	return volume.Blocks * uint64(volume.Bsize), volume.Bavail * uint64(volume.Bsize), nil
 }
 
 // sessionCounters returns the counters of every open session, by the
@@ -319,27 +309,6 @@ func (m *metrics) measureSpace(ctx context.Context) error {
 	}
 	m.snapshots, m.measuredAt, m.spaceError = space, m.now(), ""
 	return nil
-}
-
-// every runs work now, then at each period until ctx is cancelled. A
-// failure that repeats is logged once.
-func every(ctx context.Context, period time.Duration, what string, work func() error) {
-	ticker := time.NewTicker(period)
-	defer ticker.Stop()
-	logged := ""
-	for {
-		if err := work(); err == nil {
-			logged = ""
-		} else if ctx.Err() == nil && err.Error() != logged {
-			logged = err.Error()
-			log.Printf("ERROR %s: %v", what, err)
-		}
-		select {
-		case <-ctx.Done():
-			return
-		case <-ticker.C:
-		}
-	}
 }
 
 // run samples the throughput and measures the snapshot space until ctx is

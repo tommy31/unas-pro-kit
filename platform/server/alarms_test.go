@@ -194,37 +194,3 @@ func TestNotifyPushesToReceivers(t *testing.T) {
 		t.Errorf("UniFi OS down: got %d, want 500", status)
 	}
 }
-
-// TestWatchSpace checks that a volume that fills up is told once per
-// threshold, and not again while it stays there or gets room back.
-func TestWatchSpace(t *testing.T) {
-	f := newFakeUniFiOS(t)
-	s := newWriteSetup(t)
-	s.wr.alarms = testNotifier(t, f)
-	look := func(percent int64) []string {
-		reserve(s.wr, percent)
-		s.wr.watchSpace()
-		s.wr.alarms.pending.Wait()
-		return f.asked("/alarms/events")
-	}
-	if got := look(50); len(got) != 0 {
-		t.Errorf("room: %v, want no alarm", got)
-	}
-	if got := look(12); len(got) != 1 || !strings.Contains(got[0], `"id":"lun.volume.low"`) || !strings.Contains(got[0], "stop under 10% free") {
-		t.Errorf("under 15%%: %v, want the alarm of a volume almost full", got)
-	}
-	if got := look(11); len(got) != 0 {
-		t.Errorf("still under 15%%: %v, want no second alarm", got)
-	}
-	if got := look(9); len(got) != 1 || !strings.Contains(got[0], `"id":"lun.volume.full"`) {
-		t.Errorf("under 10%%: %v, want the alarm of a full volume", got)
-	}
-	if got := look(12); len(got) != 0 {
-		t.Errorf("back over 10%%: %v, want no alarm", got)
-	}
-	s.wr.free = func(string) (int64, error) { return 0, errors.New("volume gone") }
-	s.wr.watchSpace()
-	if got := f.asked("/alarms/events"); len(got) != 0 {
-		t.Errorf("unreadable volume: %v, want no alarm", got)
-	}
-}

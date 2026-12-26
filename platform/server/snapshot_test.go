@@ -245,31 +245,6 @@ func TestSnapshotsAreListedWithoutWrites(t *testing.T) {
 	}
 }
 
-// TestReflinkCopy checks the copy where the volume allows it, and that a copy
-// the volume refuses leaves no file: the real sharing is checked on the NAS.
-func TestReflinkCopy(t *testing.T) {
-	dir := t.TempDir()
-	src, dst := filepath.Join(dir, "src.img"), filepath.Join(dir, "dst.img")
-	put(t, src, "content")
-	if err := reflinkCopy(filepath.Join(dir, "missing.img"), dst); !errors.Is(err, os.ErrNotExist) {
-		t.Errorf("missing source: got %v, want not exist", err)
-	}
-	if err := reflinkCopy(src, src); !errors.Is(err, os.ErrExist) {
-		t.Errorf("existing destination: got %v, want exist", err)
-	}
-	if got := readStart(t, src, 7); got != "content" {
-		t.Errorf("refused copy changed its destination: %q", got)
-	}
-	err := reflinkCopy(src, dst)
-	_, statErr := os.Stat(dst)
-	switch {
-	case err == nil && readStart(t, dst, 7) != "content":
-		t.Error("copy differs from its source")
-	case err != nil && !errors.Is(statErr, os.ErrNotExist):
-		t.Errorf("failed copy (%v) left a file behind: %v", err, statErr)
-	}
-}
-
 // copyOver stands in for the reflink over an existing image, which needs
 // btrfs: it copies the first block of src into dst, which must exist.
 func copyOver(src, dst string) error {
@@ -390,29 +365,6 @@ func TestRevertThatCannotBeWritten(t *testing.T) {
 	}
 	if got := readStart(t, filepath.Join(s.lunDir, "db1.img"), 6); got != "after!" || len(s.lio.ops) != 1 {
 		t.Errorf("LUN holds %q after %v, want it and LIO as before", got, s.lio.ops)
-	}
-}
-
-// TestReflinkOver checks that only an existing image is written over, and
-// that a refused write leaves it as it was: the real sharing is checked on
-// the NAS.
-func TestReflinkOver(t *testing.T) {
-	dir := t.TempDir()
-	src, dst := filepath.Join(dir, "src.img"), filepath.Join(dir, "dst.img")
-	put(t, src, "content")
-	if err := reflinkOver(src, dst); !errors.Is(err, os.ErrNotExist) {
-		t.Errorf("missing destination: got %v, want not exist", err)
-	}
-	put(t, dst, "present")
-	if err := reflinkOver(filepath.Join(dir, "missing.img"), dst); !errors.Is(err, os.ErrNotExist) {
-		t.Errorf("missing source: got %v, want not exist", err)
-	}
-	want := "content"
-	if err := reflinkOver(src, dst); err != nil {
-		want = "present"
-	}
-	if got := readStart(t, dst, 7); got != want {
-		t.Errorf("destination holds %q, want %q", got, want)
 	}
 }
 
