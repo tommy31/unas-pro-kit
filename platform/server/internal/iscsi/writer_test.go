@@ -100,7 +100,7 @@ func newWriteSetup(t *testing.T) writeSetup {
 	s := writeSetup{lio: &fakeChanger{t: t, root: root}, lunDir: t.TempDir(), journal: testkit.CaptureJournal(t)}
 	read := api{lio: lio.Reader{Root: root}, poolID: testkit.Pool, nics: oneNIC, extents: storage.FileExtents}
 	s.wr = &writer{
-		read: read, lio: s.lio, now: testkit.FixedNow, lunDir: s.lunDir, roles: []string{"owner"},
+		read: read, lio: lio.NewStore(read.lio, s.lio), now: testkit.FixedNow, lunDir: s.lunDir, roles: []string{"owner"},
 		volume: newFakeVolume(), notify: silent{},
 	}
 	s.srv = httptest.NewServer(newServer("127.0.0.1:0", serviceOf(read, s.wr)).Handler)

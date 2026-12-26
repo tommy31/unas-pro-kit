@@ -129,8 +129,8 @@ func (c csiAPI) handle(do volumeChange) http.HandlerFunc {
 			web.WriteError(w, status, "ErrBadRequest", err.Error())
 			return
 		}
-		c.wr.mu.Lock()
-		defer c.wr.mu.Unlock()
+		c.wr.lio.Lock()
+		defer c.wr.lio.Unlock()
 		result, err := do(req.Context(), req, body)
 		if err != nil {
 			web.RespondError(w, req, err)
@@ -177,11 +177,11 @@ func findTarget(targets []lio.Target, iqn string) *lio.Target {
 
 // volume describes a volume from the live state of LIO.
 func (c csiAPI) volume(name string) (volumeJSON, error) {
-	state, err := c.wr.state()
+	state, err := c.wr.lio.State()
 	if err != nil {
 		return volumeJSON{}, err
 	}
-	store := findStore(state.stores, name)
+	store := findStore(state.Stores, name)
 	if store == nil {
 		return volumeJSON{}, web.NotFound("volume")
 	}
@@ -189,7 +189,7 @@ func (c csiAPI) volume(name string) (volumeJSON, error) {
 		Name: name, SizeBytes: store.SizeBytes, TargetIQN: c.targetIQN(name), LUN: volumeLUN,
 		Initiators: []string{}, ActiveInitiators: []string{},
 	}
-	if t := findTarget(state.targets, v.TargetIQN); t != nil {
+	if t := findTarget(state.Targets, v.TargetIQN); t != nil {
 		for _, i := range t.Initiators {
 			v.Initiators = append(v.Initiators, i.IQN)
 		}
@@ -242,18 +242,18 @@ func (c csiAPI) putVolume(ctx context.Context, req *http.Request, body json.RawM
 	if err := checkVolume(name, in); err != nil {
 		return nil, err
 	}
-	state, err := c.wr.state()
+	state, err := c.wr.lio.State()
 	if err != nil {
 		return nil, err
 	}
-	if store := findStore(state.stores, name); store == nil {
+	if store := findStore(state.Stores, name); store == nil {
 		if err := c.createStore(ctx, name, in); err != nil {
 			return nil, err
 		}
 	} else if store.SizeBytes != in.SizeBytes {
 		return nil, web.Conflict("volume %q already exists with %d bytes", name, store.SizeBytes)
 	}
-	if findTarget(state.targets, c.targetIQN(name)) == nil {
+	if findTarget(state.Targets, c.targetIQN(name)) == nil {
 		params := map[string]any{
 			"iqn": c.targetIQN(name), "alias": name, "enabled": true,
 			"backstores": []string{name}, "initiators": []map[string]string{},
@@ -310,11 +310,11 @@ func (c csiAPI) deleteVolume(ctx context.Context, req *http.Request, _ json.RawM
 	if !volumeNamePattern.MatchString(name) {
 		return nil, badVolumeName()
 	}
-	state, err := c.wr.state()
+	state, err := c.wr.lio.State()
 	if err != nil {
 		return nil, err
 	}
-	t, store := findTarget(state.targets, c.targetIQN(name)), findStore(state.stores, name)
+	t, store := findTarget(state.Targets, c.targetIQN(name)), findStore(state.Stores, name)
 	if t == nil && store == nil {
 		return nil, web.NotFound("volume")
 	}
@@ -349,11 +349,11 @@ func (c csiAPI) changeInitiator(allow bool) volumeChange {
 		if !iqnPattern.MatchString(iqn) || len(iqn) > 223 || iqn == c.targetIQN(name) {
 			return nil, web.BadRequest("host IQN %.60q must look like iqn.2026-12.lan.host:name, in lower case", iqn)
 		}
-		state, err := c.wr.state()
+		state, err := c.wr.lio.State()
 		if err != nil {
 			return nil, err
 		}
-		t := findTarget(state.targets, c.targetIQN(name))
+		t := findTarget(state.Targets, c.targetIQN(name))
 		if t == nil {
 			return nil, web.NotFound("volume")
 		}

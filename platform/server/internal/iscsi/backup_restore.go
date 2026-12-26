@@ -102,8 +102,8 @@ func copiesIn(data, dir, lun string) ([]backupCopyJSON, error) {
 // every LUN found in a folder of a shared drive, whether a task still names
 // that folder or not.
 func (b *backups) listCopies(w http.ResponseWriter, req *http.Request) {
-	b.wr.mu.Lock()
-	defer b.wr.mu.Unlock()
+	b.wr.lio.Lock()
+	defer b.wr.lio.Unlock()
 	query := req.URL.Query()
 	folder, err := b.folder(query.Get("share"), query.Get("folder"))
 	if err != nil {
@@ -266,8 +266,8 @@ func (b *backups) restoreCopy(_ context.Context, _ string, body json.RawMessage)
 // conclude ends a restore: the copied image becomes a LUN, or is removed when
 // the copy or LIO failed. The result is kept for the page.
 func (b *backups) conclude(ctx context.Context, in copyRestoreRequest, file string, side backupSidecar, err error) {
-	b.wr.mu.Lock()
-	defer b.wr.mu.Unlock()
+	b.wr.lio.Lock()
+	defer b.wr.lio.Unlock()
 	job := b.job
 	b.job = nil
 	if err == nil {

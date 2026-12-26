@@ -80,11 +80,11 @@ func (wr *writer) setCHAP(ctx context.Context, id string, body json.RawMessage) 
 		}
 		params["userid"], params["password"] = in.Username, in.Secret
 	}
-	state, err := wr.state()
+	state, err := wr.lio.State()
 	if err != nil {
 		return nil, err
 	}
-	for _, t := range state.targets {
+	for _, t := range state.Targets {
 		if hostGroupID(t.IQN) != id {
 			continue
 		}
@@ -99,7 +99,7 @@ func (wr *writer) setCHAP(ctx context.Context, id string, body json.RawMessage) 
 
 // findCHAP returns the CHAP setting the panel expects after a change.
 func (wr *writer) findCHAP(iqn string) (any, error) {
-	targets, err := wr.read.lio.Targets()
+	targets, err := wr.lio.Targets()
 	if err != nil {
 		return nil, err
 	}

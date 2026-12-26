@@ -147,8 +147,8 @@ func (b *backups) routes(mux *http.ServeMux) {
 // locked answers a read with the lock of the writer held.
 func (b *backups) locked(read func() (any, error)) http.HandlerFunc {
 	return func(w http.ResponseWriter, req *http.Request) {
-		b.wr.mu.Lock()
-		defer b.wr.mu.Unlock()
+		b.wr.lio.Lock()
+		defer b.wr.lio.Unlock()
 		result, err := read()
 		if err != nil {
 			web.RespondError(w, req, err)
@@ -367,8 +367,8 @@ func (b *backups) cancelTask(_ context.Context, id string, _ json.RawMessage) (a
 
 // record keeps how a run ended. A task deleted or replaced meanwhile keeps nothing.
 func (b *backups) record(id string, run backupRun) {
-	b.wr.mu.Lock()
-	defer b.wr.mu.Unlock()
+	b.wr.lio.Lock()
+	defer b.wr.lio.Unlock()
 	b.job = nil
 	tasks, err := b.loadTasks()
 	if err == nil {
@@ -393,8 +393,8 @@ func (b *backups) record(id string, run backupRun) {
 // A task that cannot start keeps the failure as its last run: it is tried
 // again at the next instant of its schedule only.
 func (b *backups) startDue() error {
-	b.wr.mu.Lock()
-	defer b.wr.mu.Unlock()
+	b.wr.lio.Lock()
+	defer b.wr.lio.Unlock()
 	if b.job != nil {
 		return nil
 	}

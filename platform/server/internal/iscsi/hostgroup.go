@@ -171,11 +171,11 @@ func (wr *writer) createHostGroup(ctx context.Context, _ string, body json.RawMe
 	if err != nil {
 		return nil, err
 	}
-	state, err := wr.state()
+	state, err := wr.lio.State()
 	if err != nil {
 		return nil, err
 	}
-	if err := checkHostGroup(in, state.targets); err != nil {
+	if err := checkHostGroup(in, state.Targets); err != nil {
 		return nil, err
 	}
 	if err := wr.checkInterfaces(in.Interfaces); err != nil {
@@ -185,7 +185,7 @@ func (wr *writer) createHostGroup(ctx context.Context, _ string, body json.RawMe
 	if err != nil {
 		return nil, err
 	}
-	names, err := backstoreNames(in.LunIDs, state.stores)
+	names, err := backstoreNames(in.LunIDs, state.Stores)
 	if err != nil {
 		return nil, err
 	}
@@ -281,11 +281,11 @@ func backstoreNames(ids []string, stores []lio.Backstore) ([]string, error) {
 
 // deleteHostGroup answers DELETE /host-groups/{id}: it removes the target, never a LUN.
 func (wr *writer) deleteHostGroup(ctx context.Context, id string, _ json.RawMessage) (any, error) {
-	state, err := wr.state()
+	state, err := wr.lio.State()
 	if err != nil {
 		return nil, err
 	}
-	for _, t := range state.targets {
+	for _, t := range state.Targets {
 		if hostGroupID(t.IQN) != id {
 			continue
 		}
@@ -302,7 +302,7 @@ func (wr *writer) deleteHostGroup(ctx context.Context, id string, _ json.RawMess
 
 // findHostGroup returns the host group the UI expects after a change.
 func (wr *writer) findHostGroup(iqn string) (any, error) {
-	state, err := wr.state()
+	state, err := wr.lio.State()
 	if err != nil {
 		return nil, err
 	}
@@ -310,7 +310,7 @@ func (wr *writer) findHostGroup(iqn string) (any, error) {
 	if err != nil {
 		return nil, err
 	}
-	for _, t := range state.targets {
+	for _, t := range state.Targets {
 		if t.IQN == iqn {
 			return toHostGroup(t, nics), nil
 		}
@@ -336,11 +336,11 @@ func (wr *writer) updateHostGroup(ctx context.Context, id string, body json.RawM
 	if err != nil {
 		return nil, err
 	}
-	state, err := wr.state()
+	state, err := wr.lio.State()
 	if err != nil {
 		return nil, err
 	}
-	for _, t := range state.targets {
+	for _, t := range state.Targets {
 		if hostGroupID(t.IQN) != id {
 			continue
 		}
@@ -360,7 +360,7 @@ func (wr *writer) updateHostGroup(ctx context.Context, id string, body json.RawM
 
 // hostGroupChanges validates a patch against its target and returns what the
 // helper must change, keyed like the helper expects.
-func (wr *writer) hostGroupChanges(in hostGroupPatch, t lio.Target, state lioState) (map[string]any, error) {
+func (wr *writer) hostGroupChanges(in hostGroupPatch, t lio.Target, state lio.State) (map[string]any, error) {
 	params := map[string]any{"iqn": t.IQN}
 	if in.TargetIQN != nil && *in.TargetIQN != t.IQN {
 		return nil, web.BadRequest("the target IQN of a host group cannot be changed: create a new host group")
@@ -371,12 +371,12 @@ func (wr *writer) hostGroupChanges(in hostGroupPatch, t lio.Target, state lioSta
 		}
 	}
 	if in.Name != nil && *in.Name != t.Alias {
-		if err := checkRename(*in.Name, state.targets); err != nil {
+		if err := checkRename(*in.Name, state.Targets); err != nil {
 			return nil, err
 		}
 		params["alias"] = *in.Name
 	}
-	if err := addMembership(params, in, t, state.stores); err != nil {
+	if err := addMembership(params, in, t, state.Stores); err != nil {
 		return nil, err
 	}
 	return params, nil

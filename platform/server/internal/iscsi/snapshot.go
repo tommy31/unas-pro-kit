@@ -174,7 +174,7 @@ func (wr *writer) snapshotRoutes(mux *http.ServeMux) {
 // taken of images kept in the LUN directory: elsewhere, the copy could land on
 // another volume, or outside what this service may write.
 func (wr *writer) lunInDir(id string) (lio.Backstore, error) {
-	stores, err := wr.read.lio.Backstores()
+	stores, err := wr.lio.Backstores()
 	if err != nil {
 		return lio.Backstore{}, err
 	}
@@ -410,16 +410,16 @@ func (wr *writer) restoreSnapshot(snap string) change {
 // newLUNTargets checks that the name of a restored LUN is free and resolves
 // the host groups that will export it.
 func (wr *writer) newLUNTargets(in restoreRequest) ([]string, error) {
-	state, err := wr.state()
+	state, err := wr.lio.State()
 	if err != nil {
 		return nil, err
 	}
-	for _, b := range state.stores {
+	for _, b := range state.Stores {
 		if b.Name == in.Name {
 			return nil, web.Conflict("a LUN named %q already exists", in.Name)
 		}
 	}
-	return targetIQNs(in.HostGroupIDs, state.targets)
+	return targetIQNs(in.HostGroupIDs, state.Targets)
 }
 
 // revertSnapshot answers POST /ext/luns/{id}/snapshots/{snap}/revert: it gives
@@ -483,7 +483,7 @@ func (wr *writer) keepBeforeRevert(b lio.Backstore, source snapshotImage) (*snap
 // LUN. LIO tells the sessions of a target, not the LUNs they use: a host
 // connected for another LUN of the target is refused too.
 func (wr *writer) checkNoHost(name string) error {
-	targets, err := wr.read.lio.Targets()
+	targets, err := wr.lio.Targets()
 	if err != nil {
 		return err
 	}
@@ -507,7 +507,7 @@ const (
 // leaves, for every LUN, the data it held just before. A LUN whose snapshot
 // fails does not stop the others.
 func (wr *writer) snapshotBeforeStop(_ context.Context, _ string, _ json.RawMessage) (any, error) {
-	stores, err := wr.read.lio.Backstores()
+	stores, err := wr.lio.Backstores()
 	if err != nil {
 		return nil, err
 	}

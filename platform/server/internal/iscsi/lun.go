@@ -111,16 +111,16 @@ func (wr *writer) createLUN(ctx context.Context, _ string, body json.RawMessage)
 	if err != nil {
 		return nil, err
 	}
-	state, err := wr.state()
+	state, err := wr.lio.State()
 	if err != nil {
 		return nil, err
 	}
-	for _, b := range state.stores {
+	for _, b := range state.Stores {
 		if b.Name == in.Name {
 			return nil, web.Conflict("a LUN named %q already exists", in.Name)
 		}
 	}
-	iqns, err := targetIQNs(in.HostGroupIDs, state.targets)
+	iqns, err := targetIQNs(in.HostGroupIDs, state.Targets)
 	if err != nil {
 		return nil, err
 	}
@@ -139,7 +139,7 @@ func (wr *writer) createLUN(ctx context.Context, _ string, body json.RawMessage)
 // discardImage removes the image of a LUN whose creation failed, unless LIO
 // still holds a storage object on it: removing the file would then break LIO.
 func (wr *writer) discardImage(file string) {
-	stores, err := wr.read.lio.Backstores()
+	stores, err := wr.lio.Backstores()
 	if err != nil {
 		slog.Error("image kept: LIO state unreadable", "image", file, "err", err)
 		return
@@ -208,18 +208,18 @@ func targetIQNs(ids []string, targets []lio.Target) ([]string, error) {
 // snapshots of the LUN, its image file and its snapshot schedule. Nothing of a
 // deleted LUN is kept: its snapshots can no longer be restored.
 func (wr *writer) deleteLUN(ctx context.Context, id string, _ json.RawMessage) (any, error) {
-	state, err := wr.state()
+	state, err := wr.lio.State()
 	if err != nil {
 		return nil, err
 	}
-	found := findSerial(state.stores, id)
+	found := findSerial(state.Stores, id)
 	if found == nil {
 		return nil, web.NotFound("LUN")
 	}
 	if filepath.Dir(found.File) != filepath.Clean(wr.lunDir) {
 		return nil, web.Conflict("the image of %q is outside %s: remove this LUN by hand", found.Name, wr.lunDir)
 	}
-	for _, t := range state.targets {
+	for _, t := range state.Targets {
 		if hosts := activeHosts(t); slices.Contains(t.Backstores, found.Name) && len(hosts) > 0 {
 			return nil, web.Conflict("LUN %q is in use by %s: disconnect it first", found.Name, strings.Join(hosts, ", "))
 		}
@@ -244,13 +244,13 @@ func (wr *writer) deleteLUN(ctx context.Context, id string, _ json.RawMessage) (
 
 // findLUN returns the LUN the UI expects after a change.
 func (wr *writer) findLUN(name string) (any, error) {
-	state, err := wr.state()
+	state, err := wr.lio.State()
 	if err != nil {
 		return nil, err
 	}
-	for _, b := range state.stores {
+	for _, b := range state.Stores {
 		if b.Name == name {
-			return toLUN(b, state.targets, wr.read.poolID), nil
+			return toLUN(b, state.Targets, wr.read.poolID), nil
 		}
 	}
 	return nil, fmt.Errorf("LUN %s not found after the change", name)
@@ -273,19 +273,19 @@ func (wr *writer) updateLUN(ctx context.Context, id string, body json.RawMessage
 	if err != nil {
 		return nil, err
 	}
-	state, err := wr.state()
+	state, err := wr.lio.State()
 	if err != nil {
 		return nil, err
 	}
-	b := findSerial(state.stores, id)
+	b := findSerial(state.Stores, id)
 	if b == nil {
 		return nil, web.NotFound("LUN")
 	}
-	if err := checkFixedLUNFields(in, toLUN(*b, state.targets, wr.read.poolID)); err != nil {
+	if err := checkFixedLUNFields(in, toLUN(*b, state.Targets, wr.read.poolID)); err != nil {
 		return nil, err
 	}
 	if in.HostGroupIDs != nil {
-		iqns, err := lunTargets(*in.HostGroupIDs, b.Name, state.targets)
+		iqns, err := lunTargets(*in.HostGroupIDs, b.Name, state.Targets)
 		if err != nil {
 			return nil, err
 		}
