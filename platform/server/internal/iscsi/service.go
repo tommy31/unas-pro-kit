@@ -23,6 +23,7 @@ import (
 	"github.com/tommy31/unas-pro-kit/platform/server/internal/lio"
 	"github.com/tommy31/unas-pro-kit/platform/server/internal/lun"
 	"github.com/tommy31/unas-pro-kit/platform/server/internal/s3"
+	"github.com/tommy31/unas-pro-kit/platform/server/internal/snapshot"
 	"github.com/tommy31/unas-pro-kit/platform/server/internal/space"
 	"github.com/tommy31/unas-pro-kit/platform/server/internal/storage"
 	"github.com/tommy31/unas-pro-kit/platform/server/internal/unifi"
@@ -62,8 +63,11 @@ func newServer(addr string, s service) *http.Server {
 		luns.LUNs, luns.Changes = wr.luns, wr.changes()
 	}
 	luns.ReadRoutes(mux)
-	mux.HandleFunc("GET "+snapshotsRoute, a.getSnapshots)
-	mux.HandleFunc("GET "+usageRoute, slow(a.getSnapshotUsage))
+	snapshots := snapshot.Handler{Snapshots: &snapshot.Service{LIO: groups.Groups.LIO, Extents: a.extents}}
+	if wr != nil {
+		snapshots.Snapshots, snapshots.Changes = wr.snapshots, wr.changes()
+	}
+	snapshots.ReadRoutes(mux)
 	if s.metrics != nil {
 		mux.HandleFunc("GET "+metricsRoute, s.metrics.get)
 	}
@@ -73,6 +77,7 @@ func newServer(addr string, s service) *http.Server {
 	if wr != nil && len(wr.roles) > 0 {
 		groups.WriteRoutes(mux)
 		luns.WriteRoutes(mux)
+		snapshots.WriteRoutes(mux)
 		wr.routes(mux)
 	} else {
 		mux.HandleFunc("PATCH "+hostgroup.CHAPRoute, hostgroup.RefuseSecret)
@@ -148,15 +153,17 @@ func newService(work context.Context, s config.Config) (service, error) {
 		lunDir: s.LunDir, roles: config.Roles(s.WriteRoles), volume: storage.Btrfs{}, notify: silent{},
 		space: &space.Service{Volume: storage.Btrfs{}, Reserve: space.Reserve{WarnPercent: s.SpaceWarn, BlockPercent: s.SpaceBlock}, Notify: silent{}, LunDir: s.LunDir},
 	}
-	wr.luns = &lun.Service{LIO: wr.lio, PoolID: s.PoolID, Dir: s.LunDir, Volume: wr.volume, Snapshots: lunSnapshots{wr}}
+	wr.luns = &lun.Service{LIO: wr.lio, PoolID: s.PoolID, Dir: s.LunDir, Volume: wr.volume}
+	wr.snapshots = &snapshot.Service{LIO: wr.lio, Dir: s.LunDir, Volume: wr.volume, Space: wr.space, LUNs: wr.luns, Notify: silent{}, Now: time.Now, Extents: read.extents}
+	wr.luns.Snapshots = wr.snapshots
 	wr.backups = &backups{wr: wr, sharesDir: s.SharedDrives(), ctx: work, copy: sparseCopy}
 	wr.space.SharesDir = s.SharedDrives()
 	if s.AlarmAgent != "" {
-		alarms, err := unifi.NewNotifier(s.AlarmAgent, s.UnifiCore, s.Addr, filepath.Join(s.LunDir, snapshotDir, unifi.MarkerFile))
+		alarms, err := unifi.NewNotifier(s.AlarmAgent, s.UnifiCore, s.Addr, filepath.Join(s.LunDir, snapshot.Dir, unifi.MarkerFile))
 		if err != nil {
 			return service{}, err
 		}
-		wr.notify, wr.space.Notify, svc.alarms = alarms, alarms, alarms
+		wr.notify, wr.space.Notify, wr.snapshots.Notify, svc.alarms = alarms, alarms, alarms, alarms
 	}
 	svc.wr = wr
 	return svc, nil
@@ -194,9 +201,9 @@ func (s service) start(ctx context.Context, tasks *sync.WaitGroup) {
 	if s.alarms != nil {
 		go s.alarms.Run(ctx)
 	}
-	tasks.Go(func() { afterEach(ctx, scheduleTick, "scheduled snapshots", wr.takeDue) })
+	tasks.Go(func() { afterEach(ctx, snapshot.ScheduleTick, "scheduled snapshots", wr.snapshots.TakeDue) })
 	tasks.Go(func() {
-		afterEach(ctx, scheduleTick, "scheduled backups", wr.backups.startDue)
+		afterEach(ctx, snapshot.ScheduleTick, "scheduled backups", wr.backups.startDue)
 		wr.backups.jobs.Wait()
 	})
 }

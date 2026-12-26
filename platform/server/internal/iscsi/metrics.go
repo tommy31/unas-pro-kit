@@ -13,6 +13,7 @@ import (
 	"time"
 
 	"github.com/tommy31/unas-pro-kit/platform/server/internal/lio"
+	"github.com/tommy31/unas-pro-kit/platform/server/internal/snapshot"
 	"github.com/tommy31/unas-pro-kit/platform/server/internal/storage"
 	"github.com/tommy31/unas-pro-kit/platform/server/internal/throughput"
 	"github.com/tommy31/unas-pro-kit/platform/server/internal/web"
@@ -177,14 +178,14 @@ func (m *metrics) snapshotSpace(ctx context.Context) (map[string]uint64, error) 
 	group := map[string]int{}
 	dirs := []string{}
 	for i, b := range stores {
-		group[snapshotsOf(b)] = i
+		group[snapshot.DirOf(b)] = i
 		if dir := filepath.Dir(b.File); !slices.Contains(dirs, dir) {
 			dirs = append(dirs, dir)
 		}
 	}
 	held := []storage.Holding{}
 	for _, dir := range dirs {
-		files, err := imageFiles(dir)
+		files, err := snapshot.ImageFiles(dir)
 		if err != nil {
 			return nil, err
 		}
@@ -196,7 +197,7 @@ func (m *metrics) snapshotSpace(ctx context.Context) (map[string]uint64, error) 
 			if err != nil {
 				return nil, err
 			}
-			if len(held)+len(found) > maxMeasuredExtents {
+			if len(held)+len(found) > snapshot.MaxMeasuredExtents {
 				return nil, errors.New("the images are in too many extents to be measured")
 			}
 			of, snapshot := group[filepath.Dir(path)]
@@ -215,10 +216,10 @@ func (m *metrics) snapshotSpace(ctx context.Context) (map[string]uint64, error) 
 	return space, nil
 }
 
-// measureSpace measures the snapshot space within usageTimeout and keeps
+// measureSpace measures the snapshot space within snapshot.UsageTimeout and keeps
 // the result, or the reason of the failure next to the last result.
 func (m *metrics) measureSpace(ctx context.Context) error {
-	ctx, cancel := context.WithTimeout(ctx, usageTimeout)
+	ctx, cancel := context.WithTimeout(ctx, snapshot.UsageTimeout)
 	defer cancel()
 	space, err := m.snapshotSpace(ctx)
 	m.mu.Lock()

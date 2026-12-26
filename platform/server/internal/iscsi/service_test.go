@@ -245,3 +245,50 @@ func TestRunWithWritesChecksItsSettings(t *testing.T) {
 		t.Fatal("run did not stop after cancel")
 	}
 }
+
+// TestSchedulesNeedWrites checks that a service that applies no change has no schedule to show.
+func TestSchedulesNeedWrites(t *testing.T) {
+	srv, _ := testServer(t, testkit.FakeLIO(t), oneNIC)
+	if status, _ := do(t, srv, http.MethodGet, web.APIPrefix+"ext/luns/"+testkit.Serial+"/snapshot-schedule", "", testkit.User); status != http.StatusNotImplemented {
+		t.Errorf("got %d, want 501", status)
+	}
+	if status, _ := do(t, srv, http.MethodPost, web.APIPrefix+"ext/luns/"+testkit.Serial+"/snapshots", "", testkit.User); status != http.StatusNotImplemented {
+		t.Errorf("snapshot without writes: got %d, want 501", status)
+	}
+}
+
+// TestScheduledSnapshotsAreTakenByTheLoop checks that the loop of the service
+// follows the schedules, and stops when the service does.
+func TestScheduledSnapshotsAreTakenByTheLoop(t *testing.T) {
+	s := newWriteSetup(t)
+	if status, answer := s.send(t, http.MethodPost, "luns", lunBody, nil); status != http.StatusOK {
+		t.Fatalf("create: %d %s", status, answer)
+	}
+	if status, answer := s.send(t, http.MethodPatch, "ext/luns/serial-db1/snapshot-schedule", `{"enabled":true,"frequency":"hourly","minute":0,"keep":2}`, nil); status != http.StatusOK {
+		t.Fatalf("set: %d %s", status, answer)
+	}
+	s.wr.now = func() time.Time { return testkit.FixedNow().Add(time.Hour) }
+	ctx, cancel := context.WithCancel(context.Background())
+	done := make(chan struct{})
+	go func() {
+		defer close(done)
+		afterEach(ctx, 5*time.Millisecond, "scheduled snapshots", s.wr.snapshots.TakeDue)
+	}()
+	deadline := time.Now().Add(5 * time.Second)
+	for {
+		_, answer := s.send(t, http.MethodGet, "ext/luns/serial-db1/snapshots", "", nil)
+		if strings.Contains(answer, "20261224T130000Z-auto") {
+			break
+		}
+		if time.Now().After(deadline) {
+			t.Fatalf("no scheduled snapshot within 5 s: %s", answer)
+		}
+		time.Sleep(10 * time.Millisecond)
+	}
+	cancel()
+	select {
+	case <-done:
+	case <-time.After(5 * time.Second):
+		t.Fatal("the loop did not stop when cancelled")
+	}
+}

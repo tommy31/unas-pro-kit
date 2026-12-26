@@ -1,6 +1,7 @@
 package testkit
 
 import (
+	"io"
 	"net/http"
 	"net/http/httptest"
 	"strings"
@@ -25,4 +26,29 @@ func Call(t *testing.T, h http.Handler, method, path, body string, headers map[s
 	w := httptest.NewRecorder()
 	h.ServeHTTP(w, req)
 	return w.Code, strings.TrimSpace(w.Body.String())
+}
+
+// OverHTTP serves h on a real connection and returns a handler that relays
+// to it. A route that extends its write deadline needs one: the recorder of
+// Call has no deadline to extend.
+func OverHTTP(t *testing.T, h http.Handler) http.Handler {
+	t.Helper()
+	srv := httptest.NewServer(h)
+	t.Cleanup(srv.Close)
+	return http.HandlerFunc(func(w http.ResponseWriter, req *http.Request) {
+		out, err := http.NewRequestWithContext(req.Context(), req.Method, srv.URL+req.URL.RequestURI(), req.Body)
+		if err != nil {
+			t.Fatal(err)
+		}
+		out.Header = req.Header.Clone()
+		resp, err := http.DefaultClient.Do(out)
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer resp.Body.Close()
+		w.WriteHeader(resp.StatusCode)
+		if _, err := io.Copy(w, resp.Body); err != nil {
+			t.Fatal(err)
+		}
+	})
 }

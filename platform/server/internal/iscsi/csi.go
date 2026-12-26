@@ -290,7 +290,7 @@ func (c csiAPI) deleteVolume(ctx context.Context, req *http.Request, _ json.RawM
 		return nil, web.NotFound("volume")
 	}
 	if store != nil {
-		if err := checkNotHeld(*store); err != nil {
+		if err := c.wr.snapshots.CheckNotHeld(*store); err != nil {
 			return nil, err
 		}
 	}

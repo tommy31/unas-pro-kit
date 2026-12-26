@@ -17,6 +17,7 @@ import (
 	"sync/atomic"
 	"time"
 
+	"github.com/tommy31/unas-pro-kit/platform/server/internal/snapshot"
 	"github.com/tommy31/unas-pro-kit/platform/server/internal/storage"
 	"github.com/tommy31/unas-pro-kit/platform/server/internal/unifi"
 	"github.com/tommy31/unas-pro-kit/platform/server/internal/web"
@@ -69,7 +70,7 @@ type backupTask struct {
 	Share   string `json:"share"`
 	Folder  string `json:"folder"`
 	Enabled bool   `json:"enabled"`
-	schedule
+	snapshot.Schedule
 	Since time.Time  `json:"since"`
 	Last  *backupRun `json:"last,omitempty"`
 }
@@ -160,7 +161,7 @@ func (b *backups) locked(read func() (any, error)) http.HandlerFunc {
 
 // tasksPath returns the file that holds the backup tasks.
 func (b *backups) tasksPath() string {
-	return filepath.Join(b.wr.lunDir, snapshotDir, backupTasksFile)
+	return filepath.Join(b.wr.lunDir, snapshot.Dir, backupTasksFile)
 }
 
 // loadTasks reads the backup tasks, by identifier. Without a file, there is none.
@@ -200,7 +201,7 @@ func (b *backups) saveTasks(tasks map[string]backupTask) error {
 func (b *backups) describe(t backupTask) backupTaskJSON {
 	doc := backupTaskJSON{backupTask: t}
 	if t.Enabled {
-		next := t.next(b.wr.now())
+		next := t.Next(b.wr.now())
 		doc.Next = &next
 	}
 	if job := b.job; job != nil && job.task == t.ID {
@@ -231,13 +232,13 @@ func (b *backups) checkTask(t backupTask) (string, error) {
 	if !backupNamePattern.MatchString(t.Name) {
 		return "", web.BadRequest("name: 1 to 63 letters, digits, spaces, '_', '.' or '-', starting with a letter or digit")
 	}
-	if err := t.schedule.check(); err != nil {
+	if err := t.Schedule.Check(); err != nil {
 		return "", err
 	}
 	if _, err := b.folder(t.Share, t.Folder); err != nil {
 		return "", err
 	}
-	lun, err := b.wr.lunInDir(t.LunID)
+	lun, err := b.wr.snapshots.LUN(t.LunID)
 	return lun.Name, err
 }
 
@@ -410,7 +411,7 @@ func (b *backups) startDue() error {
 	now := b.wr.now()
 	for _, id := range ids {
 		t := tasks[id]
-		slot := t.previous(now)
+		slot := t.Previous(now)
 		if !t.Enabled || !slot.After(t.Since) || (t.Last != nil && !t.Last.Slot.Before(slot)) {
 			continue
 		}

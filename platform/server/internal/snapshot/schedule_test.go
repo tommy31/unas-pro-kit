@@ -1,7 +1,6 @@
-package iscsi
+package snapshot
 
 import (
-	"context"
 	"encoding/json"
 	"errors"
 	"net/http"
@@ -14,7 +13,6 @@ import (
 
 	"github.com/tommy31/unas-pro-kit/platform/server/internal/storage"
 	"github.com/tommy31/unas-pro-kit/platform/server/internal/testkit"
-	"github.com/tommy31/unas-pro-kit/platform/server/internal/web"
 )
 
 const (
@@ -34,7 +32,7 @@ func at(t *testing.T, text string) time.Time {
 
 // scheduleSetup is a service with one LUN, db1, and a clock the test moves.
 type scheduleSetup struct {
-	writeSetup
+	setup
 	clock  *time.Time
 	clones *int
 }
@@ -42,12 +40,12 @@ type scheduleSetup struct {
 // newScheduleSetup starts the service at noon on 24 December 2026.
 func newScheduleSetup(t *testing.T) scheduleSetup {
 	t.Helper()
-	s := scheduleSetup{writeSetup: snapshotSetup(t), clock: new(time.Time), clones: new(int)}
+	s := scheduleSetup{setup: snapshotSetup(t), clock: new(time.Time), clones: new(int)}
 	*s.clock = testkit.FixedNow()
-	s.wr.now = func() time.Time { return *s.clock }
-	vol(s.wr).clone = func(src, dst string) error {
+	s.snapshots.Now = func() time.Time { return *s.clock }
+	s.volume.clone = func(src, dst string) error {
 		*s.clones++
-		return copyStart(src, dst)
+		return testkit.CopyStart(src, dst)
 	}
 	return s
 }
@@ -56,12 +54,12 @@ func newScheduleSetup(t *testing.T) scheduleSetup {
 func (s scheduleSetup) tick(t *testing.T, instant string) []string {
 	t.Helper()
 	*s.clock = at(t, instant)
-	if err := s.wr.takeDue(); err != nil {
+	if err := s.snapshots.TakeDue(); err != nil {
 		t.Fatalf("at %s: %v", instant, err)
 	}
 	_, answer := s.send(t, http.MethodGet, snapshotsPath, "", nil)
 	var list struct {
-		Snapshots []snapshotJSON `json:"snapshots"`
+		Snapshots []Snapshot `json:"snapshots"`
 	}
 	if err := json.Unmarshal([]byte(answer), &list); err != nil {
 		t.Fatalf("list: %v: %s", err, answer)
@@ -77,24 +75,24 @@ func (s scheduleSetup) tick(t *testing.T, instant string) []string {
 func TestScheduleInstants(t *testing.T) {
 	cases := []struct {
 		name           string
-		plan           schedule
+		plan           Schedule
 		now, was, next string
 	}{
-		{"hourly, past the minute", schedule{Frequency: "hourly", Minute: 30}, "12-24 12:45:00", "12-24 12:30:00", "12-24 13:30:00"},
-		{"hourly, before the minute", schedule{Frequency: "hourly", Minute: 30}, "12-24 12:15:00", "12-24 11:30:00", "12-24 12:30:00"},
-		{"hourly, on the minute", schedule{Frequency: "hourly", Minute: 30}, "12-24 12:30:00", "12-24 12:30:00", "12-24 13:30:00"},
-		{"daily, later that day", schedule{Frequency: "daily", Hour: 2}, "12-24 12:00:00", "12-24 02:00:00", "12-25 02:00:00"},
-		{"daily, earlier that day", schedule{Frequency: "daily", Hour: 2}, "12-24 01:59:59", "12-23 02:00:00", "12-24 02:00:00"},
-		{"daily, over a month end", schedule{Frequency: "daily", Hour: 23}, "12-01 00:30:00", "11-30 23:00:00", "12-01 23:00:00"},
-		{"weekly, mid week", schedule{Frequency: "weekly", Weekday: 0, Hour: 3, Minute: 15}, "12-24 12:00:00", "12-20 03:15:00", "12-27 03:15:00"},
-		{"weekly, that day but earlier", schedule{Frequency: "weekly", Weekday: 0, Hour: 3, Minute: 15}, "12-20 03:14:00", "12-13 03:15:00", "12-20 03:15:00"},
+		{"hourly, past the minute", Schedule{Frequency: "hourly", Minute: 30}, "12-24 12:45:00", "12-24 12:30:00", "12-24 13:30:00"},
+		{"hourly, before the minute", Schedule{Frequency: "hourly", Minute: 30}, "12-24 12:15:00", "12-24 11:30:00", "12-24 12:30:00"},
+		{"hourly, on the minute", Schedule{Frequency: "hourly", Minute: 30}, "12-24 12:30:00", "12-24 12:30:00", "12-24 13:30:00"},
+		{"daily, later that day", Schedule{Frequency: "daily", Hour: 2}, "12-24 12:00:00", "12-24 02:00:00", "12-25 02:00:00"},
+		{"daily, earlier that day", Schedule{Frequency: "daily", Hour: 2}, "12-24 01:59:59", "12-23 02:00:00", "12-24 02:00:00"},
+		{"daily, over a month end", Schedule{Frequency: "daily", Hour: 23}, "12-01 00:30:00", "11-30 23:00:00", "12-01 23:00:00"},
+		{"weekly, mid week", Schedule{Frequency: "weekly", Weekday: 0, Hour: 3, Minute: 15}, "12-24 12:00:00", "12-20 03:15:00", "12-27 03:15:00"},
+		{"weekly, that day but earlier", Schedule{Frequency: "weekly", Weekday: 0, Hour: 3, Minute: 15}, "12-20 03:14:00", "12-13 03:15:00", "12-20 03:15:00"},
 	}
 	for _, c := range cases {
 		now := at(t, c.now)
-		if got := c.plan.previous(now); !got.Equal(at(t, c.was)) {
+		if got := c.plan.Previous(now); !got.Equal(at(t, c.was)) {
 			t.Errorf("%s: previous is %s, want %s", c.name, got, c.was)
 		}
-		if got := c.plan.next(now); !got.Equal(at(t, c.next)) {
+		if got := c.plan.Next(now); !got.Equal(at(t, c.next)) {
 			t.Errorf("%s: next is %s, want %s", c.name, got, c.next)
 		}
 	}
@@ -194,14 +192,14 @@ func TestScheduledSnapshotFailureIsShown(t *testing.T) {
 	if status, answer := s.send(t, http.MethodPatch, schedulePath, hourlyBody, nil); status != http.StatusOK {
 		t.Fatalf("set: %d %s", status, answer)
 	}
-	vol(s.wr).free = func(string) (int64, error) { return 1, nil }
+	s.volume.free = func(string) (int64, error) { return 1, nil }
 	if got := s.tick(t, "12-24 13:00:00"); len(got) != 0 {
 		t.Errorf("snapshot taken on a full volume: %v", got)
 	}
 	if _, answer := s.send(t, http.MethodGet, schedulePath, "", nil); !strings.Contains(answer, "free space") {
 		t.Errorf("the failure is not shown: %s", answer)
 	}
-	vol(s.wr).free = storage.FreeBytes
+	s.volume.free = storage.FreeBytes
 	if got := s.tick(t, "12-24 13:30:00"); len(got) != 0 {
 		t.Errorf("a failed instant was tried again: %v", got)
 	}
@@ -227,7 +225,7 @@ func TestMissedInstantsAreCaughtUpOnce(t *testing.T) {
 	if got := s.tick(t, "12-27 09:00:00"); !reflect.DeepEqual(got, []string{"20261227T090000Z-auto"}) {
 		t.Errorf("after three missed days: snapshots are %v, want one", got)
 	}
-	s.wr.attempts = nil
+	s.snapshots.attempts = nil
 	if got := s.tick(t, "12-27 09:05:00"); len(got) != 1 {
 		t.Errorf("after a restart: snapshots are %v, want the same one", got)
 	}
@@ -237,7 +235,7 @@ func TestMissedInstantsAreCaughtUpOnce(t *testing.T) {
 // outlive its LUN, and that a damaged schedule file is reported.
 func TestSchedulesOfDeletedLUNsAreDropped(t *testing.T) {
 	s := newScheduleSetup(t)
-	gone := map[string]plan{"serial-gone": {schedule: schedule{Frequency: "hourly", Keep: 1}}}
+	gone := map[string]plan{"serial-gone": {Schedule: Schedule{Frequency: "hourly", Keep: 1}}}
 	if err := saveSchedules(s.lunDir, gone); err != nil {
 		t.Fatal(err)
 	}
@@ -252,7 +250,7 @@ func TestSchedulesOfDeletedLUNsAreDropped(t *testing.T) {
 		t.Errorf("stored schedules are %v (%v), want the one of db1", plans, err)
 	}
 	testkit.Put(t, schedulesPath(s.lunDir), "{not json")
-	if err := s.wr.takeDue(); err == nil {
+	if err := s.snapshots.TakeDue(); err == nil {
 		t.Error("a damaged schedule file was not reported")
 	}
 	if status, _ := s.send(t, http.MethodGet, schedulePath, "", nil); status != http.StatusInternalServerError {
@@ -260,46 +258,6 @@ func TestSchedulesOfDeletedLUNsAreDropped(t *testing.T) {
 	}
 	if status, _ := s.send(t, http.MethodPatch, schedulePath, hourlyBody, nil); status != http.StatusInternalServerError {
 		t.Errorf("set with a damaged file: got %d, want 500", status)
-	}
-}
-
-// TestRunSchedulesUntilCancelled checks the loop that follows the schedules.
-func TestRunSchedulesUntilCancelled(t *testing.T) {
-	s := newScheduleSetup(t)
-	if status, answer := s.send(t, http.MethodPatch, schedulePath, hourlyBody, nil); status != http.StatusOK {
-		t.Fatalf("set: %d %s", status, answer)
-	}
-	*s.clock = at(t, "12-24 13:00:00")
-	ctx, cancel := context.WithCancel(context.Background())
-	done := make(chan struct{})
-	go func() {
-		defer close(done)
-		afterEach(ctx, 5*time.Millisecond, "scheduled snapshots", s.wr.takeDue)
-	}()
-	deadline := time.Now().Add(5 * time.Second)
-	for {
-		_, answer := s.send(t, http.MethodGet, snapshotsPath, "", nil)
-		if strings.Contains(answer, "20261224T130000Z-auto") {
-			break
-		}
-		if time.Now().After(deadline) {
-			t.Fatalf("no scheduled snapshot within 5 s: %s", answer)
-		}
-		time.Sleep(10 * time.Millisecond)
-	}
-	cancel()
-	select {
-	case <-done:
-	case <-time.After(5 * time.Second):
-		t.Fatal("the loop did not stop when cancelled")
-	}
-}
-
-// TestSchedulesNeedWrites checks that a service that applies no change has no schedule to show.
-func TestSchedulesNeedWrites(t *testing.T) {
-	srv, _ := testServer(t, testkit.FakeLIO(t), oneNIC)
-	if status, _ := do(t, srv, http.MethodGet, web.APIPrefix+"ext/luns/"+testkit.Serial+"/snapshot-schedule", "", testkit.User); status != http.StatusNotImplemented {
-		t.Errorf("got %d, want 501", status)
 	}
 }
 
@@ -319,7 +277,7 @@ func TestDeleteAllSnapshots(t *testing.T) {
 	if got := s.tick(t, "12-24 13:00:00"); len(got) != 2 {
 		t.Fatalf("snapshots are %v, want one by hand and one scheduled", got)
 	}
-	notes := filepath.Join(s.lunDir, snapshotDir, "db1", "notes.txt")
+	notes := filepath.Join(s.lunDir, Dir, "db1", "notes.txt")
 	testkit.Put(t, notes, "kept")
 	for _, refused := range []struct {
 		path    string
@@ -377,7 +335,7 @@ func TestDeletingALUNDeletesItsSnapshots(t *testing.T) {
 	if status, answer := s.send(t, http.MethodDelete, "luns/serial-db1", "", nil); status != http.StatusOK || answer != "{}" {
 		t.Fatalf("delete the LUN: got %d %s, want 200 {}", status, answer)
 	}
-	for _, gone := range []string{filepath.Join(s.lunDir, snapshotDir, "db1"), filepath.Join(s.lunDir, "db1.img")} {
+	for _, gone := range []string{filepath.Join(s.lunDir, Dir, "db1"), filepath.Join(s.lunDir, "db1.img")} {
 		if _, err := os.Stat(gone); !errors.Is(err, os.ErrNotExist) {
 			t.Errorf("%s is still there: %v", gone, err)
 		}
@@ -396,7 +354,7 @@ func TestDeletingALUNKeepsWhatItCannotDelete(t *testing.T) {
 		t.Fatalf("snapshot: %d %s", status, answer)
 	}
 	// A directory that has the name of a snapshot and holds a file cannot be removed as one.
-	testkit.Put(t, filepath.Join(s.lunDir, snapshotDir, "db1", "20260101T000000Z.img", "inside"), "kept")
+	testkit.Put(t, filepath.Join(s.lunDir, Dir, "db1", "20260101T000000Z.img", "inside"), "kept")
 	status, answer := s.send(t, http.MethodDelete, "luns/serial-db1", "", nil)
 	if status != http.StatusInternalServerError {
 		t.Errorf("delete with a snapshot that stays: got %d %s, want 500", status, answer)

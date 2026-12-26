@@ -1,12 +1,10 @@
-package iscsi
+package snapshot
 
 import (
-	"context"
 	"encoding/json"
 	"errors"
 	"fmt"
 	"log/slog"
-	"net/http"
 	"os"
 	"path/filepath"
 	"time"
@@ -18,24 +16,19 @@ import (
 )
 
 const (
-	scheduleRoute = web.APIPrefix + "ext/luns/{id}/snapshot-schedule"
 	// schedulesFile cannot be the name of a LUN, which never starts with a dot.
-	schedulesFile = ".schedules.json"
-	// scheduledSuffix ends the identifier of a snapshot taken by a schedule:
-	// only those are deleted to make room for newer ones.
-	scheduledSuffix  = "-auto"
-	beforeStopSuffix = "-stop"
+	schedulesFile    = ".schedules.json"
 	maxKeptSnapshots = 100
-	// scheduleTick is how often the service looks for a snapshot to take.
-	scheduleTick = 30 * time.Second
+	// ScheduleTick is how often the service looks for a snapshot to take.
+	ScheduleTick = 30 * time.Second
 )
 
 // defaultSchedule is what the panel proposes for a LUN that has no schedule.
-var defaultSchedule = schedule{Frequency: "daily", Hour: 2, Keep: 7}
+var defaultSchedule = Schedule{Frequency: "daily", Hour: 2, Keep: 7}
 
-// schedule says when the snapshots of one LUN are taken, on the clock of the
+// Schedule says when the snapshots of one LUN are taken, on the clock of the
 // NAS, and how many of them are kept.
-type schedule struct {
+type Schedule struct {
 	Frequency string `json:"frequency"` // hourly, daily or weekly
 	Weekday   int    `json:"weekday"`   // 0 is Sunday; weekly only
 	Hour      int    `json:"hour"`      // daily and weekly only
@@ -46,14 +39,14 @@ type schedule struct {
 // plan is the schedule of one LUN as it is stored. Since is when it was set:
 // an instant the schedule names before that asks for no snapshot.
 type plan struct {
-	schedule
+	Schedule
 	Since time.Time `json:"since"`
 }
 
-// scheduleJSON is the schedule of one LUN as the panel reads and writes it.
-type scheduleJSON struct {
+// ScheduleSetting is the schedule of one LUN as the panel reads and writes it.
+type ScheduleSetting struct {
 	Enabled bool `json:"enabled"`
-	schedule
+	Schedule
 	Next      *time.Time `json:"next,omitempty"`
 	LastError string     `json:"lastError"`
 }
@@ -66,7 +59,7 @@ type attempt struct {
 }
 
 // check refuses a schedule the service could not follow.
-func (s schedule) check() error {
+func (s Schedule) Check() error {
 	switch {
 	case s.Frequency != "hourly" && s.Frequency != "daily" && s.Frequency != "weekly":
 		return web.BadRequest("frequency must be hourly, daily or weekly")
@@ -84,7 +77,7 @@ func (s schedule) check() error {
 
 // previous returns the last instant, now included, at which the schedule
 // asked for a snapshot, on the clock of now.
-func (s schedule) previous(now time.Time) time.Time {
+func (s Schedule) Previous(now time.Time) time.Time {
 	year, month, day := now.Date()
 	if s.Frequency == "hourly" {
 		slot := time.Date(year, month, day, now.Hour(), s.Minute, 0, 0, now.Location())
@@ -102,8 +95,8 @@ func (s schedule) previous(now time.Time) time.Time {
 }
 
 // next returns the first instant after now at which the schedule asks for a snapshot.
-func (s schedule) next(now time.Time) time.Time {
-	slot := s.previous(now)
+func (s Schedule) Next(now time.Time) time.Time {
+	slot := s.Previous(now)
 	switch s.Frequency {
 	case "hourly":
 		return slot.Add(time.Hour)
@@ -115,7 +108,7 @@ func (s schedule) next(now time.Time) time.Time {
 
 // schedulesPath returns the file that holds the schedules of the LUNs kept in dir.
 func schedulesPath(dir string) string {
-	return filepath.Join(dir, snapshotDir, schedulesFile)
+	return filepath.Join(dir, Dir, schedulesFile)
 }
 
 // loadSchedules reads the schedules of the LUNs kept in dir, by LUN
@@ -153,67 +146,59 @@ func saveSchedules(dir string, plans map[string]plan) error {
 }
 
 // scheduleAnswer describes the schedule of one LUN for the panel. Without a
-// schedule, it carries the values the panel proposes.
-func (wr *writer) scheduleAnswer(id string, plans map[string]plan) scheduleJSON {
+// Schedule, it carries the values the panel proposes.
+func (s *Service) scheduleAnswer(id string, plans map[string]plan) ScheduleSetting {
 	p, planned := plans[id]
 	if !planned {
-		return scheduleJSON{schedule: defaultSchedule}
+		return ScheduleSetting{Schedule: defaultSchedule}
 	}
-	next := p.next(wr.now())
-	return scheduleJSON{Enabled: true, schedule: p.schedule, Next: &next, LastError: wr.attempts[id].err}
+	next := p.Next(s.Now())
+	return ScheduleSetting{Enabled: true, Schedule: p.Schedule, Next: &next, LastError: s.attempts[id].err}
 }
 
-// getSchedule answers GET /ext/luns/{id}/snapshot-schedule.
-func (wr *writer) getSchedule(w http.ResponseWriter, req *http.Request) {
-	wr.lio.Lock()
-	defer wr.lio.Unlock()
-	b, err := wr.lunInDir(req.PathValue("id"))
+// ScheduleOf returns the schedule of a LUN, or the one the panel proposes.
+func (s *Service) ScheduleOf(id string) (ScheduleSetting, error) {
+	b, err := s.LUN(id)
 	if err != nil {
-		web.RespondError(w, req, err)
-		return
+		return ScheduleSetting{}, err
 	}
-	plans, err := loadSchedules(wr.lunDir)
+	plans, err := loadSchedules(s.Dir)
 	if err != nil {
-		web.RespondError(w, req, err)
-		return
+		return ScheduleSetting{}, err
 	}
-	web.WriteJSON(w, http.StatusOK, wr.scheduleAnswer(b.Serial, plans))
+	return s.scheduleAnswer(b.Serial, plans), nil
 }
 
-// setSchedule answers PATCH /ext/luns/{id}/snapshot-schedule: it sets the
-// schedule of a LUN, or removes it. The snapshots already taken stay.
-func (wr *writer) setSchedule(_ context.Context, id string, body json.RawMessage) (any, error) {
-	in, err := web.DecodeBody[scheduleJSON](body)
-	if err != nil {
-		return nil, err
-	}
-	if _, err := wr.lunInDir(id); err != nil {
-		return nil, err
+// SetSchedule sets the schedule of a LUN, or removes it. The snapshots
+// already taken stay.
+func (s *Service) SetSchedule(id string, in ScheduleSetting) (ScheduleSetting, error) {
+	if _, err := s.LUN(id); err != nil {
+		return ScheduleSetting{}, err
 	}
 	if in.Enabled {
-		if err := in.schedule.check(); err != nil {
-			return nil, err
+		if err := in.Schedule.Check(); err != nil {
+			return ScheduleSetting{}, err
 		}
 	}
-	plans, err := wr.currentPlans()
+	plans, err := s.currentPlans()
 	if err != nil {
-		return nil, err
+		return ScheduleSetting{}, err
 	}
 	delete(plans, id)
 	if in.Enabled {
-		plans[id] = plan{schedule: in.schedule, Since: wr.now()}
+		plans[id] = plan{Schedule: in.Schedule, Since: s.Now()}
 	}
-	if err := saveSchedules(wr.lunDir, plans); err != nil {
-		return nil, err
+	if err := saveSchedules(s.Dir, plans); err != nil {
+		return ScheduleSetting{}, err
 	}
-	delete(wr.attempts, id)
-	return wr.scheduleAnswer(id, plans), nil
+	delete(s.attempts, id)
+	return s.scheduleAnswer(id, plans), nil
 }
 
-// dropSchedule forgets the snapshot schedule of a LUN that is deleted. A LUN
+// DropSchedule forgets the snapshot schedule of a LUN that is deleted. A LUN
 // without a schedule changes nothing.
-func (wr *writer) dropSchedule(id string) error {
-	plans, err := loadSchedules(wr.lunDir)
+func (s *Service) DropSchedule(id string) error {
+	plans, err := loadSchedules(s.Dir)
 	if err != nil {
 		return err
 	}
@@ -221,17 +206,17 @@ func (wr *writer) dropSchedule(id string) error {
 		return nil
 	}
 	delete(plans, id)
-	delete(wr.attempts, id)
-	return saveSchedules(wr.lunDir, plans)
+	delete(s.attempts, id)
+	return saveSchedules(s.Dir, plans)
 }
 
 // currentPlans reads the schedules, without those of LUNs that no longer exist.
-func (wr *writer) currentPlans() (map[string]plan, error) {
-	plans, err := loadSchedules(wr.lunDir)
+func (s *Service) currentPlans() (map[string]plan, error) {
+	plans, err := loadSchedules(s.Dir)
 	if err != nil {
 		return nil, err
 	}
-	stores, err := wr.lio.Backstores()
+	stores, err := s.LIO.Backstores()
 	if err != nil {
 		return nil, err
 	}
@@ -244,39 +229,39 @@ func (wr *writer) currentPlans() (map[string]plan, error) {
 	return current, nil
 }
 
-// takeDue takes the snapshot of every LUN whose schedule named an instant
+// TakeDue takes the snapshot of every LUN whose schedule named an instant
 // since it was set. An instant missed while the service was stopped is caught
 // up once, whatever the number of instants missed.
-func (wr *writer) takeDue() error {
-	wr.lio.Lock()
-	defer wr.lio.Unlock()
-	wr.space.Watch()
-	plans, err := loadSchedules(wr.lunDir)
+func (s *Service) TakeDue() error {
+	s.LIO.Lock()
+	defer s.LIO.Unlock()
+	s.Space.Watch()
+	plans, err := loadSchedules(s.Dir)
 	if err != nil || len(plans) == 0 {
 		return err
 	}
-	stores, err := wr.lio.Backstores()
+	stores, err := s.LIO.Backstores()
 	if err != nil {
 		return err
 	}
-	if wr.attempts == nil {
-		wr.attempts = map[string]attempt{}
+	if s.attempts == nil {
+		s.attempts = map[string]attempt{}
 	}
-	now := wr.now()
+	now := s.Now()
 	for _, b := range stores {
 		p, planned := plans[b.Serial]
-		if !planned || filepath.Dir(b.File) != filepath.Clean(wr.lunDir) {
+		if !planned || filepath.Dir(b.File) != filepath.Clean(s.Dir) {
 			continue
 		}
-		slot := p.previous(now)
-		if !slot.After(p.Since) || wr.attempts[b.Serial].slot.Equal(slot) {
+		slot := p.Previous(now)
+		if !slot.After(p.Since) || s.attempts[b.Serial].slot.Equal(slot) {
 			continue
 		}
-		wr.attempts[b.Serial] = attempt{slot: slot}
-		if err := wr.followPlan(b, p, slot); err != nil {
+		s.attempts[b.Serial] = attempt{slot: slot}
+		if err := s.followPlan(b, p, slot); err != nil {
 			slog.Error("scheduled snapshot failed", "lun", b.Name, "err", err)
-			wr.attempts[b.Serial] = attempt{slot: slot, err: err.Error()}
-			wr.notify.Raise(unifi.SnapshotFailed, fmt.Sprintf("The scheduled snapshot of %s was not taken: %v", b.Name, err))
+			s.attempts[b.Serial] = attempt{slot: slot, err: err.Error()}
+			s.Notify.Raise(unifi.SnapshotFailed, fmt.Sprintf("The scheduled snapshot of %s was not taken: %v", b.Name, err))
 		}
 	}
 	return nil
@@ -285,12 +270,12 @@ func (wr *writer) takeDue() error {
 // followPlan takes the snapshot an instant of the schedule asks for, unless
 // one was taken since, then deletes the scheduled snapshots beyond those to
 // keep. A snapshot taken by hand is never deleted.
-func (wr *writer) followPlan(b lio.Backstore, p plan, slot time.Time) error {
-	all, err := listSnapshots(b)
+func (s *Service) followPlan(b lio.Backstore, p plan, slot time.Time) error {
+	all, err := ListOf(b)
 	if err != nil {
 		return err
 	}
-	scheduled := []snapshotJSON{}
+	scheduled := []Snapshot{}
 	for _, snap := range all {
 		if snap.Scheduled {
 			scheduled = append(scheduled, snap)
@@ -299,14 +284,14 @@ func (wr *writer) followPlan(b lio.Backstore, p plan, slot time.Time) error {
 	if last := len(scheduled) - 1; last >= 0 && !slot.After(scheduled[last].CreatedAt) {
 		return nil
 	}
-	taken, err := wr.snapshot(b, true)
+	taken, err := s.take(b, true)
 	if err != nil {
 		return err
 	}
 	slog.Info("scheduled snapshot taken", "snapshot", taken.ID, "lun", b.Name)
 	scheduled = append(scheduled, taken)
 	for _, old := range scheduled[:max(0, len(scheduled)-p.Keep)] {
-		if err := os.Remove(filepath.Join(snapshotsOf(b), old.ID+".img")); err != nil {
+		if err := os.Remove(filepath.Join(DirOf(b), old.ID+".img")); err != nil {
 			return fmt.Errorf("delete scheduled snapshot %s of %s: %w", old.ID, b.Name, err)
 		}
 		slog.Info("scheduled snapshot deleted by the retention", "snapshot", old.ID, "lun", b.Name, "kept", p.Keep)

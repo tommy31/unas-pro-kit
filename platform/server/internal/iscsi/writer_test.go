@@ -8,10 +8,12 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/tommy31/unas-pro-kit/platform/server/internal/hostgroup"
 	"github.com/tommy31/unas-pro-kit/platform/server/internal/lio"
 	"github.com/tommy31/unas-pro-kit/platform/server/internal/lun"
+	"github.com/tommy31/unas-pro-kit/platform/server/internal/snapshot"
 	"github.com/tommy31/unas-pro-kit/platform/server/internal/space"
 	"github.com/tommy31/unas-pro-kit/platform/server/internal/storage"
 	"github.com/tommy31/unas-pro-kit/platform/server/internal/testkit"
@@ -45,7 +47,13 @@ func newWriteSetup(t *testing.T) writeSetup {
 		volume: newFakeVolume(), notify: silent{},
 	}
 	s.wr.space = &space.Service{Volume: s.wr.volume, Notify: silent{}, LunDir: s.lunDir}
-	s.wr.luns = &lun.Service{LIO: s.wr.lio, PoolID: testkit.Pool, Dir: s.lunDir, Volume: s.wr.volume, Snapshots: lunSnapshots{s.wr}}
+	s.wr.luns = &lun.Service{LIO: s.wr.lio, PoolID: testkit.Pool, Dir: s.lunDir, Volume: s.wr.volume}
+	wr := s.wr
+	s.wr.snapshots = &snapshot.Service{
+		LIO: wr.lio, Dir: s.lunDir, Volume: wr.volume, Space: wr.space, LUNs: wr.luns, Notify: silent{},
+		Now: func() time.Time { return wr.now() }, Extents: read.extents,
+	}
+	s.wr.luns.Snapshots = s.wr.snapshots
 	s.srv = httptest.NewServer(newServer("127.0.0.1:0", serviceOf(read, s.wr)).Handler)
 	t.Cleanup(s.srv.Close)
 	return s
@@ -134,7 +142,7 @@ type fakeVolume struct {
 
 // newFakeVolume returns a volume that accepts every directory.
 func newFakeVolume() *fakeVolume {
-	return &fakeVolume{checkDir: func(string) error { return nil }, clone: copyStart, overwrite: copyOver, free: storage.FreeBytes, capacity: storage.TotalBytes}
+	return &fakeVolume{checkDir: func(string) error { return nil }, clone: testkit.CopyStart, overwrite: testkit.CopyOver, free: storage.FreeBytes, capacity: storage.TotalBytes}
 }
 
 func (v *fakeVolume) Check(dir string) error               { return v.checkDir(dir) }

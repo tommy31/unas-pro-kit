@@ -10,20 +10,23 @@ import (
 	"time"
 
 	"github.com/tommy31/unas-pro-kit/platform/server/internal/lio"
+	"github.com/tommy31/unas-pro-kit/platform/server/internal/snapshot"
 	"github.com/tommy31/unas-pro-kit/platform/server/internal/testkit"
 )
 
 const (
 	csiSnapshot     = "snapshot-0a1b2c3d"
 	csiSnapshotPath = "volumes/" + csiVolume + "/snapshots/" + csiSnapshot
-	csiSnapshotFile = testSnapshot + kubernetesMark + csiSnapshot + ".img"
+	// testSnapshot is the identifier of a snapshot taken at the instant of the tests.
+	testSnapshot    = "20261224T120000Z"
+	csiSnapshotFile = testSnapshot + snapshot.KubernetesMark + csiSnapshot + ".img"
 	csiCopy         = "pvc-copy"
 )
 
 // snapshotFiles lists the snapshot files of a volume.
 func (s csiSetup) snapshotFiles(t *testing.T, volume string) []string {
 	t.Helper()
-	entries, err := os.ReadDir(filepath.Join(s.lunDir, snapshotDir, volume))
+	entries, err := os.ReadDir(filepath.Join(s.lunDir, snapshot.Dir, volume))
 	if err != nil && !os.IsNotExist(err) {
 		t.Fatal(err)
 	}

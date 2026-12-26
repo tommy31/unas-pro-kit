@@ -8,6 +8,7 @@ import (
 
 	"github.com/tommy31/unas-pro-kit/platform/server/internal/lio"
 	"github.com/tommy31/unas-pro-kit/platform/server/internal/lun"
+	"github.com/tommy31/unas-pro-kit/platform/server/internal/snapshot"
 	"github.com/tommy31/unas-pro-kit/platform/server/internal/space"
 	"github.com/tommy31/unas-pro-kit/platform/server/internal/web"
 )
@@ -47,13 +48,14 @@ type writer struct {
 	lunDir string
 	roles  []string
 	volume volume
+	// snapshots takes and restores the snapshots, and follows their schedules.
+	snapshots *snapshot.Service
 	// luns creates, changes and deletes the LUNs.
 	luns *lun.Service
 	// space is the reserve of free space that snapshots and backups respect.
-	space    *space.Service
-	notify   notifier
-	attempts map[string]attempt
-	backups  *backups
+	space   *space.Service
+	notify  notifier
+	backups *backups
 }
 
 // change is one operation of the API: it returns the document to answer.
@@ -62,8 +64,6 @@ type change func(ctx context.Context, id string, body json.RawMessage) (any, err
 // routes registers the changes the service can apply.
 func (wr *writer) routes(mux *http.ServeMux) {
 	space.Handler{Space: wr.space}.Routes(mux)
-	mux.HandleFunc("POST "+beforeStopRoute, wr.handle(wr.snapshotBeforeStop))
-	wr.snapshotRoutes(mux)
 	if wr.backups != nil {
 		wr.backups.routes(mux)
 	}

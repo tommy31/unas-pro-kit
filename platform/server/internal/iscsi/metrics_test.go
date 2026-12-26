@@ -15,6 +15,7 @@ import (
 	"time"
 
 	"github.com/tommy31/unas-pro-kit/platform/server/internal/lio"
+	"github.com/tommy31/unas-pro-kit/platform/server/internal/snapshot"
 	"github.com/tommy31/unas-pro-kit/platform/server/internal/storage"
 	"github.com/tommy31/unas-pro-kit/platform/server/internal/testkit"
 	"github.com/tommy31/unas-pro-kit/platform/server/internal/throughput"
@@ -356,13 +357,13 @@ func TestMetricsSpaceFailures(t *testing.T) {
 		t.Errorf("failed measure: got %+v", got.Space)
 	}
 	s.m.extents = func(context.Context, string) ([]storage.Extent, error) {
-		return make([]storage.Extent, maxMeasuredExtents+1), nil
+		return make([]storage.Extent, snapshot.MaxMeasuredExtents+1), nil
 	}
 	if err := s.m.measureSpace(context.Background()); err == nil || !strings.Contains(err.Error(), "too many extents") {
 		t.Errorf("too many extents: got %v", err)
 	}
 	// A file in place of the snapshot directories cannot be listed.
-	testkit.Put(t, filepath.Join(s.dir, snapshotDir), "x")
+	testkit.Put(t, filepath.Join(s.dir, snapshot.Dir), "x")
 	if err := s.m.measureSpace(context.Background()); err == nil {
 		t.Error("unreadable snapshot directory: no error")
 	}

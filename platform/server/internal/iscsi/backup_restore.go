@@ -15,6 +15,7 @@ import (
 	"time"
 
 	"github.com/tommy31/unas-pro-kit/platform/server/internal/lun"
+	"github.com/tommy31/unas-pro-kit/platform/server/internal/snapshot"
 	"github.com/tommy31/unas-pro-kit/platform/server/internal/web"
 )
 
@@ -88,7 +89,7 @@ func copiesIn(data, dir, lun string) ([]backupCopyJSON, error) {
 		if err != nil {
 			continue // a link named as a copy is not one
 		}
-		taken, err := time.Parse(snapshotLayout, strings.TrimSuffix(e.Name(), ".img"))
+		taken, err := time.Parse(snapshot.Layout, strings.TrimSuffix(e.Name(), ".img"))
 		stat, ok := info.Sys().(*syscall.Stat_t)
 		if err != nil || !ok {
 			continue
@@ -235,14 +236,14 @@ func (b *backups) restoreCopy(_ context.Context, _ string, body json.RawMessage)
 		return nil, err
 	}
 	image, side := source.image, source.side
-	if _, err := b.wr.newLUNTargets(restoreRequest{Name: in.Name, HostGroupIDs: in.HostGroupIDs}); err != nil {
+	if _, err := b.wr.snapshots.NewLUNTargets(snapshot.RestoreRequest{Name: in.Name, HostGroupIDs: in.HostGroupIDs}); err != nil {
 		return nil, err
 	}
 	file := filepath.Join(b.wr.lunDir, in.Name+".img")
 	if _, err := os.Lstat(file); err == nil {
 		return nil, web.Conflict("an image named %s already exists", filepath.Base(file))
 	}
-	if err := b.wr.checkRoom(in.Name, source.usedBytes); err != nil {
+	if err := b.wr.snapshots.CheckRoom(in.Name, source.usedBytes); err != nil {
 		return nil, err
 	}
 	ctx, cancel := context.WithTimeout(b.ctx, backupCopyDeadline)
@@ -292,7 +293,7 @@ func (b *backups) conclude(ctx context.Context, in copyRestoreRequest, file stri
 // attach creates the LUN on the restored image. The name and the host groups
 // are checked again: they may have changed while the image was copied.
 func (b *backups) attach(ctx context.Context, in copyRestoreRequest, file string, side backupSidecar) error {
-	iqns, err := b.wr.newLUNTargets(restoreRequest{Name: in.Name, HostGroupIDs: in.HostGroupIDs})
+	iqns, err := b.wr.snapshots.NewLUNTargets(snapshot.RestoreRequest{Name: in.Name, HostGroupIDs: in.HostGroupIDs})
 	if err != nil {
 		return err
 	}

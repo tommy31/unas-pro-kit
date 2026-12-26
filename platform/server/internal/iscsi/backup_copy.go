@@ -17,6 +17,7 @@ import (
 	"golang.org/x/sys/unix"
 
 	"github.com/tommy31/unas-pro-kit/platform/server/internal/lio"
+	"github.com/tommy31/unas-pro-kit/platform/server/internal/snapshot"
 	"github.com/tommy31/unas-pro-kit/platform/server/internal/unifi"
 	"github.com/tommy31/unas-pro-kit/platform/server/internal/web"
 )
@@ -42,7 +43,7 @@ func (b *backups) start(t backupTask, slot time.Time) error {
 	if b.job != nil {
 		return web.Conflict("another backup is running: wait for it or cancel it")
 	}
-	lun, err := b.wr.lunInDir(t.LunID)
+	lun, err := b.wr.snapshots.LUN(t.LunID)
 	if err != nil {
 		return err
 	}
@@ -54,12 +55,12 @@ func (b *backups) start(t backupTask, slot time.Time) error {
 	if err := b.checkRoomIn(data, lun); err != nil {
 		return err
 	}
-	if err := b.wr.checkRoom(lun.Name, lun.UsedBytes); err != nil {
+	if err := b.wr.snapshots.CheckRoom(lun.Name, lun.UsedBytes); err != nil {
 		return err
 	}
 	place := backupPlace{
 		lun: lun, stamp: b.wr.now().UTC().Truncate(time.Second),
-		frozen: filepath.Join(snapshotsOf(lun), backupCloneID+t.ID+".img"),
+		frozen: filepath.Join(snapshot.DirOf(lun), backupCloneID+t.ID+".img"),
 		dir:    filepath.Join(folder, lun.Name),
 	}
 	if err := b.freeze(place); err != nil {
@@ -109,7 +110,7 @@ func (b *backups) freeze(place backupPlace) error {
 // beyond those to keep, and tells how the run ended. The frozen image is
 // removed whatever happens.
 func (b *backups) finish(ctx context.Context, job *backupJob, t backupTask, place backupPlace, slot time.Time) backupRun {
-	run := backupRun{State: backupSuccessful, Slot: slot, Copy: place.stamp.Format(snapshotLayout) + ".img"}
+	run := backupRun{State: backupSuccessful, Slot: slot, Copy: place.stamp.Format(snapshot.Layout) + ".img"}
 	err := b.deliver(ctx, job, t, place)
 	if err == nil {
 		err = pruneCopies(place.dir, t.Keep)
@@ -139,7 +140,7 @@ func (b *backups) deliver(ctx context.Context, job *backupJob, t backupTask, pla
 	if err != nil {
 		return err
 	}
-	image := filepath.Join(place.dir, place.stamp.Format(snapshotLayout)+".img")
+	image := filepath.Join(place.dir, place.stamp.Format(snapshot.Layout)+".img")
 	partial := image + backupPartialExt
 	err = b.copy(ctx, place.frozen, partial, &job.copied)
 	if err == nil {

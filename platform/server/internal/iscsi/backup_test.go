@@ -18,6 +18,7 @@ import (
 
 	"github.com/tommy31/unas-pro-kit/platform/server/internal/lio"
 	"github.com/tommy31/unas-pro-kit/platform/server/internal/lun"
+	"github.com/tommy31/unas-pro-kit/platform/server/internal/snapshot"
 	"github.com/tommy31/unas-pro-kit/platform/server/internal/space"
 	"github.com/tommy31/unas-pro-kit/platform/server/internal/storage"
 	"github.com/tommy31/unas-pro-kit/platform/server/internal/testkit"
@@ -49,7 +50,13 @@ func newBackupSetup(t *testing.T) backupSetup {
 		volume: newFakeVolume(), notify: silent{},
 	}
 	s.wr.space = &space.Service{Volume: s.wr.volume, Notify: silent{}, LunDir: s.lunDir}
-	s.wr.luns = &lun.Service{LIO: s.wr.lio, PoolID: testkit.Pool, Dir: s.lunDir, Volume: s.wr.volume, Snapshots: lunSnapshots{s.wr}}
+	s.wr.luns = &lun.Service{LIO: s.wr.lio, PoolID: testkit.Pool, Dir: s.lunDir, Volume: s.wr.volume}
+	wr := s.wr
+	s.wr.snapshots = &snapshot.Service{
+		LIO: wr.lio, Dir: s.lunDir, Volume: wr.volume, Space: wr.space, LUNs: wr.luns, Notify: silent{},
+		Now: func() time.Time { return wr.now() }, Extents: read.extents,
+	}
+	s.wr.luns.Snapshots = s.wr.snapshots
 	for _, dir := range []string{filepath.Join(testShare, shareDataDir), ".temp", "homes"} {
 		if err := os.MkdirAll(filepath.Join(s.shares, dir), 0o770); err != nil {
 			t.Fatal(err)
@@ -138,7 +145,7 @@ func (s backupSetup) copies(t *testing.T) []string {
 // frozen returns the files left in the snapshot directory of db1.
 func (s backupSetup) frozen(t *testing.T) []string {
 	t.Helper()
-	entries, err := os.ReadDir(filepath.Join(s.lunDir, snapshotDir, "db1"))
+	entries, err := os.ReadDir(filepath.Join(s.lunDir, snapshot.Dir, "db1"))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -715,7 +722,7 @@ func TestRestoreCopyRefusals(t *testing.T) {
 		t.Errorf("restore on a full volume: got %d %s, want 409", status, answer)
 	}
 	s.b.jobs.Wait()
-	if !reflect.DeepEqual(s.images(t), []string{snapshotDir, "db1.img"}) || s.restoreOf(t) != nil || len(s.lio.Ops) != 1 {
+	if !reflect.DeepEqual(s.images(t), []string{snapshot.Dir, "db1.img"}) || s.restoreOf(t) != nil || len(s.lio.Ops) != 1 {
 		t.Errorf("a refused restore left %v, told %+v, sent %v", s.images(t), s.restoreOf(t), s.lio.Ops)
 	}
 	status, answer := s.send(t, http.MethodGet, backupCopiesPath+"?share="+testShare+"&folder=luns/nightly", "", nil)
@@ -738,7 +745,7 @@ func TestRestoreCopyFailures(t *testing.T) {
 		if got == nil || got.State != state || !strings.Contains(got.Error, says) {
 			t.Errorf("restore %+v, want %s saying %q", got, state, says)
 		}
-		if !reflect.DeepEqual(s.images(t), []string{snapshotDir, "db1.img"}) {
+		if !reflect.DeepEqual(s.images(t), []string{snapshot.Dir, "db1.img"}) {
 			t.Errorf("the restore left %v", s.images(t))
 		}
 	}

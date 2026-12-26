@@ -1,8 +1,7 @@
-package iscsi
+package snapshot
 
 import (
 	"errors"
-	"io"
 	"net/http"
 	"os"
 	"path/filepath"
@@ -24,36 +23,10 @@ const (
 	restoreBody   = `{"name":"db2","hostGroupIds":[]}`
 )
 
-// copyStart stands in for the reflink copy, which needs btrfs: it copies the
-// first block of src, where the tests write, and gives dst the size of src.
-func copyStart(src, dst string) error {
-	in, err := os.Open(src)
-	if err != nil {
-		return err
-	}
-	defer in.Close()
-	info, err := in.Stat()
-	if err != nil {
-		return err
-	}
-	out, err := os.OpenFile(dst, os.O_CREATE|os.O_EXCL|os.O_WRONLY, 0o600)
-	if err != nil {
-		return err
-	}
-	defer out.Close()
-	if _, err := io.CopyN(out, in, 4096); err != nil {
-		return err
-	}
-	if err := out.Truncate(info.Size()); err != nil {
-		return err
-	}
-	return out.Sync()
-}
-
 // snapshotSetup is a service with one LUN, db1, that holds "before".
-func snapshotSetup(t *testing.T) writeSetup {
+func snapshotSetup(t *testing.T) setup {
 	t.Helper()
-	s := newWriteSetup(t)
+	s := newSetup(t)
 	if status, answer := s.send(t, http.MethodPost, "luns", lunBody, nil); status != http.StatusOK {
 		t.Fatalf("create: %d %s", status, answer)
 	}
@@ -128,7 +101,7 @@ func TestSnapshotRefusals(t *testing.T) {
 			t.Errorf("%s: got %d %s, want %d", c.name, status, answer, c.status)
 		}
 	}
-	if !reflect.DeepEqual(s.lio.Ops, []string{"create_lun"}) || !reflect.DeepEqual(s.images(t), []string{snapshotDir, "db1.img"}) {
+	if !reflect.DeepEqual(s.lio.Ops, []string{"create_lun"}) || !reflect.DeepEqual(s.images(t), []string{Dir, "db1.img"}) {
 		t.Errorf("a refused call changed something: %v %v", s.lio.Ops, s.images(t))
 	}
 	if status, answer := s.send(t, http.MethodGet, snapshotsPath, "", nil); strings.Count(answer, `"id"`) != 1 {
@@ -140,24 +113,24 @@ func TestSnapshotRefusals(t *testing.T) {
 // hold a rewrite of the data it shares.
 func TestSnapshotNeedsRoom(t *testing.T) {
 	s := snapshotSetup(t)
-	vol(s.wr).free = func(string) (int64, error) { return 1, nil }
+	s.volume.free = func(string) (int64, error) { return 1, nil }
 	if status, answer := s.send(t, http.MethodPost, snapshotsPath, "", nil); status != http.StatusConflict || !strings.Contains(answer, "free space") {
 		t.Errorf("snapshot on a full volume: got %d %s, want 409", status, answer)
 	}
-	vol(s.wr).free = storage.FreeBytes
+	s.volume.free = storage.FreeBytes
 	if status, answer := s.send(t, http.MethodPost, snapshotsPath, "", nil); status != http.StatusOK {
 		t.Fatalf("snapshot: %d %s", status, answer)
 	}
-	vol(s.wr).free = func(string) (int64, error) { return 1, nil }
+	s.volume.free = func(string) (int64, error) { return 1, nil }
 	status, answer := s.send(t, http.MethodPost, snapshotsPath+"/"+testSnapshot+"/restore", restoreBody, nil)
 	if status != http.StatusConflict || !strings.Contains(answer, "free space") {
 		t.Errorf("restore on a full volume: got %d %s, want 409", status, answer)
 	}
-	vol(s.wr).free = func(string) (int64, error) { return 0, errors.New("volume gone") }
+	s.volume.free = func(string) (int64, error) { return 0, errors.New("volume gone") }
 	if status, _ := s.send(t, http.MethodPost, snapshotsPath+"/"+testSnapshot+"/restore", restoreBody, nil); status != http.StatusInternalServerError {
 		t.Errorf("unreadable free space: got %d, want 500", status)
 	}
-	if !reflect.DeepEqual(s.images(t), []string{snapshotDir, "db1.img"}) {
+	if !reflect.DeepEqual(s.images(t), []string{Dir, "db1.img"}) {
 		t.Errorf("a refused restore left an image: %v", s.images(t))
 	}
 }
@@ -175,14 +148,14 @@ func TestRestoreLeavesNoImageOnFailure(t *testing.T) {
 		t.Errorf("restore refused by LIO: got %d, want 500", status)
 	}
 	s.lio.Fail = ""
-	vol(s.wr).clone = func(string, string) error { return errors.New("not a btrfs volume") }
+	s.volume.clone = func(string, string) error { return errors.New("not a btrfs volume") }
 	if status, _ := s.send(t, http.MethodPost, restore, restoreBody, nil); status != http.StatusInternalServerError {
 		t.Errorf("restore that cannot be copied: got %d, want 500", status)
 	}
 	if status, _ := s.send(t, http.MethodPost, "ext/luns/serial-db1/snapshots", "", nil); status != http.StatusInternalServerError {
 		t.Errorf("snapshot that cannot be copied: got %d, want 500", status)
 	}
-	if !reflect.DeepEqual(s.images(t), []string{snapshotDir, "db1.img"}) {
+	if !reflect.DeepEqual(s.images(t), []string{Dir, "db1.img"}) {
 		t.Errorf("a failed restore left an image: %v", s.images(t))
 	}
 }
@@ -195,56 +168,34 @@ func TestSnapshotsAreListedWithoutWrites(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	dir := filepath.Join(filepath.Dir(image), snapshotDir, "vm1")
+	dir := filepath.Join(filepath.Dir(image), Dir, "vm1")
 	for _, name := range []string{testSnapshot + ".img", "notes.txt", "copy-of-monday.img"} {
 		testkit.Put(t, filepath.Join(dir, name), "data")
 	}
-	srv, _ := testServer(t, root, oneNIC)
+	h := readOnly(t, root, storage.FileExtents)
 	path := web.APIPrefix + "ext/luns/" + testkit.Serial + "/snapshots"
 	want := `{"snapshots":[{"id":"` + testSnapshot + `","createdAt":"2026-12-24T12:00:00Z","sizeBytes":5,"scheduled":false}]}`
-	if status, answer := do(t, srv, http.MethodGet, path, "", testkit.User); status != http.StatusOK || answer != want {
+	if status, answer := testkit.Call(t, h, http.MethodGet, path, "", nil); status != http.StatusOK || answer != want {
 		t.Errorf("list: got %d %s, want 200 %s", status, answer, want)
 	}
-	if status, _ := do(t, srv, http.MethodGet, web.APIPrefix+"ext/luns/nope/snapshots", "", testkit.User); status != http.StatusNotFound {
+	if status, _ := testkit.Call(t, h, http.MethodGet, web.APIPrefix+"ext/luns/nope/snapshots", "", nil); status != http.StatusNotFound {
 		t.Errorf("unknown LUN: got %d, want 404", status)
-	}
-	if status, _ := do(t, srv, http.MethodPost, path, "", testkit.User); status != http.StatusNotImplemented {
-		t.Errorf("snapshot without writes: got %d, want 501", status)
 	}
 	if err := os.Chmod(dir, 0); err != nil {
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { os.Chmod(dir, 0o700) })
-	if status, _ := do(t, srv, http.MethodGet, path, "", testkit.User); os.Geteuid() != 0 && status != http.StatusInternalServerError {
+	if status, _ := testkit.Call(t, h, http.MethodGet, path, "", nil); os.Geteuid() != 0 && status != http.StatusInternalServerError {
 		t.Errorf("unreadable snapshot directory: got %d, want 500", status)
 	}
-}
-
-// copyOver stands in for the reflink over an existing image, which needs
-// btrfs: it copies the first block of src into dst, which must exist.
-func copyOver(src, dst string) error {
-	in, err := os.Open(src)
-	if err != nil {
-		return err
-	}
-	defer in.Close()
-	out, err := os.OpenFile(dst, os.O_WRONLY, 0)
-	if err != nil {
-		return err
-	}
-	defer out.Close()
-	if _, err := io.CopyN(out, in, 4096); err != nil {
-		return err
-	}
-	return out.Sync()
 }
 
 // revertSetup is a service with one LUN, db1, exported by the test host
 // group. A snapshot holds "before", the LUN holds "after!", and one minute
 // has passed since the snapshot.
-func revertSetup(t *testing.T) writeSetup {
+func revertSetup(t *testing.T) setup {
 	t.Helper()
-	s := newWriteSetup(t)
+	s := newSetup(t)
 	body := strings.Replace(lunBody, `"hostGroupIds":[]`, `"hostGroupIds":["`+hostgroup.ID(testkit.Target)+`"]`, 1)
 	if status, answer := s.send(t, http.MethodPost, "luns", body, nil); status != http.StatusOK {
 		t.Fatalf("create: %d %s", status, answer)
@@ -255,7 +206,7 @@ func revertSetup(t *testing.T) writeSetup {
 		t.Fatalf("snapshot: %d %s", status, answer)
 	}
 	testkit.WriteStart(t, image, "after!")
-	s.wr.now = func() time.Time { return testkit.FixedNow().Add(time.Minute) }
+	s.snapshots.Now = func() time.Time { return testkit.FixedNow().Add(time.Minute) }
 	return s
 }
 
@@ -271,7 +222,7 @@ func TestRevertPutsTheLUNBack(t *testing.T) {
 	if got := testkit.ReadStart(t, filepath.Join(s.lunDir, "db1.img"), 6); got != "before" {
 		t.Errorf("LUN holds %q after the revert, want the data of the snapshot", got)
 	}
-	if got := testkit.ReadStart(t, filepath.Join(s.lunDir, snapshotDir, "db1", kept+".img"), 6); got != "after!" {
+	if got := testkit.ReadStart(t, filepath.Join(s.lunDir, Dir, "db1", kept+".img"), 6); got != "after!" {
 		t.Errorf("snapshot kept holds %q, want what the LUN held before the revert", got)
 	}
 	if !reflect.DeepEqual(s.lio.Ops, []string{"create_lun"}) {
@@ -285,13 +236,13 @@ func TestRevertPutsTheLUNBack(t *testing.T) {
 // TestRevertRefusals checks every refused revert, and that it changes nothing.
 func TestRevertRefusals(t *testing.T) {
 	revert := snapshotsPath + "/" + testSnapshot + "/revert"
-	session := func(t *testing.T, s writeSetup) {
+	session := func(t *testing.T, s setup) {
 		testkit.Put(t, filepath.Join(s.lio.Root, "iscsi", testkit.Target, lio.PortalGroup, "acls", testkit.Host, "info"), "InitiatorName: "+testkit.Host)
 	}
 	cases := []struct {
 		name, path string
 		headers    map[string]string
-		arrange    func(t *testing.T, s writeSetup)
+		arrange    func(t *testing.T, s setup)
 		status     int
 		says       string
 	}{
@@ -300,12 +251,12 @@ func TestRevertRefusals(t *testing.T) {
 		{"to an unknown snapshot", snapshotsPath + "/20200101T000000Z/revert", nil, nil, http.StatusNotFound, ""},
 		{"to a bad identifier", snapshotsPath + "/yesterday/revert", nil, nil, http.StatusBadRequest, ""},
 		{"while a host is connected", revert, nil, session, http.StatusConflict, testkit.Host},
-		{"on a full volume", revert, nil, func(_ *testing.T, s writeSetup) {
-			vol(s.wr).free = func(string) (int64, error) { return 1, nil }
+		{"on a full volume", revert, nil, func(_ *testing.T, s setup) {
+			s.volume.free = func(string) (int64, error) { return 1, nil }
 		}, http.StatusConflict, "free space"},
-		{"in the second of a snapshot", revert, nil, func(_ *testing.T, s writeSetup) { s.wr.now = testkit.FixedNow }, http.StatusConflict, "this second"},
-		{"to a snapshot of another size", revert, nil, func(t *testing.T, s writeSetup) {
-			if err := os.Truncate(filepath.Join(s.lunDir, snapshotDir, "db1", testSnapshot+".img"), 4096); err != nil {
+		{"in the second of a snapshot", revert, nil, func(_ *testing.T, s setup) { s.snapshots.Now = testkit.FixedNow }, http.StatusConflict, "this second"},
+		{"to a snapshot of another size", revert, nil, func(t *testing.T, s setup) {
+			if err := os.Truncate(filepath.Join(s.lunDir, Dir, "db1", testSnapshot+".img"), 4096); err != nil {
 				t.Fatal(err)
 			}
 		}, http.StatusConflict, "size"},
@@ -334,7 +285,7 @@ func TestRevertRefusals(t *testing.T) {
 // leaves the LUN as it was.
 func TestRevertThatCannotBeWritten(t *testing.T) {
 	s := revertSetup(t)
-	vol(s.wr).overwrite = func(string, string) error { return errors.New("not a btrfs volume") }
+	s.volume.overwrite = func(string, string) error { return errors.New("not a btrfs volume") }
 	if status, answer := s.send(t, http.MethodPost, snapshotsPath+"/"+testSnapshot+"/revert", "", nil); status != http.StatusInternalServerError {
 		t.Errorf("got %d %s, want 500", status, answer)
 	}
@@ -350,13 +301,13 @@ func TestSnapshotBeforeStop(t *testing.T) {
 	const route = "ext/snapshots/before-stop"
 	for minute := 1; minute <= 4; minute++ {
 		at := testkit.FixedNow().Add(time.Duration(minute) * time.Minute)
-		s.wr.now = func() time.Time { return at }
+		s.snapshots.Now = func() time.Time { return at }
 		status, answer := s.send(t, http.MethodPost, route, "", nil)
 		if status != http.StatusOK || answer != `{"failed":{},"taken":["db1"]}` {
 			t.Fatalf("stop %d: got %d %s, want the LUN taken", minute, status, answer)
 		}
 	}
-	entries, err := os.ReadDir(filepath.Join(s.lunDir, snapshotDir, "db1"))
+	entries, err := os.ReadDir(filepath.Join(s.lunDir, Dir, "db1"))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -374,7 +325,7 @@ func TestSnapshotBeforeStop(t *testing.T) {
 	if status, _ := s.send(t, http.MethodPost, snapshotsPath+"/20261224T120400Z-stop/revert", "", nil); status != http.StatusConflict && status != http.StatusOK {
 		t.Errorf("revert to a snapshot of a stop: got %d, want it found", status)
 	}
-	reserve(s.wr, 9)
+	s.reserve(9)
 	status, answer := s.send(t, http.MethodPost, route, "", nil)
 	if status != http.StatusOK || !strings.Contains(answer, `"failed":{"db1":"not enough free space`) || !strings.Contains(answer, `"taken":[]`) {
 		t.Errorf("stop on a full volume: got %d %s, want the LUN failed and the stop not held up", status, answer)
