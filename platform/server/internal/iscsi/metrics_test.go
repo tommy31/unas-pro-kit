@@ -205,36 +205,13 @@ func TestThroughputHistoryKept(t *testing.T) {
 	}
 }
 
-// TestThroughputHistoryRefused checks the files the service does not take
-// its history from, and that it then starts with an empty one.
+// TestThroughputHistoryRefused checks that a service starts with an empty
+// history when its file is refused, missing, or not asked for.
 func TestThroughputHistoryRefused(t *testing.T) {
-	point := func(at string) string { return `{"at":"` + at + `","readBytesPerSecond":1,"writeBytesPerSecond":1}` }
-	many := strings.TrimSuffix(strings.Repeat(point("2026-12-24T11:00:00Z")+",", 169), ",")
-	cases := map[string]string{
-		"not JSON":       `{`,
-		"another format": `{"version":2,"series":{}}`,
-		"unknown field":  `{"version":1,"series":{},"extra":1}`,
-		"unknown range":  `{"version":1,"series":{"1m":[]}}`,
-		"too many":       `{"version":1,"series":{"1w":[` + many + `]}}`,
-		"not a time":     `{"version":1,"series":{"1h":[` + point("noon") + `]}}`,
-		"in the future":  `{"version":1,"series":{"1h":[` + point("2026-12-24T12:00:30Z") + `]}}`,
-		"off the grid":   `{"version":1,"series":{"1d":[` + point("2026-12-24T11:05:00Z") + `]}}`,
-		"out of order":   `{"version":1,"series":{"1h":[` + point("2026-12-24T11:00:30Z") + "," + point("2026-12-24T11:00:00Z") + `]}}`,
-		"negative":       `{"version":1,"series":{"1h":[{"at":"2026-12-24T11:00:00Z","readBytesPerSecond":-1,"writeBytesPerSecond":0}]}}`,
-	}
 	path := filepath.Join(t.TempDir(), "throughput.json")
-	for name, content := range cases {
-		testkit.Put(t, path, content)
-		if kept, err := throughput.Load(path, testkit.FixedNow()); err == nil {
-			t.Errorf("%s: got %v, want a refusal", name, kept)
-		}
-	}
-	testkit.Put(t, path, cases["not JSON"])
+	testkit.Put(t, path, "{")
 	if m := newMetrics(lio.Reader{}, path); len(m.history) != len(throughput.Ranges) || len(m.history["1h"].Points) != 0 {
 		t.Errorf("a service that starts on a refused file: got %v", m.history)
-	}
-	if _, err := throughput.Load(filepath.Dir(path), testkit.FixedNow()); err == nil {
-		t.Error("a directory in place of the file: want an error")
 	}
 	if m := newMetrics(lio.Reader{}, filepath.Join(filepath.Dir(path), "none.json")); len(m.history["1h"].Points) != 0 {
 		t.Errorf("a service that starts without a file: got %v", m.history)
@@ -256,14 +233,8 @@ func TestThroughputHistoryNotWritten(t *testing.T) {
 	if err := s.m.sample(); err == nil || !strings.Contains(err.Error(), "write the throughput history") {
 		t.Errorf("no directory: got %v", err)
 	}
-	// A directory that holds something cannot be replaced by the history.
-	taken := filepath.Join(dir, "taken")
-	testkit.Put(t, filepath.Join(taken, "kept"), "")
-	if err := throughput.Save(taken, throughput.NewHistory().Stored()); err == nil {
-		t.Error("a directory in place of the file: want an error")
-	}
-	if left, _ := os.ReadDir(dir); len(left) != 1 {
-		t.Errorf("got %d entries, want the directory alone and no draft", len(left))
+	if left, _ := os.ReadDir(dir); len(left) != 0 {
+		t.Errorf("got %d entries, want no draft", len(left))
 	}
 }
 

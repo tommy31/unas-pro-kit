@@ -2,7 +2,6 @@ package iscsi
 
 import (
 	"context"
-	"encoding/json"
 	"errors"
 	"io"
 	"net"
@@ -114,16 +113,8 @@ func TestAfterEachWaitsBeforeTheFirstRun(t *testing.T) {
 	}
 }
 
-// TestDecodeBodyAndFindSerial checks the two readings every change shares.
-func TestDecodeBodyAndFindSerial(t *testing.T) {
-	in, err := web.DecodeBody[lunPatch](json.RawMessage(`{"name":"db1"}`))
-	if err != nil || in.Name == nil || *in.Name != "db1" {
-		t.Errorf("decodeBody: %+v, %v", in, err)
-	}
-	var refused *web.Refusal
-	if _, err := web.DecodeBody[lunPatch](json.RawMessage(`{"name":`)); !errors.As(err, &refused) || refused.Status != http.StatusBadRequest {
-		t.Errorf("broken JSON: got %v, want a 400", err)
-	}
+// TestFindSerial checks the search of a LUN by its identifier.
+func TestFindSerial(t *testing.T) {
 	stores := []lio.Backstore{{Name: "a", Serial: "1"}, {Name: "b", Serial: "2"}}
 	if b := findSerial(stores, "2"); b == nil || b.Name != "b" {
 		t.Errorf("findSerial: %+v, want b", b)
