@@ -9,10 +9,10 @@ import (
 	"os"
 	"path/filepath"
 	"slices"
-	"sort"
 	"sync"
 	"time"
 	"unas-kitd/internal/lio"
+	"unas-kitd/internal/storage"
 	"unas-kitd/internal/web"
 )
 
@@ -85,7 +85,7 @@ type metricsJSON struct {
 // restart; without it the throughput is kept in memory only.
 type metrics struct {
 	lio         lio.Reader
-	extents     func(ctx context.Context, path string) ([]extent, error)
+	extents     func(ctx context.Context, path string) ([]storage.Extent, error)
 	volume      func(dir string) (total, free uint64, err error)
 	now         func() time.Time
 	historyFile string
@@ -113,7 +113,7 @@ func grown(before, after uint64) uint64 {
 // and left aside, and the service starts with an empty one: a week of
 // throughput figures is not worth keeping the iSCSI API down.
 func newMetrics(lio lio.Reader, historyFile string) *metrics {
-	m := &metrics{lio: lio, extents: fileExtents, volume: volumeSpace, now: time.Now, historyFile: historyFile, history: newHistory()}
+	m := &metrics{lio: lio, extents: storage.FileExtents, volume: storage.VolumeSpace, now: time.Now, historyFile: historyFile, history: newHistory()}
 	if historyFile == "" {
 		return m
 	}
@@ -173,25 +173,6 @@ func (m *metrics) sample() error {
 	return m.save()
 }
 
-// measureGroups returns, for each group of files, the size of the extents
-// that only files of that group hold: what deleting the group would free.
-// The snapshot field of a holding is the group of its file, or -1.
-func measureGroups(held []holding, groups int) []uint64 {
-	sort.Slice(held, func(i, j int) bool { return held[i].start < held[j].start })
-	own := make([]uint64, groups)
-	for i := 0; i < len(held); {
-		first := held[i]
-		alone := first.snapshot >= 0
-		for i++; i < len(held) && held[i].start == first.start; i++ {
-			alone = alone && held[i].snapshot == first.snapshot
-		}
-		if alone {
-			own[first.snapshot] += first.size
-		}
-	}
-	return own
-}
-
 // snapshotSpace measures what the snapshots of each LUN take, by LUN serial.
 // Every image and every snapshot next to the LUNs is read once.
 func (m *metrics) snapshotSpace(ctx context.Context) (map[string]uint64, error) {
@@ -207,7 +188,7 @@ func (m *metrics) snapshotSpace(ctx context.Context) (map[string]uint64, error) 
 			dirs = append(dirs, dir)
 		}
 	}
-	held := []holding{}
+	held := []storage.Holding{}
 	for _, dir := range dirs {
 		files, err := imageFiles(dir)
 		if err != nil {
@@ -229,12 +210,12 @@ func (m *metrics) snapshotSpace(ctx context.Context) (map[string]uint64, error) 
 				of = -1
 			}
 			for _, e := range found {
-				held = append(held, holding{start: e.start, size: e.size, snapshot: of})
+				held = append(held, storage.Holding{Start: e.Start, Size: e.Size, Snapshot: of})
 			}
 		}
 	}
 	space := map[string]uint64{}
-	for i, bytes := range measureGroups(held, len(stores)) {
+	for i, bytes := range storage.MeasureGroups(held, len(stores)) {
 		space[stores[i].Serial] = bytes
 	}
 	return space, nil

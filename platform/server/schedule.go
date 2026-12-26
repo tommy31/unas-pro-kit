@@ -11,6 +11,7 @@ import (
 	"path/filepath"
 	"time"
 	"unas-kitd/internal/lio"
+	"unas-kitd/internal/storage"
 	"unas-kitd/internal/web"
 )
 
@@ -143,7 +144,7 @@ func saveSchedules(dir string, plans map[string]plan) error {
 	if err != nil {
 		return fmt.Errorf("encode the snapshot schedules: %w", err)
 	}
-	if err := replaceFile(path, raw); err != nil {
+	if err := storage.ReplaceFile(path, raw); err != nil {
 		return fmt.Errorf("write the snapshot schedules: %w", err)
 	}
 	return nil

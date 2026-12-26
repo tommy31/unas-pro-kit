@@ -21,6 +21,7 @@ import (
 	"syscall"
 	"time"
 	"unas-kitd/internal/lio"
+	"unas-kitd/internal/storage"
 	"unas-kitd/internal/web"
 )
 
@@ -70,7 +71,7 @@ func run(ctx context.Context, s settings) error {
 	if err := s.validate(); err != nil {
 		return err
 	}
-	read := api{lio: lio.Reader{Root: s.configfs}, poolID: s.poolID, nics: systemNICs, extents: fileExtents, readRoles: roleList(s.readRoles)}
+	read := api{lio: lio.Reader{Root: s.configfs}, poolID: s.poolID, nics: systemNICs, extents: storage.FileExtents, readRoles: roleList(s.readRoles)}
 	read.s3 = s3Config{settings: s.s3Settings, dir: s.s3Dir}
 	read.metrics = newMetrics(read.lio, s.throughput)
 	if s.kitDir != "" {
@@ -81,8 +82,8 @@ func run(ctx context.Context, s settings) error {
 	if s.writeRoles != "" || s.csiAddr != "" {
 		wr = &writer{
 			read: read, lio: lio.Helper{Python: pythonPath, Script: s.helper}, now: time.Now,
-			lunDir: s.lunDir, roles: roleList(s.writeRoles), checkDir: checkLUNDir, clone: reflinkCopy, overwrite: reflinkOver, free: freeBytes,
-			capacity: totalBytes, reserve: spaceReserve{warnPercent: s.spaceWarn, blockPercent: s.spaceBlock},
+			lunDir: s.lunDir, roles: roleList(s.writeRoles), checkDir: storage.CheckLUNDir, clone: storage.ReflinkCopy, overwrite: storage.ReflinkOver, free: storage.FreeBytes,
+			capacity: storage.TotalBytes, reserve: spaceReserve{warnPercent: s.spaceWarn, blockPercent: s.spaceBlock},
 		}
 	}
 	work, stopWork := context.WithCancel(ctx)

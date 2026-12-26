@@ -1,4 +1,7 @@
-package main
+// Package storage is what unas-kitd asks of the btrfs volume of the NAS:
+// image files, copies that share their data, free space, the extents a file
+// holds, and files replaced in one step.
+package storage
 
 import (
 	"errors"
@@ -16,8 +19,8 @@ const (
 	fsNoCOW       = 0x00800000 // FS_NOCOW_FL
 )
 
-// createImage creates a new image file: sparse for thin, fully allocated for thick.
-func createImage(path string, size int64, thick bool) error {
+// CreateImage creates a new image file: sparse for thin, fully allocated for thick.
+func CreateImage(path string, size int64, thick bool) error {
 	f, err := os.OpenFile(path, os.O_CREATE|os.O_EXCL|os.O_WRONLY, 0o600)
 	if errors.Is(err, os.ErrExist) {
 		return web.Conflict("an image named %s already exists", filepath.Base(path))
@@ -40,16 +43,16 @@ func createImage(path string, size int64, thick bool) error {
 	return nil
 }
 
-// freeBytes returns the space an unprivileged write can still use in dir.
-func freeBytes(dir string) (int64, error) {
-	_, free, err := volumeSpace(dir)
+// FreeBytes returns the space an unprivileged write can still use in dir.
+func FreeBytes(dir string) (int64, error) {
+	_, free, err := VolumeSpace(dir)
 	return int64(free), err
 }
 
-// checkLUNDir verifies that dir is a mounted volume whose new files skip
+// CheckLUNDir verifies that dir is a mounted volume whose new files skip
 // copy-on-write: an image written elsewhere would fill the system disk, and
 // copy-on-write fragments a LUN on btrfs.
-func checkLUNDir(dir string) error {
+func CheckLUNDir(dir string) error {
 	var here, parent syscall.Stat_t
 	if err := syscall.Stat(dir, &here); err != nil {
 		return fmt.Errorf("LUN directory %s: %w", dir, err)
@@ -77,10 +80,10 @@ func checkLUNDir(dir string) error {
 
 const ficlone = 0x40049409 // FICLONE on Linux
 
-// reflinkCopy creates dst as a copy of src that shares its data on disk: it
+// ReflinkCopy creates dst as a copy of src that shares its data on disk: it
 // takes no space and no time, whatever the size. Both files must be on the
 // same btrfs volume. The pending writes of src are on disk before it returns.
-func reflinkCopy(src, dst string) error {
+func ReflinkCopy(src, dst string) error {
 	in, err := os.Open(src)
 	if err != nil {
 		return fmt.Errorf("open %s: %w", src, err)
@@ -104,10 +107,10 @@ func reflinkCopy(src, dst string) error {
 	return err
 }
 
-// reflinkOver gives the existing file dst the data of src, which it then
+// ReflinkOver gives the existing file dst the data of src, which it then
 // shares on disk. Both files must be on the same btrfs volume. Either dst
 // holds all the data of src, or it is left as it was.
-func reflinkOver(src, dst string) error {
+func ReflinkOver(src, dst string) error {
 	in, err := os.Open(src)
 	if err != nil {
 		return fmt.Errorf("open %s: %w", src, err)
@@ -124,8 +127,8 @@ func reflinkOver(src, dst string) error {
 	return out.Sync()
 }
 
-// volumeSpace returns the size and the free space of the volume that holds dir.
-func volumeSpace(dir string) (total, free uint64, err error) {
+// VolumeSpace returns the size and the free space of the volume that holds dir.
+func VolumeSpace(dir string) (total, free uint64, err error) {
 	var volume syscall.Statfs_t
 	if err := syscall.Statfs(dir, &volume); err != nil {
 		return 0, 0, fmt.Errorf("space of %s: %w", dir, err)
@@ -133,16 +136,16 @@ func volumeSpace(dir string) (total, free uint64, err error) {
 	return volume.Blocks * uint64(volume.Bsize), volume.Bavail * uint64(volume.Bsize), nil
 }
 
-// totalBytes returns the size of the volume that holds dir.
-func totalBytes(dir string) (int64, error) {
-	total, _, err := volumeSpace(dir)
+// TotalBytes returns the size of the volume that holds dir.
+func TotalBytes(dir string) (int64, error) {
+	total, _, err := VolumeSpace(dir)
 	return int64(total), err
 }
 
-// replaceFile gives path the content data in one step, readable by the
+// ReplaceFile gives path the content data in one step, readable by the
 // service only: a crash or a power cut leaves the old file or the new one,
 // never half of one, and never an empty one.
-func replaceFile(path string, data []byte) error {
+func ReplaceFile(path string, data []byte) error {
 	dir := filepath.Dir(path)
 	draft, err := os.CreateTemp(dir, filepath.Base(path)+".*")
 	if err != nil {

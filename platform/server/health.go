@@ -14,6 +14,7 @@ import (
 	"slices"
 	"strings"
 	"time"
+	"unas-kitd/internal/storage"
 	"unas-kitd/internal/web"
 )
 
@@ -273,7 +274,7 @@ func (h *health) noteChanges() {
 	}
 	raw, err := json.Marshal(now)
 	if err == nil {
-		err = replaceFile(h.paths.seen, raw)
+		err = storage.ReplaceFile(h.paths.seen, raw)
 	}
 	if err != nil {
 		h.changed = append(h.changed, "the versions are not kept: "+err.Error())

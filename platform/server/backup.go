@@ -16,6 +16,7 @@ import (
 	"sync"
 	"sync/atomic"
 	"time"
+	"unas-kitd/internal/storage"
 	"unas-kitd/internal/web"
 )
 
@@ -187,7 +188,7 @@ func (b *backups) saveTasks(tasks map[string]backupTask) error {
 	if err != nil {
 		return fmt.Errorf("encode the backup tasks: %w", err)
 	}
-	if err := replaceFile(path, raw); err != nil {
+	if err := storage.ReplaceFile(path, raw); err != nil {
 		return fmt.Errorf("write the backup tasks: %w", err)
 	}
 	return nil

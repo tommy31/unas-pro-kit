@@ -7,6 +7,7 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+	"unas-kitd/internal/storage"
 	"unas-kitd/internal/testkit"
 )
 
@@ -62,11 +63,11 @@ func TestSpaceThatCannotBeRead(t *testing.T) {
 	if status, _ := s.send(t, http.MethodGet, "ext/space", "", nil); status != http.StatusInternalServerError {
 		t.Errorf("unreadable shared drives: got %d, want 500", status)
 	}
-	s.wr.capacity, s.wr.free = totalBytes, gone
+	s.wr.capacity, s.wr.free = storage.TotalBytes, gone
 	if status, _ := s.send(t, http.MethodGet, "ext/space", "", nil); status != http.StatusInternalServerError {
 		t.Errorf("unreadable free space: got %d, want 500", status)
 	}
-	if _, err := totalBytes(filepath.Join(t.TempDir(), "missing")); err == nil {
+	if _, err := storage.TotalBytes(filepath.Join(t.TempDir(), "missing")); err == nil {
 		t.Error("the size of the volume of a missing directory was read")
 	}
 }

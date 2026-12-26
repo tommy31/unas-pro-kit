@@ -14,6 +14,7 @@ import (
 	"strings"
 	"time"
 	"unas-kitd/internal/lio"
+	"unas-kitd/internal/storage"
 	"unas-kitd/internal/web"
 )
 
@@ -291,14 +292,14 @@ func (c csiAPI) createStore(ctx context.Context, name string, in volumeRequest) 
 
 // blankImage creates the empty image of a new volume, if the pool has room.
 func blankImage(file string, in volumeRequest) error {
-	free, err := freeBytes(filepath.Dir(file))
+	free, err := storage.FreeBytes(filepath.Dir(file))
 	if err != nil {
 		return err
 	}
 	if in.SizeBytes > free {
 		return web.BadRequest("not enough free space: %d bytes asked, %d free", in.SizeBytes, free)
 	}
-	return createImage(file, in.SizeBytes, in.Thick)
+	return storage.CreateImage(file, in.SizeBytes, in.Thick)
 }
 
 // deleteVolume answers DELETE /volumes/{name}: the target, then the storage

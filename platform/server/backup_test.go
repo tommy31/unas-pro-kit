@@ -16,6 +16,7 @@ import (
 	"testing"
 	"time"
 	"unas-kitd/internal/lio"
+	"unas-kitd/internal/storage"
 	"unas-kitd/internal/testkit"
 )
 
@@ -39,10 +40,10 @@ func newBackupSetup(t *testing.T) backupSetup {
 	root := testkit.FakeLIO(t)
 	s := backupSetup{shares: t.TempDir()}
 	s.writeSetup = writeSetup{lio: &fakeChanger{t: t, root: root}, lunDir: t.TempDir(), journal: testkit.CaptureJournal(t)}
-	read := api{readRoles: []string{"owner"}, lio: lio.Reader{Root: root}, poolID: testkit.Pool, nics: oneNIC, extents: fileExtents}
+	read := api{readRoles: []string{"owner"}, lio: lio.Reader{Root: root}, poolID: testkit.Pool, nics: oneNIC, extents: storage.FileExtents}
 	s.wr = &writer{
 		read: read, lio: s.lio, now: testkit.FixedNow, lunDir: s.lunDir, roles: []string{"owner"},
-		checkDir: func(string) error { return nil }, clone: copyStart, overwrite: copyOver, free: freeBytes, capacity: totalBytes,
+		checkDir: func(string) error { return nil }, clone: copyStart, overwrite: copyOver, free: storage.FreeBytes, capacity: storage.TotalBytes,
 	}
 	for _, dir := range []string{filepath.Join(testShare, shareDataDir), ".temp", "homes"} {
 		if err := os.MkdirAll(filepath.Join(s.shares, dir), 0o770); err != nil {
@@ -357,7 +358,7 @@ func TestBackupSchedule(t *testing.T) {
 	if last := s.tasks(t)[0].Last; last == nil || last.State != backupFailed || !strings.Contains(last.Error, "free space") {
 		t.Errorf("last run %+v, want the refusal kept", last)
 	}
-	s.wr.free = freeBytes
+	s.wr.free = storage.FreeBytes
 	due(2, "the failed instant again")
 	at(26, 12, 31)
 	due(2, "the day after: the two last copies are kept")

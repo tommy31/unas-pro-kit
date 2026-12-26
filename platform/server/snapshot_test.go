@@ -11,6 +11,7 @@ import (
 	"testing"
 	"time"
 	"unas-kitd/internal/lio"
+	"unas-kitd/internal/storage"
 	"unas-kitd/internal/testkit"
 	"unas-kitd/internal/web"
 )
@@ -141,7 +142,7 @@ func TestSnapshotNeedsRoom(t *testing.T) {
 	if status, answer := s.send(t, http.MethodPost, snapshotsPath, "", nil); status != http.StatusConflict || !strings.Contains(answer, "free space") {
 		t.Errorf("snapshot on a full volume: got %d %s, want 409", status, answer)
 	}
-	s.wr.free = freeBytes
+	s.wr.free = storage.FreeBytes
 	if status, answer := s.send(t, http.MethodPost, snapshotsPath, "", nil); status != http.StatusOK {
 		t.Fatalf("snapshot: %d %s", status, answer)
 	}
