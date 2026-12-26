@@ -52,6 +52,7 @@ var errBroken = errors.New("the kit is broken")
 
 // run does what the flags ask: one of the checks, or the service until SIGINT or SIGTERM.
 func run(cfg config.Config, m mode) error {
+	cfg.Version = version
 	switch {
 	case m.version:
 		fmt.Println(version)

@@ -15,6 +15,7 @@ import (
 	"github.com/tommy31/unas-pro-kit/platform/server/internal/health"
 	"github.com/tommy31/unas-pro-kit/platform/server/internal/lio"
 	"github.com/tommy31/unas-pro-kit/platform/server/internal/periodic"
+	"github.com/tommy31/unas-pro-kit/platform/server/internal/release"
 	"github.com/tommy31/unas-pro-kit/platform/server/internal/storage"
 	"github.com/tommy31/unas-pro-kit/platform/server/internal/testkit"
 	"github.com/tommy31/unas-pro-kit/platform/server/internal/unifi"
@@ -116,6 +117,15 @@ func TestServiceServesWhatTheOtherPackagesAnswer(t *testing.T) {
 	if status, got := do(t, readOnly, http.MethodGet, web.DrivePrefix+"ext/s3/status", "", testkit.User); status != http.StatusNotImplemented {
 		t.Errorf("S3 page of a read-only service: got %d %s, want 501", status, got)
 	}
+	if status, got := do(t, srv, http.MethodGet, release.Route, "", testkit.User); status != http.StatusNotImplemented {
+		t.Errorf("release of a service that asks for none: got %d %s, want 501", status, got)
+	}
+	svc.releases = release.New("v0.3.0", "https://example.com/latest")
+	versioned := httptest.NewServer(svc.handler())
+	defer versioned.Close()
+	if status, got := do(t, versioned, http.MethodGet, release.Route, "", testkit.User); status != http.StatusOK || !strings.Contains(got, `"installed":"v0.3.0"`) {
+		t.Errorf("release: got %d %s, want the installed release", status, got)
+	}
 	req, _ := http.NewRequest(http.MethodPost, srv.URL+unifi.NotifyPath, strings.NewReader("{}"))
 	req.Header.Set(unifi.TokenHeader, "wrong")
 	resp, err := http.DefaultClient.Do(req)
@@ -173,6 +183,7 @@ func TestRunRejectsBadSettings(t *testing.T) {
 	testkit.Put(t, file, "x")
 	cases := map[string]func(s *config.Config){
 		"not loopback":            func(s *config.Config) { s.Addr = "0.0.0.0:16090" },
+		"releases not over HTTPS": func(s *config.Config) { s.Releases = "http://example.com/latest" },
 		"no reader role":          func(s *config.Config) { s.ReadRoles = "" },
 		"writer that cannot read": func(s *config.Config) { s.WriteRoles = "admin" },
 		"pool id not a UUID":      func(s *config.Config) { s.PoolID = "../etc" },

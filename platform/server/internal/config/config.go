@@ -43,6 +43,10 @@ type Config struct {
 	AlarmAgent string
 	UnifiCore  string
 	KitDir     string
+	Releases   string
+	// Version is the release the binary was built from. The command sets
+	// it: it is not an option.
+	Version string
 }
 
 // Register declares the options of the service on flags, with their defaults
@@ -68,6 +72,7 @@ func Register(flags *flag.FlagSet) *Config {
 	flags.StringVar(&c.AlarmAgent, "alarm-manager", "http://127.0.0.1:11010", "internal API of the Alarm Manager of UniFi OS, told when a backup or a snapshot fails or the volume fills up; empty tells nothing")
 	flags.StringVar(&c.UnifiCore, "unifi-core", "http://127.0.0.1:11081", "internal API of UniFi OS that sends the push of an alarm")
 	flags.StringVar(&c.KitDir, "kit-dir", "/persistent/unas-kit", "directory of the kit on the NAS, whose modules, saved targets and versions the health check reads; empty skips the check")
+	flags.StringVar(&c.Releases, "releases-url", "https://api.github.com/repos/tommy31/unas-pro-kit/releases/latest", "HTTPS address that describes the latest release of the kit, asked a few times a day to tell when an update exists; empty asks nothing")
 	return c
 }
 
@@ -100,6 +105,9 @@ func (c Config) Validate() error {
 	}
 	if c.SpaceBlock < 0 || c.SpaceWarn > 90 || c.SpaceBlock > c.SpaceWarn {
 		return fmt.Errorf("-space-block-percent %d and -space-warn-percent %d: want 0 <= block <= warn <= 90", c.SpaceBlock, c.SpaceWarn)
+	}
+	if c.Releases != "" && !strings.HasPrefix(c.Releases, "https://") {
+		return fmt.Errorf("-releases-url %q is not an HTTPS address", c.Releases)
 	}
 	if !poolIDPattern.MatchString(c.PoolID) {
 		return fmt.Errorf("-pool-id %q is not a UUID", c.PoolID)

@@ -120,6 +120,7 @@ API, under `/proxy/drive/api/v2/iscsi/`. Every call needs the UniFi OS session; 
 | `ext/snapshots/before-stop` | `POST` | none; takes the snapshot "Before a Stop of the NAS" of every LUN and answers `{"taken", "failed"}`. `unas-kit-stop-snapshot.service` calls it when the NAS stops |
 | `ext/health` | `GET` | `{"state", "checks"}`: what an update of UniFi OS or of Drive broke, one `{id, state, detail, remedy}` per check (see [Health check](../../docs/installation.md#health-check)) |
 | `ext/space` | `GET` | `{"luns", "sharedDrives"}`: for each volume `freeBytes`, `totalBytes`, `warnPercent`, `blockPercent` and `state` (`ok`, `low` or `blocked`) |
+| `ext/kit/version` | `GET` | `{"installed", "latest", "url", "publishedAt", "checkedAt", "updateAvailable", "error"}`: the release of the kit that runs, and the latest one published. The service asks GitHub for it every 6 hours, with the name of the kit as its only identity; `-releases-url ""` asks nothing and the route answers 501 |
 | `ext/luns/{id}/snapshot-schedule` | `GET`, `PATCH` | `{"enabled", "frequency", "weekday", "hour", "minute", "keep"}` |
 | `ext/luns/{id}/snapshot-usage` | `GET` | |
 | `ext/backup-destinations` | `GET` | the Drive shared drives a backup task can copy to |
