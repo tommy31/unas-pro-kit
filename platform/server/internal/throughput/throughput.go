@@ -1,4 +1,6 @@
-package main
+// Package throughput keeps the iSCSI throughput of the last week, as
+// series of points of several precisions, across a restart of the service.
+package throughput
 
 import (
 	"bytes"
@@ -18,30 +20,30 @@ const historyVersion = 1
 // throughputRange is one view of the throughput: its name in the API, the
 // time one point covers, and the number of points it keeps.
 type throughputRange struct {
-	name   string
-	bucket time.Duration
-	points int
+	Name   string
+	Bucket time.Duration
+	Points int
 }
 
-// throughputRanges are the views the dashboard of Drive offers: the last
+// Ranges are the views the dashboard of Drive offers: the last
 // hour, the last day and the last week. The first one is the default.
-var throughputRanges = []throughputRange{
-	{name: "1h", bucket: 30 * time.Second, points: 120},
-	{name: "1d", bucket: 10 * time.Minute, points: 144},
-	{name: "1w", bucket: time.Hour, points: 168},
+var Ranges = []throughputRange{
+	{Name: "1h", Bucket: 30 * time.Second, Points: 120},
+	{Name: "1d", Bucket: 10 * time.Minute, Points: 144},
+	{Name: "1w", Bucket: time.Hour, Points: 168},
 }
 
 // saveRange names the view whose points decide when the history is written:
 // once for each of its points, so once every ten minutes.
 const saveRange = "1d"
 
-// rangeNamed returns the view of that name. An empty name is the default.
-func rangeNamed(name string) (throughputRange, error) {
+// RangeNamed returns the view of that name. An empty name is the default.
+func RangeNamed(name string) (throughputRange, error) {
 	if name == "" {
-		return throughputRanges[0], nil
+		return Ranges[0], nil
 	}
-	for _, span := range throughputRanges {
-		if span.name == name {
+	for _, span := range Ranges {
+		if span.Name == name {
 			return span, nil
 		}
 	}
@@ -52,7 +54,7 @@ func rangeNamed(name string) (throughputRange, error) {
 // and the sums of the samples of the point in progress.
 type series struct {
 	span    throughputRange
-	points  []throughputPointJSON
+	Points  []Point
 	start   time.Time
 	read    float64
 	write   float64
@@ -60,23 +62,23 @@ type series struct {
 }
 
 // average returns the point in progress: the mean of its samples so far.
-func (s *series) average() throughputPointJSON {
-	return throughputPointJSON{
+func (s *series) average() Point {
+	return Point{
 		At:                  s.start.UTC().Format(time.RFC3339),
 		ReadBytesPerSecond:  uint64(s.read / float64(s.samples)),
 		WriteBytesPerSecond: uint64(s.write / float64(s.samples)),
 	}
 }
 
-// add counts one sample, in bytes per second. It tells whether the sample
+// Add counts one sample, in bytes per second. It tells whether the sample
 // finished the point that was in progress.
 func (s *series) add(at time.Time, read, write float64) bool {
-	start := at.UTC().Truncate(s.span.bucket)
+	start := at.UTC().Truncate(s.span.Bucket)
 	finished := s.samples > 0 && !start.Equal(s.start)
 	if finished {
-		s.points = append(s.points, s.average())
-		if extra := len(s.points) - s.span.points; extra > 0 {
-			s.points = append([]throughputPointJSON{}, s.points[extra:]...)
+		s.Points = append(s.Points, s.average())
+		if extra := len(s.Points) - s.span.Points; extra > 0 {
+			s.Points = append([]Point{}, s.Points[extra:]...)
 		}
 		s.read, s.write, s.samples = 0, 0, 0
 	}
@@ -87,12 +89,12 @@ func (s *series) add(at time.Time, read, write float64) bool {
 	return finished
 }
 
-// recent returns the points the view shows at that time, oldest first: the
+// Recent returns the points the view shows at that time, oldest first: the
 // finished ones that are not older than the view, then the one in progress.
-func (s *series) recent(now time.Time) []throughputPointJSON {
-	oldest := now.Add(-time.Duration(s.span.points) * s.span.bucket).UTC().Format(time.RFC3339)
-	shown := []throughputPointJSON{}
-	for _, point := range s.points {
+func (s *series) Recent(now time.Time) []Point {
+	oldest := now.Add(-time.Duration(s.span.Points) * s.span.Bucket).UTC().Format(time.RFC3339)
+	shown := []Point{}
+	for _, point := range s.Points {
 		// Both are RFC 3339 times in UTC: they sort as text.
 		if point.At >= oldest {
 			shown = append(shown, point)
@@ -101,27 +103,27 @@ func (s *series) recent(now time.Time) []throughputPointJSON {
 	if s.samples > 0 {
 		shown = append(shown, s.average())
 	}
-	if extra := len(shown) - s.span.points; extra > 0 {
+	if extra := len(shown) - s.span.Points; extra > 0 {
 		shown = shown[extra:]
 	}
 	return shown
 }
 
-// history is the throughput of every view.
-type history map[string]*series
+// History is the throughput of every view.
+type History map[string]*series
 
-// newHistory returns an empty history.
-func newHistory() history {
-	h := history{}
-	for _, span := range throughputRanges {
-		h[span.name] = &series{span: span}
+// NewHistory returns an empty history.
+func NewHistory() History {
+	h := History{}
+	for _, span := range Ranges {
+		h[span.Name] = &series{span: span}
 	}
 	return h
 }
 
-// add counts one sample in every view. It tells whether the history is
+// Add counts one sample in every view. It tells whether the history is
 // worth writing: a point of the view named by saveRange is finished.
-func (h history) add(at time.Time, read, write float64) bool {
+func (h History) Add(at time.Time, read, write float64) bool {
 	due := false
 	for name, s := range h {
 		if s.add(at, read, write) && name == saveRange {
@@ -134,15 +136,15 @@ func (h history) add(at time.Time, read, write float64) bool {
 // historyFile is what the file of the history holds: the finished points
 // of every view. The points in progress are not kept: a restart loses them.
 type historyFile struct {
-	Version int                              `json:"version"`
-	Series  map[string][]throughputPointJSON `json:"series"`
+	Version int                `json:"version"`
+	Series  map[string][]Point `json:"series"`
 }
 
-// stored returns the finished points of every view, to write them.
-func (h history) stored() historyFile {
-	file := historyFile{Version: historyVersion, Series: map[string][]throughputPointJSON{}}
+// Stored returns the finished points of every view, to write them.
+func (h History) Stored() historyFile {
+	file := historyFile{Version: historyVersion, Series: map[string][]Point{}}
 	for name, s := range h {
-		file.Series[name] = append([]throughputPointJSON{}, s.points...)
+		file.Series[name] = append([]Point{}, s.Points...)
 	}
 	return file
 }
@@ -150,18 +152,18 @@ func (h history) stored() historyFile {
 // checkPoints refuses the points of a file that this service cannot have
 // written for that view: too many, out of order, off the grid of the view,
 // or later than now.
-func checkPoints(span throughputRange, points []throughputPointJSON, now time.Time) error {
-	if len(points) > span.points {
-		return fmt.Errorf("range %s has %d points, at most %d", span.name, len(points), span.points)
+func checkPoints(span throughputRange, points []Point, now time.Time) error {
+	if len(points) > span.Points {
+		return fmt.Errorf("range %s has %d points, at most %d", span.Name, len(points), span.Points)
 	}
 	var before time.Time
 	for rank, point := range points {
 		at, err := time.Parse(time.RFC3339, point.At)
 		if err != nil {
-			return fmt.Errorf("range %s, point %d: %w", span.name, rank, err)
+			return fmt.Errorf("range %s, point %d: %w", span.Name, rank, err)
 		}
-		if at.After(now) || !at.Equal(at.Truncate(span.bucket)) || (rank > 0 && !at.After(before)) {
-			return fmt.Errorf("range %s, point %d: unexpected time %s", span.name, rank, point.At)
+		if at.After(now) || !at.Equal(at.Truncate(span.Bucket)) || (rank > 0 && !at.After(before)) {
+			return fmt.Errorf("range %s, point %d: unexpected time %s", span.Name, rank, point.At)
 		}
 		before = at
 	}
@@ -169,7 +171,7 @@ func checkPoints(span throughputRange, points []throughputPointJSON, now time.Ti
 }
 
 // parseHistory reads the history a file holds and checks it.
-func parseHistory(raw []byte, now time.Time) (history, error) {
+func parseHistory(raw []byte, now time.Time) (History, error) {
 	var file historyFile
 	decoder := json.NewDecoder(bytes.NewReader(raw))
 	decoder.DisallowUnknownFields()
@@ -179,7 +181,7 @@ func parseHistory(raw []byte, now time.Time) (history, error) {
 	if file.Version != historyVersion {
 		return nil, fmt.Errorf("version %d, expected %d", file.Version, historyVersion)
 	}
-	h := newHistory()
+	h := NewHistory()
 	for name, points := range file.Series {
 		s, known := h[name]
 		if !known {
@@ -188,17 +190,17 @@ func parseHistory(raw []byte, now time.Time) (history, error) {
 		if err := checkPoints(s.span, points, now); err != nil {
 			return nil, err
 		}
-		s.points = points
+		s.Points = points
 	}
 	return h, nil
 }
 
-// loadHistory reads the history kept in path. A file that does not exist
+// Load reads the history kept in path. A file that does not exist
 // yet is an empty history: the service has not written one.
-func loadHistory(path string, now time.Time) (history, error) {
+func Load(path string, now time.Time) (History, error) {
 	raw, err := os.ReadFile(path)
 	if errors.Is(err, fs.ErrNotExist) {
-		return newHistory(), nil
+		return NewHistory(), nil
 	}
 	if err != nil {
 		return nil, fmt.Errorf("read the throughput history: %w", err)
@@ -210,10 +212,10 @@ func loadHistory(path string, now time.Time) (history, error) {
 	return h, nil
 }
 
-// saveHistory writes the history to path, readable by the service only. It
+// Save writes the history to path, readable by the service only. It
 // writes a file next to path and renames it, so that a reader never finds a
 // half-written history.
-func saveHistory(path string, file historyFile) error {
+func Save(path string, file historyFile) error {
 	raw, err := json.Marshal(file)
 	if err != nil {
 		return fmt.Errorf("write the throughput history: %w", err)
@@ -224,9 +226,9 @@ func saveHistory(path string, file historyFile) error {
 	return nil
 }
 
-// throughputPointJSON is the mean iSCSI throughput of all the hosts over the
+// Point is the mean iSCSI throughput of all the hosts over the
 // time one point of its range covers, which starts at At.
-type throughputPointJSON struct {
+type Point struct {
 	At                  string `json:"at"`
 	ReadBytesPerSecond  uint64 `json:"readBytesPerSecond"`
 	WriteBytesPerSecond uint64 `json:"writeBytesPerSecond"`
