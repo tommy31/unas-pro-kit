@@ -112,3 +112,13 @@ func TestRunWithWritesChecksItsSettings(t *testing.T) {
 		t.Fatal("run did not stop after cancel")
 	}
 }
+
+// TestHealthOfTheSettings checks the places the service reads on a real NAS.
+func TestHealthOfTheSettings(t *testing.T) {
+	s := validSettings(t)
+	s.KitDir, s.LunDir = "/persistent/unas-kit", "/mnt/iscsi"
+	h := s.Health()
+	if h.Paths.Modules != "/persistent/unas-kit/modules" || h.Paths.Seen != "/persistent/unas-kit/ui/versions.json" || h.LunDir != "/mnt/iscsi" || h.Configfs != s.ConfigFS {
+		t.Errorf("got %+v", h)
+	}
+}

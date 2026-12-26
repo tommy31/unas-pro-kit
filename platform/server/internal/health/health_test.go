@@ -1,4 +1,4 @@
-package iscsi
+package health_test
 
 import (
 	"context"
@@ -11,9 +11,8 @@ import (
 	"testing"
 	"time"
 	"unas-kitd/internal/health"
-	"unas-kitd/internal/lio"
 	"unas-kitd/internal/testkit"
-	"unas-kitd/internal/unifi"
+	"unas-kitd/internal/unifi/unifitest"
 )
 
 const testKernel = "5.10.216-alpine-unas"
@@ -62,7 +61,9 @@ func TestHealthyNAS(t *testing.T) {
 	if health.Worst(checks) != health.OK || health.Summary(checks) != "" || len(checks) != 7 {
 		t.Fatalf("got %+v, want seven checks, all ok", checks)
 	}
-	srv := httptest.NewServer(newServer("127.0.0.1:0", api{readRoles: []string{"owner"}, lio: lio.Reader{Root: h.Configfs}, health: h}, nil).Handler)
+	mux := http.NewServeMux()
+	mux.HandleFunc("GET "+health.Route, h.Get)
+	srv := httptest.NewServer(mux)
 	defer srv.Close()
 	req, _ := http.NewRequest(http.MethodGet, srv.URL+health.Route, nil)
 	req.Header.Set("X-UserId", testkit.User)
@@ -200,12 +201,12 @@ func TestHealthNotesAVersionChange(t *testing.T) {
 // service that stops first, tells nothing.
 func TestHealthToldAfterTheStart(t *testing.T) {
 	journal := testkit.CaptureJournal(t)
-	f := newFakeUniFiOS(t)
-	n := testNotifier(t, f)
+	f := unifitest.NewUniFiOS(t)
+	n := unifitest.Notifier(t, f)
 	h := healthyNAS(t)
 	h.TellAfter(context.Background(), 0, n)
 	n.Pending.Wait()
-	if got := f.asked("/alarms/events"); len(got) != 0 || !strings.Contains(journal.String(), "every check is ok") {
+	if got := f.Asked("/alarms/events"); len(got) != 0 || !strings.Contains(journal.String(), "every check is ok") {
 		t.Errorf("healthy: %v, want no alarm and a line in the journal", got)
 	}
 	if err := os.Remove(h.Paths.Targetctl); err != nil {
@@ -217,7 +218,7 @@ func TestHealthToldAfterTheStart(t *testing.T) {
 	h.TellAfter(stopped, time.Hour, n)
 	h.TellAfter(context.Background(), 0, n)
 	n.Pending.Wait()
-	got := f.asked("/alarms/events")
+	got := f.Asked("/alarms/events")
 	if len(got) != 1 || !strings.Contains(got[0], `"id":"kit.broken"`) || !strings.Contains(got[0], "lio-tools broken: the package targetcli-fb is gone") || !strings.Contains(got[0], " | targets warning") {
 		t.Errorf("got %v, want one alarm that names both checks", got)
 	}
@@ -228,34 +229,5 @@ func TestHealthToldAfterTheStart(t *testing.T) {
 	h.TellAfter(context.Background(), 0, nil)
 	if logged := journal.String(); !strings.Contains(logged, "WARNING health check after the start:") {
 		t.Errorf("a warning alone must be logged as one: %s", logged)
-	}
-}
-
-// TestHealthOfTheSettings checks the places the service reads on a real NAS.
-func TestHealthOfTheSettings(t *testing.T) {
-	s := validSettings(t)
-	s.KitDir, s.LunDir = "/persistent/unas-kit", "/mnt/iscsi"
-	h := s.Health()
-	if h.Paths.Modules != "/persistent/unas-kit/modules" || h.Paths.Seen != "/persistent/unas-kit/ui/versions.json" || h.LunDir != "/mnt/iscsi" || h.Configfs != s.ConfigFS {
-		t.Errorf("got %+v", h)
-	}
-}
-
-// TestDeclareAlarmOfANewTrigger checks that a kit that adds a trigger
-// creates its alarm alone, and leaves the alarms the owner may have deleted.
-func TestDeclareAlarmOfANewTrigger(t *testing.T) {
-	testkit.CaptureJournal(t)
-	f := newFakeUniFiOS(t)
-	n := testNotifier(t, f)
-	testkit.Put(t, n.Marker, unifi.BackupFailed+"\n"+unifi.SnapshotFailed+"\n"+unifi.VolumeLow+"\n"+unifi.VolumeFull+"\n")
-	if err := n.Declare(context.Background()); err != nil {
-		t.Fatal(err)
-	}
-	created := f.asked("POST /api/v1/alarms drive ")
-	if len(created) != 1 || !strings.Contains(created[0], `"id":"unas-kit:kit.broken"`) {
-		t.Errorf("got %v, want the alarm of the new trigger alone", created)
-	}
-	if raw, _ := os.ReadFile(n.Marker); !strings.HasSuffix(string(raw), unifi.KitBroken+"\n") {
-		t.Errorf("marker %q does not list the new trigger", raw)
 	}
 }

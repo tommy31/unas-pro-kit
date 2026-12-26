@@ -11,9 +11,12 @@ import (
 	"strings"
 	"testing"
 	"time"
+	"unas-kitd/internal/health"
 	"unas-kitd/internal/lio"
 	"unas-kitd/internal/storage"
 	"unas-kitd/internal/testkit"
+	"unas-kitd/internal/unifi"
+	"unas-kitd/internal/unifi/unifitest"
 	"unas-kitd/internal/web"
 )
 
@@ -139,5 +142,30 @@ func TestDecodeBodyAndFindSerial(t *testing.T) {
 	}
 	if b := findSerial(stores, "3"); b != nil {
 		t.Errorf("findSerial of an unknown identifier: %+v", b)
+	}
+}
+
+// TestServiceServesWhatTheOtherPackagesAnswer checks the wiring: the health
+// of the kit is a route of Drive, and the callback of the Alarm Manager is
+// reached without a user of UniFi OS.
+func TestServiceServesWhatTheOtherPackagesAnswer(t *testing.T) {
+	testkit.CaptureJournal(t)
+	s := newWriteSetup(t)
+	s.wr.alarms = unifitest.Notifier(t, unifitest.NewUniFiOS(t))
+	s.wr.read.health = Config{KitDir: t.TempDir(), ConfigFS: s.wr.read.lio.Root, LunDir: s.wr.lunDir}.Health()
+	srv := httptest.NewServer(newServer("127.0.0.1:0", s.wr.read, s.wr).Handler)
+	defer srv.Close()
+	if status, got := do(t, srv, http.MethodGet, health.Route, "", testkit.User); status != http.StatusOK || !strings.Contains(got, `"checks":[`) {
+		t.Errorf("health: got %d %s, want the checks", status, got)
+	}
+	req, _ := http.NewRequest(http.MethodPost, srv.URL+unifi.NotifyPath, strings.NewReader("{}"))
+	req.Header.Set(unifi.TokenHeader, "wrong")
+	resp, err := http.DefaultClient.Do(req)
+	if err != nil {
+		t.Fatal(err)
+	}
+	resp.Body.Close()
+	if resp.StatusCode != http.StatusForbidden {
+		t.Errorf("callback with a wrong token and no user: got %d, want the 403 of the notifier", resp.StatusCode)
 	}
 }

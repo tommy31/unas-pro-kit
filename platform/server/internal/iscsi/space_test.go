@@ -9,6 +9,7 @@ import (
 	"testing"
 	"unas-kitd/internal/storage"
 	"unas-kitd/internal/testkit"
+	"unas-kitd/internal/unifi/unifitest"
 )
 
 const testVolumeBytes = int64(100) << 30
@@ -149,14 +150,14 @@ func TestReserveThresholds(t *testing.T) {
 // TestWatchSpace checks that a volume that fills up is told once per
 // threshold, and not again while it stays there or gets room back.
 func TestWatchSpace(t *testing.T) {
-	f := newFakeUniFiOS(t)
+	f := unifitest.NewUniFiOS(t)
 	s := newWriteSetup(t)
-	s.wr.alarms = testNotifier(t, f)
+	s.wr.alarms = unifitest.Notifier(t, f)
 	look := func(percent int64) []string {
 		reserve(s.wr, percent)
 		s.wr.watchSpace()
 		s.wr.alarms.Pending.Wait()
-		return f.asked("/alarms/events")
+		return f.Asked("/alarms/events")
 	}
 	if got := look(50); len(got) != 0 {
 		t.Errorf("room: %v, want no alarm", got)
@@ -175,7 +176,7 @@ func TestWatchSpace(t *testing.T) {
 	}
 	s.wr.free = func(string) (int64, error) { return 0, errors.New("volume gone") }
 	s.wr.watchSpace()
-	if got := f.asked("/alarms/events"); len(got) != 0 {
+	if got := f.Asked("/alarms/events"); len(got) != 0 {
 		t.Errorf("unreadable volume: %v, want no alarm", got)
 	}
 }
