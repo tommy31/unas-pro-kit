@@ -8,7 +8,7 @@ set -uo pipefail
 REPO=$(cd "$(dirname "$0")/../.." && pwd)
 NAS=$REPO/platform/nas
 UUID=11111111-2222-3333-4444-555555555555
-UNITS="unas-iscsi-modules.service mnt-iscsi.mount unas-iscsi-backup.path unas-iscsi-backup.service unas-kitd.service unas-kit-nginx.service unas-kit-drive-watch.path unas-kit-drive-watch.service"
+UNITS="unas-iscsi-modules.service mnt-iscsi.mount unas-iscsi-backup.path unas-iscsi-backup.service unas-kitd.service unas-kit-nginx.service unas-kit-drive-watch.path unas-kit-drive-watch.service unas-kit-stop-snapshot.service"
 failures=0
 
 # Report one expectation and count it when it fails.
@@ -117,8 +117,8 @@ check "LUN mount point created" test -d "$ROOT/mnt/iscsi"
 check "rtslib directory mode 700" has_mode "$RTSLIB" 700
 check "rtslib backup directory mode 700" has_mode "$RTSLIB/backup" 700
 check "systemd reloaded" called "daemon-reload"
-check "six units enabled" called "enable unas-iscsi-modules.service unas-iscsi-backup.path unas-kit-drive-watch.path rtslib-fb-targetctl.service unas-kitd.service unas-kit-nginx.service"
-check "modules, the two watches and target restore started" called "start unas-iscsi-modules.service unas-iscsi-backup.path unas-kit-drive-watch.path rtslib-fb-targetctl.service"
+check "seven units enabled" called "enable unas-iscsi-modules.service unas-iscsi-backup.path unas-kit-drive-watch.path rtslib-fb-targetctl.service unas-kit-stop-snapshot.service unas-kitd.service unas-kit-nginx.service"
+check "modules, the two watches, target restore and the snapshot at a stop started" called "start unas-iscsi-modules.service unas-iscsi-backup.path unas-kit-drive-watch.path rtslib-fb-targetctl.service unas-kit-stop-snapshot.service"
 check "API service restarted" called "restart unas-kitd.service"
 check "nginx rules applied last" [ "$(tail -n 1 "$CALLS")" = "restart unas-kit-nginx.service" ]
 check "the unit run by the Drive watch is left to it" never_called "unas-kit-drive-watch.service"

@@ -24,7 +24,7 @@ NGINX_UNITS="unas-kit-drive-watch.path unas-kit-nginx.service"
 # Next to the rules: the interface override that the extension rule serves. Elsewhere: the state nginx-apply.sh writes.
 NGINX_OVERRIDE=unas-kit-override.js
 NGINX_STATE=/run/unas-kit-nginx.state
-UNITS="unas-kit-drive-watch.service unas-kitd.service unas-iscsi-backup.path unas-iscsi-backup.service unas-iscsi-modules.service"
+UNITS="unas-kit-stop-snapshot.service unas-kit-drive-watch.service unas-kitd.service unas-iscsi-backup.path unas-iscsi-backup.service unas-iscsi-modules.service"
 # Unloaded in this order: each module is used by the ones before it.
 MODULES="iscsi_target_mod target_core_file target_core_iblock target_core_mod"
 PACKAGES="targetcli-fb python3-rtslib-fb python3-configshell-fb python3-pyparsing python3-pyudev python3-six"

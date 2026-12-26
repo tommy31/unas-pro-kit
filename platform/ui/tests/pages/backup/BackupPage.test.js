@@ -91,6 +91,20 @@ test("the menu holds LUN Backup after the Backup of Drive, and its address lists
   assert.deepEqual(errors, []);
 });
 
+test("an alert tells each check of the kit that an update left broken, with what to do", async () => {
+  const fine = await openBackup(answers({ "ext/health": ok({ state: "ok", checks: [{ id: "lio", state: "ok", detail: "loaded" }] }) }));
+  assert.deepEqual(alerts(fine.renderer), []);
+  const hurt = await openBackup(answers({ "ext/health": ok({ state: "broken", checks: [
+    { id: "lio", state: "ok", detail: "loaded" },
+    { id: "lio-tools", state: "broken", detail: "the package targetcli-fb is gone", remedy: "Install it again and run install.sh." },
+    { id: "versions", state: "warning", detail: "Drive 4.8.0 was not tried with this kit" },
+  ] }) }));
+  assert.deepEqual(alerts(hurt.renderer), [
+    "danger: unas-pro-kit, lio-tools: the package targetcli-fb is gone. Install it again and run install.sh.",
+    "warning: unas-pro-kit, versions: Drive 4.8.0 was not tried with this kit.",
+  ]);
+});
+
 test("an alert tells the volume that is the furthest under its reserve of free space", async () => {
   const volume = (state, freeBytes) => ({ freeBytes, totalBytes: 100 * 2 ** 30, warnPercent: 15, blockPercent: 10, state });
   const roomy = await openBackup(answers({ "ext/space": ok({ luns: volume("ok", 50 * 2 ** 30), sharedDrives: volume("ok", 50 * 2 ** 30) }) }));

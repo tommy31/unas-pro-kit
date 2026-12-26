@@ -46,7 +46,7 @@ UniFi OS and Drive stay as Ubiquiti ships them. The kit adds its own files besid
 | Where | What |
 |---|---|
 | `/persistent/unas-kit/` | scripts, units, nginx rules, settings, kernel modules, the service binary, the interface override |
-| `/etc/systemd/system/` | eight units and one drop-in: module loading, mount of `@iscsi`, the service, the nginx rules, a watch on the updates of Drive, a copy of the saved targets |
+| `/etc/systemd/system/` | nine units and one drop-in: module loading, mount of `@iscsi`, the service, the nginx rules, a watch on the updates of Drive, a copy of the saved targets, a snapshot of every LUN when the NAS stops |
 | `/data/unifi-core/config/http/` | two rules `shared-runnable-iscsi-*.conf`, the rule `shared-runnable-kit-override.conf` and the override script `unas-kit-override.js` it appends |
 | storage pool | the subvolume `@iscsi`, mounted on `/mnt/iscsi` |
 | `/etc/rtslib-fb-target/` | the saved target configuration |

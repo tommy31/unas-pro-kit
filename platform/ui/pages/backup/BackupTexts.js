@@ -83,5 +83,14 @@ kit.define("pages/backup/BackupTexts", function () {
     };
   }
 
-  return { spaceAlert: spaceAlert, HOME: HOME, WEEKDAYS: WEEKDAYS, STATES: STATES, two: two, size: size, moment: moment, schedule: schedule, place: place, lunNameProblem: lunNameProblem, stateOf: stateOf, status: status };
+  // Returns the alerts of what an update of UniFi OS or of Drive left broken, one { type, text } per
+  // check that is not ok. health: the answer of GET ext/health, null on a NAS whose kit has no check.
+  function healthAlerts(health) {
+    if (!health) return [];
+    return health.checks.filter(function (check) { return check.state !== "ok"; }).map(function (check) {
+      return { type: check.state === "broken" ? "danger" : "warning", text: "unas-pro-kit, " + check.id + ": " + check.detail + "." + (check.remedy ? " " + check.remedy : "") };
+    });
+  }
+
+  return { healthAlerts: healthAlerts, spaceAlert: spaceAlert, HOME: HOME, WEEKDAYS: WEEKDAYS, STATES: STATES, two: two, size: size, moment: moment, schedule: schedule, place: place, lunNameProblem: lunNameProblem, stateOf: stateOf, status: status };
 });

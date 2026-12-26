@@ -106,9 +106,23 @@ The kit depends on one answer of Drive, on the calls of its iSCSI screens and on
 
 With a group `refused` or `failed`, `unas-kit-nginx.service` is failed: `journalctl -u unas-kit-nginx` gives the answer of nginx. `systemctl restart unas-kit-nginx` applies the rules again.
 
+### Health check
+
+`unas-kitd` checks what an update of UniFi OS or of Drive can break: the LIO modules against the running kernel, LIO loaded, the package `targetcli-fb`, the volume of the LUNs, every saved LUN served with its image, the nginx rules, and the versions of UniFi OS and of Drive against those the kit was tried with.
+
+```bash
+ssh "$NAS" '/persistent/unas-kit/ui/unas-kitd -check'
+```
+
+It prints one line per check (`ok`, `warning` or `broken`) with what to do, and exits with 1 when something is broken. It works with the service stopped. The same report is at `GET ext/health`, and the "LUN Backup" page of Drive shows an alert per check that is not ok.
+
+Before the targets are restored at a boot, `unas-kitd -check-images` reads the saved targets and exits with 1 when a LUN has no image file. The targets then stay down, because LIO creates a missing image empty and a host would get an empty disk; `journalctl -u rtslib-fb-targetctl` names the images.
+
+Three minutes after each start, the service runs the checks, writes what is not ok in its journal, and sends the push "unas-pro-kit Needs Attention" to the owner. A version of UniFi OS or of Drive that changed since the last start is told once, as a warning.
+
 ### After a firmware update
 
-Experimental. A firmware update is expected to reset `/etc` and the installed packages, and to keep `/persistent`.
+Seen on UniFi OS 6.0.20: a firmware update keeps `/etc`, so the units of the kit, and `/persistent`; it removes the packages installed since, so `targetcli-fb`, and no target is restored at the next boot. UniFi OS installs its updates by itself, weekly by default: turn that off in its settings to choose when. Run the health check first: it names the steps to redo.
 
 1. Run the `uname -r` of step 2. If the kernel release changed, adapt `KVER` and `LOCALVER` in `features/iscsi/modules/build.sh`, then redo steps 2, 3 and 6. The old modules refuse to load on another kernel.
 2. Redo steps 7 and 9. `install.sh` brings back the saved targets.

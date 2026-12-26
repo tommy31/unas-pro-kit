@@ -1,0 +1,20 @@
+# Takes a snapshot of every LUN when the NAS stops, for a restart or an update: if what comes
+# back is broken, each LUN still has the data it held just before. Started after the API
+# service, so stopped before it, while it still answers. Stopping this unit alone takes nothing:
+# only a stop of the whole system does. The API keeps the last three such snapshots per LUN,
+# and takes none on a volume under its reserve of free space.
+[Unit]
+Description=Snapshot every iSCSI LUN before the NAS stops
+After=unas-kitd.service rtslib-fb-targetctl.service
+Wants=unas-kitd.service
+
+[Service]
+Type=oneshot
+RemainAfterExit=yes
+ExecStart=/bin/true
+ExecStop=/bin/sh -c 'if [ "$$(systemctl is-system-running)" = stopping ]; then exec curl -sS -m 60 -o /dev/null -X POST -H "X-UserId: unas-kit-stop" -H "X-UserRole: owner" -H "X-Expected-Csrf-Token: stop" -H "X-Provided-Csrf-Token: stop" http://127.0.0.1:16090/api/v2/iscsi/ext/snapshots/before-stop; fi'
+TimeoutStopSec=90
+SyslogIdentifier=unas-kit
+
+[Install]
+WantedBy=multi-user.target

@@ -415,3 +415,44 @@ func TestReflinkOver(t *testing.T) {
 		t.Errorf("destination holds %q, want %q", got, want)
 	}
 }
+
+// TestSnapshotBeforeStop checks that a stop of the NAS leaves a snapshot of
+// every LUN, keeps the last three of them, and never deletes the others.
+func TestSnapshotBeforeStop(t *testing.T) {
+	s := revertSetup(t)
+	const route = "ext/snapshots/before-stop"
+	for minute := 1; minute <= 4; minute++ {
+		at := fixedNow().Add(time.Duration(minute) * time.Minute)
+		s.wr.now = func() time.Time { return at }
+		status, answer := s.send(t, http.MethodPost, route, "", nil)
+		if status != http.StatusOK || answer != `{"failed":{},"taken":["db1"]}` {
+			t.Fatalf("stop %d: got %d %s, want the LUN taken", minute, status, answer)
+		}
+	}
+	entries, err := os.ReadDir(filepath.Join(s.lunDir, snapshotDir, "db1"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	names := []string{}
+	for _, e := range entries {
+		names = append(names, e.Name())
+	}
+	want := []string{testSnapshot + ".img", "20261224T120200Z-stop.img", "20261224T120300Z-stop.img", "20261224T120400Z-stop.img"}
+	if !reflect.DeepEqual(names, want) {
+		t.Errorf("snapshots %v, want the one taken by hand and the last three stops %v", names, want)
+	}
+	if _, answer := s.send(t, http.MethodGet, snapshotsPath, "", nil); !strings.Contains(answer, `"id":"20261224T120400Z-stop","createdAt":"2026-12-24T12:04:00Z","sizeBytes":1000000000,"scheduled":false,"beforeStop":true`) {
+		t.Errorf("list %s does not tell the snapshots of a stop", answer)
+	}
+	if status, _ := s.send(t, http.MethodPost, snapshotsPath+"/20261224T120400Z-stop/revert", "", nil); status != http.StatusConflict && status != http.StatusOK {
+		t.Errorf("revert to a snapshot of a stop: got %d, want it found", status)
+	}
+	reserve(s.wr, 9)
+	status, answer := s.send(t, http.MethodPost, route, "", nil)
+	if status != http.StatusOK || !strings.Contains(answer, `"failed":{"db1":"not enough free space`) || !strings.Contains(answer, `"taken":[]`) {
+		t.Errorf("stop on a full volume: got %d %s, want the LUN failed and the stop not held up", status, answer)
+	}
+	if status, _ := s.send(t, http.MethodPost, route, "", map[string]string{"X-UserRole": "viewer"}); status != http.StatusForbidden {
+		t.Errorf("by a viewer: got %d, want 403", status)
+	}
+}

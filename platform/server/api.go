@@ -60,6 +60,8 @@ type api struct {
 	readRoles []string
 	// metrics serves the dashboard figures when it is set.
 	metrics *metrics
+	// health tells what an update of UniFi OS or of Drive broke, when it is set.
+	health *health
 }
 
 // hostGroupID derives a stable, URL-safe identifier from a target IQN.
