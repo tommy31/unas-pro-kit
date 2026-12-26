@@ -303,6 +303,12 @@ func (h Checker) Versions() healthCheck {
 	return healthCheck{ID: "versions", State: Warning, Detail: detail + ": " + strings.Join(notes, "; "), Remedy: "Check the pages of the kit in Drive, and the other checks."}
 }
 
+// OfNAS returns the check of a kit installed in kitDir, whose LIO tree is
+// configfs and whose LUN images are in lunDir.
+func OfNAS(kitDir, configfs, lunDir string) *Checker {
+	return &Checker{Paths: NASPaths(kitDir), Configfs: configfs, LunDir: lunDir, CheckDir: storage.CheckLUNDir}
+}
+
 // TellAfter waits for the kit to settle, then writes what is not ok in the
 // journal and tells the owner. It tells nothing when the service stops first.
 func (h Checker) TellAfter(ctx context.Context, grace time.Duration, alarms *unifi.Notifier) {

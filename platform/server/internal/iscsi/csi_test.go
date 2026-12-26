@@ -13,6 +13,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/tommy31/unas-pro-kit/platform/server/internal/config"
 	"github.com/tommy31/unas-pro-kit/platform/server/internal/lio"
 	"github.com/tommy31/unas-pro-kit/platform/server/internal/testkit"
 	"github.com/tommy31/unas-pro-kit/platform/server/internal/web"
@@ -343,7 +344,7 @@ func TestLoadToken(t *testing.T) {
 }
 
 // csiSettings returns settings with the CSI API on a free port and no Drive write role.
-func csiSettings(t *testing.T) Config {
+func csiSettings(t *testing.T) config.Config {
 	t.Helper()
 	s := validSettings(t)
 	s.Helper = filepath.Join(t.TempDir(), "lio_apply.py")
@@ -363,12 +364,12 @@ func csiSettings(t *testing.T) Config {
 
 // TestRunWithCSIChecksItsSettings checks every CSI setting the service refuses to start with.
 func TestRunWithCSIChecksItsSettings(t *testing.T) {
-	for name, breakSettings := range map[string]func(s *Config){
-		"not loopback":     func(s *Config) { s.CSIAddr = "0.0.0.0:16091" },
-		"no token file":    func(s *Config) { s.CSIToken = "" },
-		"bad IQN base":     func(s *Config) { s.CSIIQNBase = "unas" },
-		"no LUN directory": func(s *Config) { s.LunDir = s.Helper },
-		"no helper":        func(s *Config) { s.Helper = s.LunDir },
+	for name, breakSettings := range map[string]func(s *config.Config){
+		"not loopback":     func(s *config.Config) { s.CSIAddr = "0.0.0.0:16091" },
+		"no token file":    func(s *config.Config) { s.CSIToken = "" },
+		"bad IQN base":     func(s *config.Config) { s.CSIIQNBase = "unas" },
+		"no LUN directory": func(s *config.Config) { s.LunDir = s.Helper },
+		"no helper":        func(s *config.Config) { s.Helper = s.LunDir },
 	} {
 		s := csiSettings(t)
 		breakSettings(&s)
@@ -411,7 +412,7 @@ func TestRunServesCSIWithoutDriveWrites(t *testing.T) {
 // TestDriveStaysReadOnlyWhenOnlyCSIWrites checks that a writer built for CSI opens no Drive change.
 func TestDriveStaysReadOnlyWhenOnlyCSIWrites(t *testing.T) {
 	s := newWriteSetup(t)
-	s.wr.roles = roleList("")
+	s.wr.roles = config.Roles("")
 	srv := httptest.NewServer(newServer("127.0.0.1:0", serviceOf(s.wr.read, s.wr)).Handler)
 	defer srv.Close()
 	req, err := http.NewRequest(http.MethodPost, srv.URL+web.APIPrefix+"luns", strings.NewReader(lunBody))

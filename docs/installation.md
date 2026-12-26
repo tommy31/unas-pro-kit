@@ -45,7 +45,7 @@ docker run --rm --platform linux/arm64 -v "$PWD/from-unas:/in:ro" -v "$PWD/out:/
 **4. Workstation: build the service and the interface override.** Both are written to `out/ui/`. The build of the service downloads its Go modules, whose versions and checksums are fixed in `platform/server/go.mod` and `go.sum`.
 
 ```bash
-mkdir -p out/ui && docker run --rm -v "$PWD/platform/server:/src:ro" -v "$PWD/out/ui:/out" golang:1 sh -c 'cp -r /src /tmp/s && cd /tmp/s && CGO_ENABLED=0 GOOS=linux GOARCH=arm64 go build -trimpath -ldflags="-s -w" -o /out/unas-kitd ./cmd/unas-kitd'
+mkdir -p out/ui && docker run --rm -v "$PWD/platform/server:/src:ro" -v "$PWD/out/ui:/out" -e VERSION="$(git describe --tags --always --dirty)" golang:1 sh -c 'cp -r /src /tmp/s && cd /tmp/s && CGO_ENABLED=0 GOOS=linux GOARCH=arm64 go build -trimpath -ldflags="-s -w -X main.version=$VERSION" -o /out/unas-kitd ./cmd/unas-kitd'
 docker run --rm -v "$PWD:/repo" node:22-alpine node /repo/platform/ui/build.js
 ```
 
@@ -117,6 +117,8 @@ ssh "$NAS" '/persistent/unas-kit/ui/unas-kitd -check'
 It prints one line per check (`ok`, `warning` or `broken`) with what to do, and exits with 1 when something is broken. It works with the service stopped. The same report is at `GET ext/health`, and the "LUN Backup" page of Drive shows an alert per check that is not ok.
 
 Before the targets are restored at a boot, `unas-kitd -check-images` reads the saved targets and exits with 1 when a LUN has no image file. The targets then stay down, because LIO creates a missing image empty and a host would get an empty disk; `journalctl -u rtslib-fb-targetctl` names the images.
+
+`unas-kitd -validate`, with the options of the unit, checks them and exits with 1 when the service would refuse to start. `unas-kitd -version` prints the release of the kit the binary was built from, which the service also writes to its journal when it starts.
 
 Three minutes after each start, the service runs the checks, writes what is not ok in its journal, and sends the push "unas-pro-kit Needs Attention" to the owner. A version of UniFi OS or of Drive that changed since the last start is told once, as a warning.
 

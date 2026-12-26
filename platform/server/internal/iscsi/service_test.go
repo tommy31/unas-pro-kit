@@ -7,10 +7,12 @@ import (
 	"net"
 	"net/http"
 	"net/http/httptest"
+	"path/filepath"
 	"strings"
 	"testing"
 	"time"
 
+	"github.com/tommy31/unas-pro-kit/platform/server/internal/config"
 	"github.com/tommy31/unas-pro-kit/platform/server/internal/health"
 	"github.com/tommy31/unas-pro-kit/platform/server/internal/lio"
 	"github.com/tommy31/unas-pro-kit/platform/server/internal/storage"
@@ -139,7 +141,7 @@ func TestServiceServesWhatTheOtherPackagesAnswer(t *testing.T) {
 	s := newWriteSetup(t)
 	s.wr.alarms = unifitest.Notifier(t, unifitest.NewUniFiOS(t))
 	svc := serviceOf(s.wr.read, s.wr)
-	svc.health = Config{KitDir: t.TempDir(), ConfigFS: s.wr.read.lio.Root, LunDir: s.wr.lunDir}.Health()
+	svc.health = health.OfNAS(t.TempDir(), s.wr.read.lio.Root, s.wr.lunDir)
 	srv := httptest.NewServer(newServer("127.0.0.1:0", svc).Handler)
 	defer srv.Close()
 	if status, got := do(t, srv, http.MethodGet, health.Route, "", testkit.User); status != http.StatusOK || !strings.Contains(got, `"checks":[`) {
@@ -162,5 +164,95 @@ func TestServiceServesWhatTheOtherPackagesAnswer(t *testing.T) {
 	resp.Body.Close()
 	if resp.StatusCode != http.StatusForbidden {
 		t.Errorf("callback with a wrong token and no user: got %d, want the 403 of the notifier", resp.StatusCode)
+	}
+}
+
+// validSettings returns settings the service accepts, on a free port.
+func validSettings(t *testing.T) config.Config {
+	t.Helper()
+	return config.Config{
+		Addr:     "127.0.0.1:0",
+		ConfigFS: testkit.FakeLIO(t), PoolID: testkit.Pool, ReadRoles: "owner", SpaceWarn: 15, SpaceBlock: 10,
+	}
+}
+
+// TestRefusesRolesThatMayNotRead checks that only a reader role gets an answer, and that a refused call changes nothing.
+func TestRefusesRolesThatMayNotRead(t *testing.T) {
+	srv, logged := testServer(t, testkit.FakeLIO(t), oneNIC)
+	paths := []string{"luns", "host-groups", "host-groups/unknown/chap", "luns/unknown/snapshots", "not-a-route"}
+	for _, role := range []string{"viewer", "admin", ""} {
+		for _, path := range paths {
+			req, err := http.NewRequest(http.MethodGet, srv.URL+web.APIPrefix+path, nil)
+			if err != nil {
+				t.Fatal(err)
+			}
+			req.Header.Set("X-UserId", "user-1")
+			req.Header.Set("X-UserRole", role)
+			resp, err := http.DefaultClient.Do(req)
+			if err != nil {
+				t.Fatal(err)
+			}
+			resp.Body.Close()
+			if resp.StatusCode != http.StatusForbidden {
+				t.Errorf("role %q on %s: got %d, want 403", role, path, resp.StatusCode)
+			}
+		}
+	}
+	if logged.Applied() != 0 {
+		t.Errorf("refused calls were applied: %s", logged)
+	}
+	if status, _ := do(t, srv, http.MethodGet, web.APIPrefix+"luns", "", "user-1"); status != http.StatusOK {
+		t.Errorf("reader role: got %d, want 200", status)
+	}
+}
+
+// TestRunRejectsBadSettings checks every setting the service refuses to start with.
+func TestRunRejectsBadSettings(t *testing.T) {
+	file := filepath.Join(t.TempDir(), "plain-file")
+	testkit.Put(t, file, "x")
+	cases := map[string]func(s *config.Config){
+		"not loopback":            func(s *config.Config) { s.Addr = "0.0.0.0:16090" },
+		"no reader role":          func(s *config.Config) { s.ReadRoles = "" },
+		"writer that cannot read": func(s *config.Config) { s.WriteRoles = "admin" },
+		"pool id not a UUID":      func(s *config.Config) { s.PoolID = "../etc" },
+		"configfs missing":        func(s *config.Config) { s.ConfigFS = filepath.Join(file, "missing") },
+		"configfs not a dir":      func(s *config.Config) { s.ConfigFS = file },
+	}
+	for name, breakSettings := range cases {
+		s := validSettings(t)
+		breakSettings(&s)
+		if err := Run(context.Background(), s); err == nil {
+			t.Errorf("%s: run returned no error", name)
+		}
+	}
+}
+
+// TestRunWithWritesChecksItsSettings checks the settings needed once writes are enabled.
+func TestRunWithWritesChecksItsSettings(t *testing.T) {
+	file := filepath.Join(t.TempDir(), "lio_apply.py")
+	testkit.Put(t, file, "")
+	base := validSettings(t)
+	base.WriteRoles, base.LunDir, base.Helper = "owner", t.TempDir(), file
+	for name, breakSettings := range map[string]func(s *config.Config){
+		"no LUN directory": func(s *config.Config) { s.LunDir = file },
+		"no helper":        func(s *config.Config) { s.Helper = s.LunDir },
+	} {
+		s := base
+		breakSettings(&s)
+		if err := Run(context.Background(), s); err == nil {
+			t.Errorf("%s: run returned no error", name)
+		}
+	}
+	ctx, cancel := context.WithCancel(context.Background())
+	done := make(chan error, 1)
+	go func() { done <- Run(ctx, base) }()
+	cancel()
+	select {
+	case err := <-done:
+		if err != nil {
+			t.Errorf("run with writes: %v", err)
+		}
+	case <-time.After(10 * time.Second):
+		t.Fatal("run did not stop after cancel")
 	}
 }

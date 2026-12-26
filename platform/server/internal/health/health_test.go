@@ -232,3 +232,11 @@ func TestHealthToldAfterTheStart(t *testing.T) {
 		t.Errorf("a warning alone must be logged as one: %s", logged)
 	}
 }
+
+// TestOfNAS checks the places the check reads on a real NAS.
+func TestOfNAS(t *testing.T) {
+	h := health.OfNAS("/persistent/unas-kit", "/sys/kernel/config/target", "/mnt/iscsi")
+	if h.Paths.Modules != "/persistent/unas-kit/modules" || h.Paths.Seen != "/persistent/unas-kit/ui/versions.json" || h.LunDir != "/mnt/iscsi" || h.Configfs != "/sys/kernel/config/target" || h.CheckDir == nil {
+		t.Errorf("got %+v", h)
+	}
+}

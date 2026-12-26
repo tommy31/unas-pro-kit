@@ -129,25 +129,6 @@ func TestBackupUnderTheReserve(t *testing.T) {
 	}
 }
 
-// TestReserveThresholds checks which thresholds the service starts with.
-func TestReserveThresholds(t *testing.T) {
-	for _, r := range []spaceReserve{{15, 10}, {0, 0}, {90, 90}} {
-		if err := r.validate(); err != nil {
-			t.Errorf("%+v refused: %v", r, err)
-		}
-	}
-	for _, r := range []spaceReserve{{10, 15}, {15, -1}, {95, 10}} {
-		if err := r.validate(); err == nil {
-			t.Errorf("%+v accepted", r)
-		}
-	}
-	s := validSettings(t)
-	s.SpaceWarn, s.SpaceBlock = 5, 10
-	if err := s.validate(); err == nil || !strings.Contains(err.Error(), "-space-block-percent") {
-		t.Errorf("settings that block before they warn: got %v, want a refusal", err)
-	}
-}
-
 // TestWatchSpace checks that a volume that fills up is told once per
 // threshold, and not again while it stays there or gets room back.
 func TestWatchSpace(t *testing.T) {
