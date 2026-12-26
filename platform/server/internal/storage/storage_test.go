@@ -1,4 +1,4 @@
-package main
+package storage
 
 import (
 	"errors"
@@ -12,7 +12,7 @@ import (
 // TestCreateImageThick checks that a thick image has all its blocks allocated.
 func TestCreateImageThick(t *testing.T) {
 	file := filepath.Join(t.TempDir(), "thick.img")
-	if err := createImage(file, 1<<20, true); err != nil {
+	if err := CreateImage(file, 1<<20, true); err != nil {
 		t.Fatal(err)
 	}
 	info, err := os.Stat(file)
@@ -22,7 +22,7 @@ func TestCreateImageThick(t *testing.T) {
 	if used := info.Sys().(*syscall.Stat_t).Blocks * 512; info.Size() != 1<<20 || used < 1<<20 {
 		t.Errorf("size %d, allocated %d, want both at least 1 MiB", info.Size(), used)
 	}
-	if err := createImage(filepath.Join(file, "x.img"), 1, false); err == nil {
+	if err := CreateImage(filepath.Join(file, "x.img"), 1, false); err == nil {
 		t.Error("image created under a file")
 	}
 }
@@ -30,11 +30,11 @@ func TestCreateImageThick(t *testing.T) {
 // TestCheckLUNDirRefusesUnusableDirectories checks the directories no image may be written to.
 func TestCheckLUNDirRefusesUnusableDirectories(t *testing.T) {
 	for _, dir := range []string{t.TempDir(), filepath.Join(t.TempDir(), "missing"), "/proc"} {
-		if err := checkLUNDir(dir); err == nil {
+		if err := CheckLUNDir(dir); err == nil {
 			t.Errorf("checkLUNDir(%s) accepted it", dir)
 		}
 	}
-	if _, err := freeBytes(filepath.Join(t.TempDir(), "missing")); err == nil {
+	if _, err := FreeBytes(filepath.Join(t.TempDir(), "missing")); err == nil {
 		t.Error("free space of a missing directory was read")
 	}
 }
@@ -45,16 +45,16 @@ func TestReflinkCopy(t *testing.T) {
 	dir := t.TempDir()
 	src, dst := filepath.Join(dir, "src.img"), filepath.Join(dir, "dst.img")
 	testkit.Put(t, src, "content")
-	if err := reflinkCopy(filepath.Join(dir, "missing.img"), dst); !errors.Is(err, os.ErrNotExist) {
+	if err := ReflinkCopy(filepath.Join(dir, "missing.img"), dst); !errors.Is(err, os.ErrNotExist) {
 		t.Errorf("missing source: got %v, want not exist", err)
 	}
-	if err := reflinkCopy(src, src); !errors.Is(err, os.ErrExist) {
+	if err := ReflinkCopy(src, src); !errors.Is(err, os.ErrExist) {
 		t.Errorf("existing destination: got %v, want exist", err)
 	}
 	if got := testkit.ReadStart(t, src, 7); got != "content" {
 		t.Errorf("refused copy changed its destination: %q", got)
 	}
-	err := reflinkCopy(src, dst)
+	err := ReflinkCopy(src, dst)
 	_, statErr := os.Stat(dst)
 	switch {
 	case err == nil && testkit.ReadStart(t, dst, 7) != "content":
@@ -71,15 +71,15 @@ func TestReflinkOver(t *testing.T) {
 	dir := t.TempDir()
 	src, dst := filepath.Join(dir, "src.img"), filepath.Join(dir, "dst.img")
 	testkit.Put(t, src, "content")
-	if err := reflinkOver(src, dst); !errors.Is(err, os.ErrNotExist) {
+	if err := ReflinkOver(src, dst); !errors.Is(err, os.ErrNotExist) {
 		t.Errorf("missing destination: got %v, want not exist", err)
 	}
 	testkit.Put(t, dst, "present")
-	if err := reflinkOver(filepath.Join(dir, "missing.img"), dst); !errors.Is(err, os.ErrNotExist) {
+	if err := ReflinkOver(filepath.Join(dir, "missing.img"), dst); !errors.Is(err, os.ErrNotExist) {
 		t.Errorf("missing source: got %v, want not exist", err)
 	}
 	want := "content"
-	if err := reflinkOver(src, dst); err != nil {
+	if err := ReflinkOver(src, dst); err != nil {
 		want = "present"
 	}
 	if got := testkit.ReadStart(t, dst, 7); got != want {
@@ -93,7 +93,7 @@ func TestReplaceFile(t *testing.T) {
 	dir := t.TempDir()
 	path := filepath.Join(dir, "tasks.json")
 	for _, content := range []string{"first", "second"} {
-		if err := replaceFile(path, []byte(content)); err != nil {
+		if err := ReplaceFile(path, []byte(content)); err != nil {
 			t.Fatalf("replaceFile: %v", err)
 		}
 		got, err := os.ReadFile(path)
@@ -104,7 +104,7 @@ func TestReplaceFile(t *testing.T) {
 	if info, err := os.Stat(path); err != nil || info.Mode().Perm() != 0o600 {
 		t.Errorf("mode %v, %v, want 0600", info.Mode(), err)
 	}
-	if err := replaceFile(filepath.Join(dir, "missing", "tasks.json"), []byte("x")); err == nil {
+	if err := ReplaceFile(filepath.Join(dir, "missing", "tasks.json"), []byte("x")); err == nil {
 		t.Error("a file was written in a directory that does not exist")
 	}
 	// A directory in the place of the file cannot be replaced by a file.
@@ -112,7 +112,7 @@ func TestReplaceFile(t *testing.T) {
 	if err := os.MkdirAll(filepath.Join(taken, "inside"), 0o700); err != nil {
 		t.Fatal(err)
 	}
-	if err := replaceFile(taken, []byte("x")); err == nil {
+	if err := ReplaceFile(taken, []byte("x")); err == nil {
 		t.Error("a directory that holds a file was replaced")
 	}
 	entries, err := os.ReadDir(dir)
@@ -124,14 +124,14 @@ func TestReplaceFile(t *testing.T) {
 // TestVolumeSpace checks the three readings of the space of a volume.
 func TestVolumeSpace(t *testing.T) {
 	dir := t.TempDir()
-	total, free, err := volumeSpace(dir)
+	total, free, err := VolumeSpace(dir)
 	if err != nil || total == 0 || free > total {
 		t.Fatalf("volumeSpace: %d total, %d free, %v", total, free, err)
 	}
-	if got, err := totalBytes(dir); err != nil || got != int64(total) {
+	if got, err := TotalBytes(dir); err != nil || got != int64(total) {
 		t.Errorf("totalBytes: %d, %v, want %d", got, err, total)
 	}
-	if _, err := totalBytes(filepath.Join(dir, "missing")); err == nil {
+	if _, err := TotalBytes(filepath.Join(dir, "missing")); err == nil {
 		t.Error("the size of the volume of a missing directory was read")
 	}
 }

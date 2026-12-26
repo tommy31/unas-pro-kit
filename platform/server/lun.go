@@ -13,6 +13,7 @@ import (
 	"slices"
 	"strings"
 	"unas-kitd/internal/lio"
+	"unas-kitd/internal/storage"
 	"unas-kitd/internal/web"
 )
 
@@ -123,7 +124,7 @@ func (wr *writer) createLUN(ctx context.Context, _ string, body json.RawMessage)
 		return nil, err
 	}
 	file := filepath.Join(wr.lunDir, in.Name+".img")
-	if err := createImage(file, size, in.ProvisionType == "thick"); err != nil {
+	if err := storage.CreateImage(file, size, in.ProvisionType == "thick"); err != nil {
 		return nil, err
 	}
 	params := map[string]any{"name": in.Name, "file": file, "size": size, "write_back": in.DataSync == "disabled", "targets": iqns}

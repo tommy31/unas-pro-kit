@@ -12,6 +12,7 @@ import (
 	"strings"
 	"testing"
 	"unas-kitd/internal/lio"
+	"unas-kitd/internal/storage"
 	"unas-kitd/internal/testkit"
 	"unas-kitd/internal/web"
 )
@@ -96,10 +97,10 @@ func newWriteSetup(t *testing.T) writeSetup {
 	t.Helper()
 	root := testkit.FakeLIO(t)
 	s := writeSetup{lio: &fakeChanger{t: t, root: root}, lunDir: t.TempDir(), journal: testkit.CaptureJournal(t)}
-	read := api{readRoles: []string{"owner"}, lio: lio.Reader{Root: root}, poolID: testkit.Pool, nics: oneNIC, extents: fileExtents}
+	read := api{readRoles: []string{"owner"}, lio: lio.Reader{Root: root}, poolID: testkit.Pool, nics: oneNIC, extents: storage.FileExtents}
 	s.wr = &writer{
 		read: read, lio: s.lio, now: testkit.FixedNow, lunDir: s.lunDir, roles: []string{"owner"},
-		checkDir: func(string) error { return nil }, clone: copyStart, overwrite: copyOver, free: freeBytes, capacity: totalBytes,
+		checkDir: func(string) error { return nil }, clone: copyStart, overwrite: copyOver, free: storage.FreeBytes, capacity: storage.TotalBytes,
 	}
 	s.srv = httptest.NewServer(newServer("127.0.0.1:0", read, s.wr).Handler)
 	t.Cleanup(s.srv.Close)

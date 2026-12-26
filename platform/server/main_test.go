@@ -12,6 +12,7 @@ import (
 	"testing"
 	"time"
 	"unas-kitd/internal/lio"
+	"unas-kitd/internal/storage"
 	"unas-kitd/internal/testkit"
 	"unas-kitd/internal/web"
 )
@@ -20,7 +21,7 @@ import (
 func testServer(t *testing.T, root string, nics func() (map[string][]net.IP, error)) (*httptest.Server, *testkit.Journal) {
 	t.Helper()
 	out := testkit.CaptureJournal(t)
-	a := api{readRoles: []string{"owner"}, lio: lio.Reader{Root: root}, poolID: testkit.Pool, nics: nics, extents: fileExtents}
+	a := api{readRoles: []string{"owner"}, lio: lio.Reader{Root: root}, poolID: testkit.Pool, nics: nics, extents: storage.FileExtents}
 	srv := httptest.NewServer(newServer("127.0.0.1:0", a, nil).Handler)
 	t.Cleanup(srv.Close)
 	return srv, out

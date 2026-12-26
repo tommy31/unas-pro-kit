@@ -8,6 +8,7 @@ import (
 	"io/fs"
 	"os"
 	"time"
+	"unas-kitd/internal/storage"
 	"unas-kitd/internal/web"
 )
 
@@ -217,7 +218,7 @@ func saveHistory(path string, file historyFile) error {
 	if err != nil {
 		return fmt.Errorf("write the throughput history: %w", err)
 	}
-	if err := replaceFile(path, raw); err != nil {
+	if err := storage.ReplaceFile(path, raw); err != nil {
 		return fmt.Errorf("write the throughput history: %w", err)
 	}
 	return nil

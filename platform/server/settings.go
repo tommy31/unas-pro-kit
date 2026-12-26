@@ -9,6 +9,7 @@ import (
 	"regexp"
 	"slices"
 	"strings"
+	"unas-kitd/internal/storage"
 )
 
 // loopbackAddr rejects any listen address that is not a loopback IP: the
@@ -50,7 +51,7 @@ type settings struct {
 
 // health returns the check of a kit installed in the directory of the settings.
 func (s settings) health() *health {
-	return &health{paths: nasPaths(s.kitDir), configfs: s.configfs, lunDir: s.lunDir, checkDir: checkLUNDir}
+	return &health{paths: nasPaths(s.kitDir), configfs: s.configfs, lunDir: s.lunDir, checkDir: storage.CheckLUNDir}
 }
 
 // sharedDrives returns the directory that holds the Drive shared drives:

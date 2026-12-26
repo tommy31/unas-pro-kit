@@ -17,6 +17,7 @@ import (
 	"strings"
 	"sync"
 	"time"
+	"unas-kitd/internal/storage"
 	"unas-kitd/internal/web"
 )
 
@@ -208,7 +209,7 @@ func (n *notifier) declare(ctx context.Context) error {
 			return err
 		}
 		created = append(created, t.id)
-		if err := replaceFile(n.marker, []byte(strings.Join(created, "\n")+"\n")); err != nil {
+		if err := storage.ReplaceFile(n.marker, []byte(strings.Join(created, "\n")+"\n")); err != nil {
 			return err
 		}
 	}

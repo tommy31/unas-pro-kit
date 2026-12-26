@@ -11,6 +11,7 @@ import (
 	"strings"
 	"testing"
 	"time"
+	"unas-kitd/internal/storage"
 	"unas-kitd/internal/testkit"
 	"unas-kitd/internal/web"
 )
@@ -199,7 +200,7 @@ func TestScheduledSnapshotFailureIsShown(t *testing.T) {
 	if _, answer := s.send(t, http.MethodGet, schedulePath, "", nil); !strings.Contains(answer, "free space") {
 		t.Errorf("the failure is not shown: %s", answer)
 	}
-	s.wr.free = freeBytes
+	s.wr.free = storage.FreeBytes
 	if got := s.tick(t, "12-24 13:30:00"); len(got) != 0 {
 		t.Errorf("a failed instant was tried again: %v", got)
 	}

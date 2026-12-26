@@ -14,6 +14,7 @@ import (
 	"testing"
 	"time"
 	"unas-kitd/internal/lio"
+	"unas-kitd/internal/storage"
 	"unas-kitd/internal/testkit"
 )
 
@@ -37,7 +38,7 @@ func newMetricsSetup(t *testing.T) *metricsSetup {
 	s.dir = filepath.Dir(image)
 	s.m = &metrics{
 		lio:     lio.Reader{Root: s.root},
-		extents: func(context.Context, string) ([]extent, error) { return nil, nil },
+		extents: func(context.Context, string) ([]storage.Extent, error) { return nil, nil },
 		volume:  func(string) (uint64, uint64, error) { return 1000, 400, nil },
 		now:     func() time.Time { return s.at },
 		history: newHistory(),
@@ -332,18 +333,18 @@ func TestMetricsSpace(t *testing.T) {
 	if space.LUNBytes != testkit.ImageSize || *space.VolumeBytes != 1000 || *space.FreeBytes != 400 || space.LUNs[0].ID != testkit.Serial {
 		t.Errorf("sizes: got %+v", space)
 	}
-	places := map[string][]extent{
-		"vm1.img":                             {{1000, 100, 60}},
-		"other.img":                           {{3000, 30, 30}},
-		".snapshots/vm1/a.img":                {{1000, 100, 100}, {2000, 70, 70}, {3000, 30, 30}, {4000, 5, 5}},
-		".snapshots/vm1/b.img":                {{2000, 70, 10}, {5000, 8, 8}},
-		".snapshots/db9/20261224T100000Z.img": {{4000, 5, 5}, {6000, 900, 900}},
+	places := map[string][]storage.Extent{
+		"vm1.img":                             {{Start: 1000, Size: 100, Used: 60}},
+		"other.img":                           {{Start: 3000, Size: 30, Used: 30}},
+		".snapshots/vm1/a.img":                {{Start: 1000, Size: 100, Used: 100}, {Start: 2000, Size: 70, Used: 70}, {Start: 3000, Size: 30, Used: 30}, {Start: 4000, Size: 5, Used: 5}},
+		".snapshots/vm1/b.img":                {{Start: 2000, Size: 70, Used: 10}, {Start: 5000, Size: 8, Used: 8}},
+		".snapshots/db9/20261224T100000Z.img": {{Start: 4000, Size: 5, Used: 5}, {Start: 6000, Size: 900, Used: 900}},
 	}
 	for name := range places {
 		testkit.Put(t, filepath.Join(s.dir, name), "data")
 	}
 	testkit.Put(t, filepath.Join(s.dir, ".snapshots", "vm1", "gone.img"), "data")
-	s.m.extents = func(_ context.Context, path string) ([]extent, error) {
+	s.m.extents = func(_ context.Context, path string) ([]storage.Extent, error) {
 		rel, err := filepath.Rel(s.dir, path)
 		if err != nil {
 			return nil, err
@@ -373,7 +374,7 @@ func TestMetricsSpaceFailures(t *testing.T) {
 	if err := s.m.measureSpace(context.Background()); err != nil {
 		t.Fatal(err)
 	}
-	s.m.extents = func(context.Context, string) ([]extent, error) { return nil, errors.New("no btrfs here") }
+	s.m.extents = func(context.Context, string) ([]storage.Extent, error) { return nil, errors.New("no btrfs here") }
 	if err := s.m.measureSpace(context.Background()); err == nil {
 		t.Fatal("failing extents: no error")
 	}
@@ -381,7 +382,9 @@ func TestMetricsSpaceFailures(t *testing.T) {
 	if got.Space.SnapshotsError != "no btrfs here" || got.Space.SnapshotBytes == nil {
 		t.Errorf("failed measure: got %+v", got.Space)
 	}
-	s.m.extents = func(context.Context, string) ([]extent, error) { return make([]extent, maxMeasuredExtents+1), nil }
+	s.m.extents = func(context.Context, string) ([]storage.Extent, error) {
+		return make([]storage.Extent, maxMeasuredExtents+1), nil
+	}
 	if err := s.m.measureSpace(context.Background()); err == nil || !strings.Contains(err.Error(), "too many extents") {
 		t.Errorf("too many extents: got %v", err)
 	}
@@ -390,8 +393,8 @@ func TestMetricsSpaceFailures(t *testing.T) {
 	if err := s.m.measureSpace(context.Background()); err == nil {
 		t.Error("unreadable snapshot directory: no error")
 	}
-	s.m.volume = volumeSpace
-	if _, _, err := volumeSpace(filepath.Join(s.dir, "missing")); err == nil {
+	s.m.volume = storage.VolumeSpace
+	if _, _, err := storage.VolumeSpace(filepath.Join(s.dir, "missing")); err == nil {
 		t.Error("missing directory: no error")
 	}
 	if status, _ := s.read(t); status != http.StatusOK {
