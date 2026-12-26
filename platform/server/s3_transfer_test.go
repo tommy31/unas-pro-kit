@@ -9,6 +9,7 @@ import (
 	"net/url"
 	"strings"
 	"testing"
+	"unas-kitd/internal/s3"
 	"unas-kitd/internal/testkit"
 	"unas-kitd/internal/web"
 )
@@ -80,7 +81,7 @@ func TestAnUploadLargerThanTheLimitIsRefusedBeforeItIsRead(t *testing.T) {
 	}
 	defer conn.Close()
 	fmt.Fprintf(conn, "PUT %s%sbuckets/backup/object?key=big HTTP/1.1\r\nHost: nas\r\nX-UserId: %s\r\nX-UserRole: owner\r\n"+
-		"X-Expected-Csrf-Token: %s\r\nX-Provided-Csrf-Token: %s\r\nContent-Length: %d\r\n\r\n", web.APIPrefix, s3Path, testkit.User, csrfToken, csrfToken, int64(maxUploadBytes)+1)
+		"X-Expected-Csrf-Token: %s\r\nX-Provided-Csrf-Token: %s\r\nContent-Length: %d\r\n\r\n", web.APIPrefix, s3Path, testkit.User, csrfToken, csrfToken, int64(s3.MaxUploadBytes)+1)
 	resp, err := http.ReadResponse(bufio.NewReader(conn), nil)
 	if err != nil {
 		t.Fatal(err)

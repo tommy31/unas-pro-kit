@@ -12,6 +12,7 @@ import (
 	"slices"
 	"strings"
 	"syscall"
+	"unas-kitd/internal/s3"
 	"unas-kitd/internal/web"
 )
 
@@ -26,7 +27,7 @@ func (b *backups) shares() ([]string, error) {
 	}
 	names := []string{}
 	for _, e := range entries {
-		if !e.IsDir() || !s3SharePattern.MatchString(e.Name()) {
+		if !e.IsDir() || !s3.SharePattern.MatchString(e.Name()) {
 			continue
 		}
 		if info, err := os.Stat(filepath.Join(b.sharesDir, e.Name(), shareDataDir)); err == nil && info.IsDir() {

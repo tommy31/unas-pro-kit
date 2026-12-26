@@ -5,6 +5,7 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+	"unas-kitd/internal/s3"
 )
 
 func TestSetupStates(t *testing.T) {
@@ -16,13 +17,13 @@ func TestSetupStates(t *testing.T) {
 		want                 error
 		message              string
 	}{
-		{name: "no share", settings: "S3_SHARE=\nS3_PORT=9000\nS3_HOSTS=\n", want: errS3NotConfigured},
-		{name: "no hosts", settings: "S3_SHARE=S3\nS3_PORT=9000\n", want: errS3NotConfigured},
+		{name: "no share", settings: "S3_SHARE=\nS3_PORT=9000\nS3_HOSTS=\n", want: s3.ErrNotConfigured},
+		{name: "no hosts", settings: "S3_SHARE=S3\nS3_PORT=9000\n", want: s3.ErrNotConfigured},
 		{name: "bad port", settings: "S3_SHARE=S3\nS3_PORT=90\nS3_HOSTS=nas.lan\n", message: "malformed"},
 		{name: "bad share", settings: "S3_SHARE=../x\nS3_PORT=9000\nS3_HOSTS=nas.lan\n", message: "malformed"},
 		{name: "bad host", settings: "S3_SHARE=S3\nS3_PORT=9000\nS3_HOSTS=nas.lan,bad host\n", message: "malformed"},
-		{name: "no certificate", settings: good, auth: "RCLONE_AUTH_KEY='" + pair + "'\n", want: errS3NotInstalled},
-		{name: "no key pairs", settings: good, cert: true, want: errS3NotInstalled},
+		{name: "no certificate", settings: good, auth: "RCLONE_AUTH_KEY='" + pair + "'\n", want: s3.ErrNotInstalled},
+		{name: "no key pairs", settings: good, cert: true, want: s3.ErrNotInstalled},
 		{name: "unquoted pair", settings: good, cert: true, auth: "RCLONE_AUTH_KEY=" + testKeyID + "," + testSecret + "\n", message: "auth.env is malformed"},
 		{name: "empty pairs", settings: good, cert: true, auth: "RCLONE_AUTH_KEY=''\n", message: "auth.env is malformed"},
 		{name: "second line", settings: good, cert: true, auth: "RCLONE_AUTH_KEY='" + pair + "'\nOTHER=1\n", message: "auth.env is malformed"},
@@ -36,7 +37,7 @@ func TestSetupStates(t *testing.T) {
 		if c.cert {
 			writeFile(t, filepath.Join(dir, "tls.crt"), "certificate")
 		}
-		_, err := s3Config{settings: filepath.Join(dir, "settings.env"), dir: dir}.load()
+		_, err := s3.Config{Settings: filepath.Join(dir, "settings.env"), Dir: dir}.Load()
 		if err == nil || (c.want != nil && err != c.want) || !strings.Contains(err.Error(), c.message) {
 			t.Errorf("%s: got %v, want %v %q", c.name, err, c.want, c.message)
 		}
@@ -48,22 +49,22 @@ func TestSetupStates(t *testing.T) {
 
 func TestSetupReadsTheLastValueAndEveryKeyID(t *testing.T) {
 	b := newS3Bench(t)
-	raw, err := os.ReadFile(b.cfg.settings)
+	raw, err := os.ReadFile(b.cfg.Settings)
 	if err != nil {
 		t.Fatal(err)
 	}
-	writeFile(t, b.cfg.settings, "S3_SHARE=Old\n"+string(raw))
-	setup, err := b.cfg.load()
+	writeFile(t, b.cfg.Settings, "S3_SHARE=Old\n"+string(raw))
+	setup, err := b.cfg.Load()
 	if err != nil {
 		t.Fatal(err)
 	}
-	if setup.share != "S3" || len(setup.hosts) != 2 || strings.Join(setup.keyIDs, " ") != testKeyID+" "+otherKeyID || setup.secret != testSecret {
-		t.Errorf("got share %q, hosts %v, key ids %v", setup.share, setup.hosts, setup.keyIDs)
+	if setup.Share != "S3" || len(setup.Hosts) != 2 || strings.Join(setup.KeyIDs, " ") != testKeyID+" "+otherKeyID || setup.Secret != testSecret {
+		t.Errorf("got share %q, hosts %v, key ids %v", setup.Share, setup.Hosts, setup.KeyIDs)
 	}
-	if _, err := (s3Config{settings: filepath.Join(t.TempDir(), "none"), dir: b.cfg.dir}).load(); err != errS3NotConfigured {
+	if _, err := (s3.Config{Settings: filepath.Join(t.TempDir(), "none"), Dir: b.cfg.Dir}).Load(); err != s3.ErrNotConfigured {
 		t.Errorf("no settings file: got %v", err)
 	}
-	if _, err := (s3Config{settings: t.TempDir(), dir: b.cfg.dir}).load(); err == nil || err == errS3NotConfigured {
+	if _, err := (s3.Config{Settings: t.TempDir(), Dir: b.cfg.Dir}).Load(); err == nil || err == s3.ErrNotConfigured {
 		t.Errorf("settings that cannot be read: got %v", err)
 	}
 	if err := os.Mkdir(filepath.Join(t.TempDir(), "auth.env"), 0o700); err != nil {
@@ -74,7 +75,7 @@ func TestSetupReadsTheLastValueAndEveryKeyID(t *testing.T) {
 		t.Fatal(err)
 	}
 	writeFile(t, filepath.Join(unreadable, "tls.crt"), "certificate")
-	if _, err := (s3Config{settings: b.cfg.settings, dir: unreadable}).load(); err == nil || err == errS3NotInstalled {
+	if _, err := (s3.Config{Settings: b.cfg.Settings, Dir: unreadable}).Load(); err == nil || err == s3.ErrNotInstalled {
 		t.Errorf("key pairs that cannot be read: got %v", err)
 	}
 }

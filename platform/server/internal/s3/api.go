@@ -1,4 +1,6 @@
-package main
+// Package s3 serves the S3 page of Drive: the buckets and the objects of the
+// rclone S3 endpoint of the NAS, read and changed through signed requests.
+package s3
 
 import (
 	"context"
@@ -35,20 +37,20 @@ const (
 	// A bucket is measured over at most this many pages of listPageKeys objects.
 	maxUsagePages = 50
 	// The page deletes at most this many objects in one call.
-	maxPurgeKeys = 1000
+	MaxPurgeKeys = 1000
 )
 
 // What rclone accepts when it creates a bucket.
 var bucketNamePattern = regexp.MustCompile(`^[a-z0-9][a-z0-9-]{1,61}[a-z0-9]$`)
 
-// s3API serves the S3 page. wr gives the roles allowed to use it and the CSRF
+// API serves the S3 page. wr gives the roles allowed to use it and the CSRF
 // check; it is nil when the service is read-only.
-type s3API struct {
-	cfg s3Config
-	// roles are the UniFi OS roles that may use the page. authorize accepts a
+type API struct {
+	Cfg Config
+	// Roles are the UniFi OS roles that may use the page. authorize accepts a
 	// change of the page; without it the service is read-only and has no page.
-	roles     []string
-	authorize func(req *http.Request) error
+	Roles     []string
+	Authorize func(req *http.Request) error
 }
 
 // s3Call is one operation of the page on the S3 server: it returns the document to answer.
@@ -85,8 +87,8 @@ type objectJSON struct {
 	Modified string `json:"modified"`
 }
 
-// listingJSON is one page of the content of a bucket below a prefix.
-type listingJSON struct {
+// ListingJSON is one page of the content of a bucket below a prefix.
+type ListingJSON struct {
 	Bucket  string       `json:"bucket"`
 	Prefix  string       `json:"prefix"`
 	Folders []string     `json:"folders"`
@@ -102,8 +104,8 @@ type s3UsageJSON struct {
 	Complete bool  `json:"complete"`
 }
 
-// checkBucket refuses a bucket name that is not one folder name.
-func checkBucket(name string) error {
+// CheckBucket refuses a bucket name that is not one folder name.
+func CheckBucket(name string) error {
 	if name == "" || len(name) > 255 || name == "." || name == ".." || !utf8.ValidString(name) || strings.ContainsFunc(name, unsafeRune) {
 		return web.BadRequest("this is not the name of a bucket")
 	}
@@ -144,29 +146,29 @@ func checkPrefix(prefix string) error {
 // allow accepts a call of the page from an allowed role only: the objects are
 // data, which the other users of Drive must not read through this service. A
 // change also needs the CSRF token of the session.
-func (a s3API) allow(req *http.Request, change bool) error {
-	if a.authorize == nil {
+func (a API) allow(req *http.Request, change bool) error {
+	if a.Authorize == nil {
 		return web.Refuse(http.StatusNotImplemented, "ErrNotImplemented", "unas-kitd is read-only: the S3 page is not available")
 	}
 	if change {
-		return a.authorize(req)
+		return a.Authorize(req)
 	}
-	if role := req.Header.Get("X-UserRole"); !slices.Contains(a.roles, role) {
+	if role := req.Header.Get("X-UserRole"); !slices.Contains(a.Roles, role) {
 		return web.Refuse(http.StatusForbidden, "ErrForbidden", fmt.Sprintf("role %.40q may not use the S3 page", role))
 	}
 	return nil
 }
 
 // client returns a client of the S3 server, or the refusal that tells the page why there is none.
-func (a s3API) client() (*s3Client, error) {
-	setup, err := a.cfg.load()
-	if errors.Is(err, errS3NotConfigured) || errors.Is(err, errS3NotInstalled) {
+func (a API) client() (*s3Client, error) {
+	setup, err := a.Cfg.Load()
+	if errors.Is(err, ErrNotConfigured) || errors.Is(err, ErrNotInstalled) {
 		return nil, web.Refuse(http.StatusServiceUnavailable, "ErrS3NotInstalled", "the S3 server is not installed: "+err.Error())
 	}
 	if err != nil {
 		return nil, err
 	}
-	return newS3Client(setup)
+	return NewClient(setup)
 }
 
 // allowTime gives one call longer than the service gives by default to read its content and write its answer.
@@ -181,7 +183,7 @@ func allowTime(w http.ResponseWriter, d time.Duration) {
 // handle checks who asks, then runs the call within the given time and answers
 // its document. The journal keeps who made a change and the bucket, key or
 // prefix it is about, never its body.
-func (a s3API) handle(change bool, limit time.Duration, do s3Call) http.HandlerFunc {
+func (a API) handle(change bool, limit time.Duration, do s3Call) http.HandlerFunc {
 	return func(w http.ResponseWriter, req *http.Request) {
 		if err := a.allow(req, change); err != nil {
 			web.RespondError(w, req, err)
@@ -212,8 +214,8 @@ func (a s3API) handle(change bool, limit time.Duration, do s3Call) http.HandlerF
 	}
 }
 
-// routes registers the calls of the S3 page.
-func (a s3API) routes(mux *http.ServeMux) {
+// Routes registers the calls of the S3 page.
+func (a API) Routes(mux *http.ServeMux) {
 	mux.HandleFunc("GET "+s3Route+"status", a.status)
 	mux.HandleFunc("GET "+s3Route+"certificate", a.certificate)
 	mux.HandleFunc("GET "+s3Route+"buckets", a.handle(false, s3CallTimeout, listBuckets))
@@ -230,30 +232,30 @@ func (a s3API) routes(mux *http.ServeMux) {
 
 // status answers GET /ext/s3/status: whether the server is configured,
 // installed and running, and what a client needs to connect, secrets excepted.
-func (a s3API) status(w http.ResponseWriter, req *http.Request) {
+func (a API) status(w http.ResponseWriter, req *http.Request) {
 	if err := a.allow(req, false); err != nil {
 		web.RespondError(w, req, err)
 		return
 	}
-	setup, err := a.cfg.load()
-	doc := s3StatusJSON{State: "running", Share: setup.share, Folder: s3BucketsFolder, Endpoints: []string{}, KeyIDs: setup.keyIDs, MaxUploadBytes: maxUploadBytes}
+	setup, err := a.Cfg.Load()
+	doc := s3StatusJSON{State: "running", Share: setup.Share, Folder: s3BucketsFolder, Endpoints: []string{}, KeyIDs: setup.KeyIDs, MaxUploadBytes: MaxUploadBytes}
 	if doc.KeyIDs == nil {
 		doc.KeyIDs = []string{}
 	}
-	for _, host := range setup.hosts {
-		doc.Endpoints = append(doc.Endpoints, "https://"+net.JoinHostPort(host, setup.port))
+	for _, host := range setup.Hosts {
+		doc.Endpoints = append(doc.Endpoints, "https://"+net.JoinHostPort(host, setup.Port))
 	}
 	switch {
-	case errors.Is(err, errS3NotConfigured):
+	case errors.Is(err, ErrNotConfigured):
 		doc.State, doc.Detail = "not_configured", err.Error()
-	case errors.Is(err, errS3NotInstalled):
+	case errors.Is(err, ErrNotInstalled):
 		doc.State, doc.Detail = "not_installed", err.Error()
 	case err != nil:
 		log.Printf("ERROR read the S3 setup: %v", err)
 		doc.State, doc.Detail = "error", err.Error()
 	default:
-		doc.CertificateExpires = certificateExpiry(setup.cert)
-		doc.State, doc.Detail = probe(req.Context(), setup)
+		doc.CertificateExpires = certificateExpiry(setup.Cert)
+		doc.State, doc.Detail = Probe(req.Context(), setup)
 	}
 	web.WriteJSON(w, http.StatusOK, doc)
 }
@@ -271,13 +273,13 @@ func certificateExpiry(certPEM []byte) string {
 	return cert.NotAfter.UTC().Format(time.RFC3339)
 }
 
-// probe asks the server for its buckets and returns the state the page shows, with its cause.
-func probe(ctx context.Context, setup s3Setup) (string, string) {
-	client, err := newS3Client(setup)
+// Probe asks the server for its buckets and returns the state the page shows, with its cause.
+func Probe(ctx context.Context, setup Setup) (string, string) {
+	client, err := NewClient(setup)
 	if err == nil {
 		ctx, cancel := context.WithTimeout(ctx, s3DialTimeout)
 		defer cancel()
-		_, err = client.buckets(ctx)
+		_, err = client.Buckets(ctx)
 	}
 	var refused *web.Refusal
 	switch {
@@ -291,26 +293,26 @@ func probe(ctx context.Context, setup s3Setup) (string, string) {
 }
 
 // certificate answers GET /ext/s3/certificate: the certificate the clients must trust. It is not a secret.
-func (a s3API) certificate(w http.ResponseWriter, req *http.Request) {
+func (a API) certificate(w http.ResponseWriter, req *http.Request) {
 	if err := a.allow(req, false); err != nil {
 		web.RespondError(w, req, err)
 		return
 	}
-	setup, err := a.cfg.load()
+	setup, err := a.Cfg.Load()
 	if err != nil {
 		web.RespondError(w, req, web.Refuse(http.StatusServiceUnavailable, "ErrS3NotInstalled", "no certificate yet: the S3 server is not installed"))
 		return
 	}
 	w.Header().Set("Content-Type", "application/x-pem-file")
 	w.Header().Set("Content-Disposition", `attachment; filename="unas-s3.crt"`)
-	if _, err := w.Write(setup.cert); err != nil {
+	if _, err := w.Write(setup.Cert); err != nil {
 		log.Printf("ERROR send the S3 certificate: %v", err)
 	}
 }
 
 // listBuckets answers GET /ext/s3/buckets.
 func listBuckets(ctx context.Context, c *s3Client, _ *http.Request, _ json.RawMessage) (any, error) {
-	buckets, err := c.buckets(ctx)
+	buckets, err := c.Buckets(ctx)
 	return map[string][]bucketJSON{"buckets": buckets}, err
 }
 
@@ -345,7 +347,7 @@ func deleteBucket(ctx context.Context, c *s3Client, req *http.Request, _ json.Ra
 	bucket := req.PathValue("bucket")
 	expect, err := expected(req)
 	if err == nil {
-		err = checkBucket(bucket)
+		err = CheckBucket(bucket)
 	}
 	if err != nil {
 		return nil, err
@@ -365,7 +367,7 @@ func deleteFolder(ctx context.Context, c *s3Client, req *http.Request, _ json.Ra
 	bucket, prefix := req.PathValue("bucket"), req.URL.Query().Get("prefix")
 	expect, err := expected(req)
 	if err == nil {
-		err = errors.Join(checkBucket(bucket), checkPrefix(prefix))
+		err = errors.Join(CheckBucket(bucket), checkPrefix(prefix))
 	}
 	if err != nil {
 		return nil, firstRefusal(err)
@@ -393,14 +395,14 @@ func firstRefusal(err error) error {
 // the folders and the objects directly below a prefix, one page at a time.
 func listObjects(ctx context.Context, c *s3Client, req *http.Request, _ json.RawMessage) (any, error) {
 	bucket, prefix := req.PathValue("bucket"), req.URL.Query().Get("prefix")
-	if err := errors.Join(checkBucket(bucket), checkPrefix(prefix)); err != nil {
+	if err := errors.Join(CheckBucket(bucket), checkPrefix(prefix)); err != nil {
 		return nil, firstRefusal(err)
 	}
 	page, err := c.list(ctx, bucket, prefix, req.URL.Query().Get("token"), true)
 	if err != nil {
 		return nil, err
 	}
-	doc := listingJSON{Bucket: bucket, Prefix: prefix, Folders: []string{}, Objects: []objectJSON{}}
+	doc := ListingJSON{Bucket: bucket, Prefix: prefix, Folders: []string{}, Objects: []objectJSON{}}
 	for _, folder := range page.Prefixes {
 		doc.Folders = append(doc.Folders, folder.Prefix)
 	}
@@ -416,12 +418,12 @@ func listObjects(ctx context.Context, c *s3Client, req *http.Request, _ json.Raw
 // measure answers GET /ext/s3/buckets/{bucket}/usage?prefix=P: how many objects there are below a prefix, and their size.
 func measure(ctx context.Context, c *s3Client, req *http.Request, _ json.RawMessage) (any, error) {
 	bucket, prefix := req.PathValue("bucket"), req.URL.Query().Get("prefix")
-	if err := errors.Join(checkBucket(bucket), checkPrefix(prefix)); err != nil {
+	if err := errors.Join(CheckBucket(bucket), checkPrefix(prefix)); err != nil {
 		return nil, firstRefusal(err)
 	}
 	var usage s3UsageJSON
 	until := time.Now().Add(s3UsageBudget)
-	complete, err := c.walk(ctx, bucket, prefix, maxUsagePages, func(_ string, size int64) bool {
+	complete, err := c.Walk(ctx, bucket, prefix, maxUsagePages, func(_ string, size int64) bool {
 		usage.Objects++
 		usage.Bytes += size
 		return time.Now().Before(until)
@@ -433,7 +435,7 @@ func measure(ctx context.Context, c *s3Client, req *http.Request, _ json.RawMess
 // objectExists answers GET /ext/s3/buckets/{bucket}/exists?key=K: whether an upload would replace an object.
 func objectExists(ctx context.Context, c *s3Client, req *http.Request, _ json.RawMessage) (any, error) {
 	bucket, key := req.PathValue("bucket"), req.URL.Query().Get("key")
-	if err := errors.Join(checkBucket(bucket), checkKey(key)); err != nil {
+	if err := errors.Join(CheckBucket(bucket), checkKey(key)); err != nil {
 		return nil, firstRefusal(err)
 	}
 	resp, err := c.send(ctx, http.MethodHead, bucket+"/"+key, nil, nil, 0)
@@ -447,13 +449,13 @@ func objectExists(ctx context.Context, c *s3Client, req *http.Request, _ json.Ra
 	case http.StatusNotFound:
 		return map[string]bool{"exists": false}, nil
 	}
-	return nil, refusalOf(resp)
+	return nil, RefusalOf(resp)
 }
 
 // deleteObject answers DELETE /ext/s3/buckets/{bucket}/object?key=K.
 func deleteObject(ctx context.Context, c *s3Client, req *http.Request, _ json.RawMessage) (any, error) {
 	bucket, key := req.PathValue("bucket"), req.URL.Query().Get("key")
-	if err := errors.Join(checkBucket(bucket), checkKey(key)); err != nil {
+	if err := errors.Join(CheckBucket(bucket), checkKey(key)); err != nil {
 		return nil, firstRefusal(err)
 	}
 	if err := c.call(ctx, http.MethodDelete, bucket+"/"+key, nil, nil); err != nil {

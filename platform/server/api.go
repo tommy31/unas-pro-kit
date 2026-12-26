@@ -5,12 +5,13 @@ import (
 	"net"
 	"unas-kitd/internal/health"
 	"unas-kitd/internal/lio"
+	"unas-kitd/internal/s3"
 	"unas-kitd/internal/storage"
 )
 
 // api answers the read calls of the Drive UI from the live LIO state.
 type api struct {
-	s3      s3Config
+	s3      s3.Config
 	lio     lio.Reader
 	poolID  string
 	nics    func() (map[string][]net.IP, error)

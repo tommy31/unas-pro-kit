@@ -22,6 +22,7 @@ import (
 	"time"
 	"unas-kitd/internal/health"
 	"unas-kitd/internal/lio"
+	"unas-kitd/internal/s3"
 	"unas-kitd/internal/storage"
 	"unas-kitd/internal/unifi"
 	"unas-kitd/internal/web"
@@ -47,11 +48,11 @@ func newServer(addr string, a api, wr *writer) *http.Server {
 	} else {
 		mux.HandleFunc("PATCH "+chapRoute, refuseSecret)
 	}
-	page := s3API{cfg: a.s3}
+	page := s3.API{Cfg: a.s3}
 	if wr != nil {
-		page.roles, page.authorize = wr.roles, wr.authorize
+		page.Roles, page.Authorize = wr.roles, wr.authorize
 	}
-	page.routes(mux)
+	page.Routes(mux)
 	mux.HandleFunc(web.APIPrefix, web.NotImplemented)
 	// The Alarm Manager calls back on the loopback, outside the path the
 	// UniFi OS proxy serves, with the token the kit gave it: it has no user.
@@ -78,7 +79,7 @@ func run(ctx context.Context, s settings) error {
 		return err
 	}
 	read := api{lio: lio.Reader{Root: s.configfs}, poolID: s.poolID, nics: systemNICs, extents: storage.FileExtents, readRoles: roleList(s.readRoles)}
-	read.s3 = s3Config{settings: s.s3Settings, dir: s.s3Dir}
+	read.s3 = s3.Config{Settings: s.s3Settings, Dir: s.s3Dir}
 	read.metrics = newMetrics(read.lio, s.throughput)
 	if s.kitDir != "" {
 		read.health = s.health()

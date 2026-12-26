@@ -1,4 +1,4 @@
-package main
+package s3
 
 import (
 	"context"
@@ -27,13 +27,13 @@ const (
 	s3Region         = "us-east-1"
 	s3SignedHeaders  = "host;x-amz-content-sha256;x-amz-date"
 	unsignedPayload  = "UNSIGNED-PAYLOAD"
-	emptyPayloadHash = "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+	EmptyPayloadHash = "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
 
 	s3DialTimeout = 3 * time.Second
 	s3CallTimeout = 8 * time.Second
 
 	maxAnswerBytes = 8 << 20
-	listPageKeys   = 1000
+	ListPageKeys   = 1000
 )
 
 // s3Client signs and sends the calls of the page to the S3 server.
@@ -59,14 +59,14 @@ type listResult struct {
 	} `xml:"Contents"`
 }
 
-// newS3Client returns a client that reaches the server on the loopback, under
+// NewClient returns a client that reaches the server on the loopback, under
 // the first name its certificate was made for, and trusts that certificate only.
-func newS3Client(setup s3Setup) (*s3Client, error) {
+func NewClient(setup Setup) (*s3Client, error) {
 	roots := x509.NewCertPool()
-	if !roots.AppendCertsFromPEM(setup.cert) {
+	if !roots.AppendCertsFromPEM(setup.Cert) {
 		return nil, errors.New("the S3 certificate file holds no certificate")
 	}
-	loopback := net.JoinHostPort("127.0.0.1", setup.port)
+	loopback := net.JoinHostPort("127.0.0.1", setup.Port)
 	dialer := &net.Dialer{Timeout: s3DialTimeout}
 	transport := &http.Transport{
 		DialContext: func(ctx context.Context, network, _ string) (net.Conn, error) {
@@ -77,15 +77,15 @@ func newS3Client(setup s3Setup) (*s3Client, error) {
 		DisableKeepAlives:   true,
 	}
 	return &s3Client{
-		host:  net.JoinHostPort(setup.hosts[0], setup.port),
-		keyID: setup.keyIDs[0], secret: setup.secret,
+		host:  net.JoinHostPort(setup.Hosts[0], setup.Port),
+		keyID: setup.KeyIDs[0], secret: setup.Secret,
 		http: &http.Client{Transport: transport}, now: time.Now,
 	}, nil
 }
 
-// s3Escape encodes a part of a path or of a query the way AWS signature
+// Escape encodes a part of a path or of a query the way AWS signature
 // version 4 expects: everything but letters, digits, '-', '_', '.' and '~'.
-func s3Escape(text string, keepSlash bool) string {
+func Escape(text string, keepSlash bool) string {
 	var out strings.Builder
 	for i := 0; i < len(text); i++ {
 		c := text[i]
@@ -99,8 +99,8 @@ func s3Escape(text string, keepSlash bool) string {
 	return out.String()
 }
 
-// s3Query writes a query in the canonical form of the signature: sorted and encoded.
-func s3Query(query url.Values) string {
+// Query writes a query in the canonical form of the signature: sorted and encoded.
+func Query(query url.Values) string {
 	names := make([]string, 0, len(query))
 	for name := range query {
 		names = append(names, name)
@@ -108,7 +108,7 @@ func s3Query(query url.Values) string {
 	sort.Strings(names)
 	parts := make([]string, 0, len(names))
 	for _, name := range names {
-		parts = append(parts, s3Escape(name, false)+"="+s3Escape(query.Get(name), false))
+		parts = append(parts, Escape(name, false)+"="+Escape(query.Get(name), false))
 	}
 	return strings.Join(parts, "&")
 }
@@ -120,9 +120,9 @@ func hmacSHA256(key []byte, text string) []byte {
 	return mac.Sum(nil)
 }
 
-// signV4 adds the AWS signature version 4 to a request whose path and query
+// SignV4 adds the AWS signature version 4 to a request whose path and query
 // are already in canonical form.
-func signV4(req *http.Request, keyID, secret, payloadHash string, now time.Time) {
+func SignV4(req *http.Request, keyID, secret, payloadHash string, now time.Time) {
 	stamp := now.UTC().Format("20060102T150405Z")
 	day := stamp[:8]
 	req.Header.Set("X-Amz-Date", stamp)
@@ -146,11 +146,11 @@ func signV4(req *http.Request, keyID, secret, payloadHash string, now time.Time)
 // send signs one call and returns the answer of the server, which the caller
 // closes. body is nil for a call without content; size is its length otherwise.
 func (c *s3Client) send(ctx context.Context, method, resource string, query url.Values, body io.Reader, size int64) (*http.Response, error) {
-	target := "https://" + c.host + s3Escape("/"+resource, true)
+	target := "https://" + c.host + Escape("/"+resource, true)
 	if len(query) > 0 {
-		target += "?" + s3Query(query)
+		target += "?" + Query(query)
 	}
-	hash := emptyPayloadHash
+	hash := EmptyPayloadHash
 	if body == nil || size == 0 {
 		body = http.NoBody
 	} else {
@@ -161,7 +161,7 @@ func (c *s3Client) send(ctx context.Context, method, resource string, query url.
 		return nil, fmt.Errorf("build the S3 call: %w", err)
 	}
 	req.ContentLength = size
-	signV4(req, c.keyID, c.secret, hash, c.now())
+	SignV4(req, c.keyID, c.secret, hash, c.now())
 	resp, err := c.http.Do(req)
 	if errors.Is(err, syscall.ECONNREFUSED) {
 		return nil, web.Refuse(http.StatusServiceUnavailable, "ErrS3Stopped", "the S3 server is not running")
@@ -172,8 +172,8 @@ func (c *s3Client) send(ctx context.Context, method, resource string, query url.
 	return resp, nil
 }
 
-// refusalOf turns an answer of the S3 server that is not a success into what the page shows.
-func refusalOf(resp *http.Response) error {
+// RefusalOf turns an answer of the S3 server that is not a success into what the page shows.
+func RefusalOf(resp *http.Response) error {
 	var doc struct {
 		Code string `xml:"Code"`
 	}
@@ -207,7 +207,7 @@ func (c *s3Client) call(ctx context.Context, method, resource string, query url.
 	}
 	defer resp.Body.Close()
 	if resp.StatusCode != http.StatusOK && resp.StatusCode != http.StatusNoContent {
-		return refusalOf(resp)
+		return RefusalOf(resp)
 	}
 	if out == nil {
 		return nil
@@ -222,8 +222,8 @@ func (c *s3Client) call(ctx context.Context, method, resource string, query url.
 	return nil
 }
 
-// buckets lists the buckets, by name.
-func (c *s3Client) buckets(ctx context.Context) ([]bucketJSON, error) {
+// Buckets lists the buckets, by name.
+func (c *s3Client) Buckets(ctx context.Context) ([]bucketJSON, error) {
 	var doc struct {
 		Buckets []struct {
 			Name         string `xml:"Name"`
@@ -244,7 +244,7 @@ func (c *s3Client) buckets(ctx context.Context) ([]bucketJSON, error) {
 // list returns one page of the objects of a bucket below a prefix: the direct
 // content only when folders is set, everything below otherwise.
 func (c *s3Client) list(ctx context.Context, bucket, prefix, token string, folders bool) (listResult, error) {
-	query := url.Values{"list-type": {"2"}, "max-keys": {strconv.Itoa(listPageKeys)}, "prefix": {prefix}}
+	query := url.Values{"list-type": {"2"}, "max-keys": {strconv.Itoa(ListPageKeys)}, "prefix": {prefix}}
 	if folders {
 		query.Set("delimiter", "/")
 	}
@@ -256,9 +256,9 @@ func (c *s3Client) list(ctx context.Context, bucket, prefix, token string, folde
 	return page, err
 }
 
-// walk visits every object below a prefix, page after page, until visit
+// Walk visits every object below a prefix, page after page, until visit
 // returns false or maxPages pages were read. It reports whether it saw them all.
-func (c *s3Client) walk(ctx context.Context, bucket, prefix string, maxPages int, visit func(key string, size int64) bool) (bool, error) {
+func (c *s3Client) Walk(ctx context.Context, bucket, prefix string, maxPages int, visit func(key string, size int64) bool) (bool, error) {
 	token := ""
 	for range maxPages {
 		page, err := c.list(ctx, bucket, prefix, token, false)
@@ -282,15 +282,15 @@ func (c *s3Client) walk(ctx context.Context, bucket, prefix string, maxPages int
 // than maxPurgeKeys, or when their number is not the one the user was shown.
 func (c *s3Client) purge(ctx context.Context, bucket, prefix string, expect int) (int, error) {
 	var keys []string
-	complete, err := c.walk(ctx, bucket, prefix, 2, func(key string, _ int64) bool {
+	complete, err := c.Walk(ctx, bucket, prefix, 2, func(key string, _ int64) bool {
 		keys = append(keys, key)
-		return len(keys) <= maxPurgeKeys
+		return len(keys) <= MaxPurgeKeys
 	})
 	if err != nil {
 		return 0, err
 	}
 	if !complete {
-		return 0, web.Conflict("more than %d objects: delete them with an S3 client, or delete the folder in Drive", maxPurgeKeys)
+		return 0, web.Conflict("more than %d objects: delete them with an S3 client, or delete the folder in Drive", MaxPurgeKeys)
 	}
 	if len(keys) != expect {
 		return 0, web.Conflict("there are now %d objects, not %d: look at the content again before deleting it", len(keys), expect)
