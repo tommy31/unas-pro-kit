@@ -71,7 +71,7 @@ func (h Handler) create(ctx context.Context, _ string, body json.RawMessage) (an
 	if err != nil {
 		return nil, err
 	}
-	return answer(h.Groups.Create(ctx, in))
+	return web.Answer(h.Groups.Create(ctx, in))
 }
 
 // update answers PATCH /host-groups/{id}.
@@ -80,7 +80,7 @@ func (h Handler) update(ctx context.Context, id string, body json.RawMessage) (a
 	if err != nil {
 		return nil, err
 	}
-	return answer(h.Groups.Update(ctx, id, in))
+	return web.Answer(h.Groups.Update(ctx, id, in))
 }
 
 // remove answers DELETE /host-groups/{id} with an empty document.
@@ -98,13 +98,5 @@ func (h Handler) setCHAP(ctx context.Context, id string, body json.RawMessage) (
 	if err := json.Unmarshal(body, &in); err != nil {
 		return nil, web.BadRequest("body is not a CHAP setting")
 	}
-	return answer(h.Groups.SetCHAP(ctx, id, in))
-}
-
-// answer gives the document of a change to the gate, or its failure alone.
-func answer[T any](doc T, err error) (any, error) {
-	if err != nil {
-		return nil, err
-	}
-	return doc, nil
+	return web.Answer(h.Groups.SetCHAP(ctx, id, in))
 }

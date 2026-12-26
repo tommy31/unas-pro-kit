@@ -220,3 +220,13 @@ func TestDeleteHostGroup(t *testing.T) {
 		t.Errorf("sent %v %v", s.lio.Ops, s.lio.Params)
 	}
 }
+
+// TestDeleteHostGroupRefusedWhileInUse checks that a group with a connected host is kept.
+func TestDeleteHostGroupRefusedWhileInUse(t *testing.T) {
+	s := newSetup(t)
+	s.lio.Connect()
+	status, answer := s.send(t, http.MethodDelete, "host-groups/"+ID(testkit.Target), "", nil)
+	if status != http.StatusConflict || !strings.Contains(answer, testkit.Host) || len(s.lio.Ops) != 0 {
+		t.Errorf("got %d %s, sent %v, want 409 naming the host and no change", status, answer, s.lio.Ops)
+	}
+}

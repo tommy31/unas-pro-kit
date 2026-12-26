@@ -126,7 +126,7 @@ func (a api) getSnapshotUsage(w http.ResponseWriter, req *http.Request) {
 		web.InternalError(w, "read backstores", err)
 		return
 	}
-	b := findSerial(stores, req.PathValue("id"))
+	b := lio.FindSerial(stores, req.PathValue("id"))
 	if b == nil {
 		web.RespondError(w, req, web.NotFound("LUN"))
 		return

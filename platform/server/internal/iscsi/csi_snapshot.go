@@ -45,7 +45,7 @@ func (c csiAPI) store(name string) (lio.Backstore, error) {
 	if err != nil {
 		return lio.Backstore{}, err
 	}
-	b := findStore(stores, name)
+	b := lio.FindStore(stores, name)
 	if b == nil {
 		return lio.Backstore{}, web.NotFound("volume")
 	}

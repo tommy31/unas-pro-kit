@@ -20,6 +20,7 @@ import (
 
 	"github.com/tommy31/unas-pro-kit/platform/server/internal/hostgroup"
 	"github.com/tommy31/unas-pro-kit/platform/server/internal/lio"
+	"github.com/tommy31/unas-pro-kit/platform/server/internal/lun"
 	"github.com/tommy31/unas-pro-kit/platform/server/internal/space"
 	"github.com/tommy31/unas-pro-kit/platform/server/internal/web"
 )
@@ -129,7 +130,7 @@ func (a api) getSnapshots(w http.ResponseWriter, req *http.Request) {
 		web.InternalError(w, "read backstores", err)
 		return
 	}
-	b := findSerial(stores, req.PathValue("id"))
+	b := lio.FindSerial(stores, req.PathValue("id"))
 	if b == nil {
 		web.RespondError(w, req, web.NotFound("LUN"))
 		return
@@ -180,7 +181,7 @@ func (wr *writer) lunInDir(id string) (lio.Backstore, error) {
 	if err != nil {
 		return lio.Backstore{}, err
 	}
-	b := findSerial(stores, id)
+	b := lio.FindSerial(stores, id)
 	if b == nil {
 		return lio.Backstore{}, web.NotFound("LUN")
 	}
@@ -376,7 +377,7 @@ func (wr *writer) restoreSnapshot(snap string) change {
 		if err != nil {
 			return nil, err
 		}
-		if !lunNamePattern.MatchString(in.Name) {
+		if !lun.NamePattern.MatchString(in.Name) {
 			return nil, web.BadRequest("name: 1 to 63 letters, digits, '_', '.' or '-', starting with a letter or digit")
 		}
 		b, err := wr.lunInDir(id)
@@ -402,10 +403,10 @@ func (wr *writer) restoreSnapshot(snap string) change {
 		}
 		params := map[string]any{"name": in.Name, "file": file, "size": source.SizeBytes, "write_back": b.WriteCache, "targets": iqns}
 		if err := wr.lio.Apply(ctx, "create_lun", params); err != nil {
-			wr.discardImage(file)
+			wr.luns.DiscardImage(file)
 			return nil, err
 		}
-		return wr.findLUN(in.Name)
+		return web.Answer(wr.luns.Find(in.Name))
 	}
 }
 
@@ -421,7 +422,7 @@ func (wr *writer) newLUNTargets(in restoreRequest) ([]string, error) {
 			return nil, web.Conflict("a LUN named %q already exists", in.Name)
 		}
 	}
-	return targetIQNs(in.HostGroupIDs, state.Targets)
+	return lun.TargetIQNs(in.HostGroupIDs, state.Targets)
 }
 
 // revertSnapshot answers POST /ext/luns/{id}/snapshots/{snap}/revert: it gives
@@ -551,3 +552,18 @@ func (wr *writer) keepBeforeStop(b lio.Backstore) error {
 	}
 	return nil
 }
+
+// lunSnapshots gives a LUN that is deleted what it asks of its snapshots.
+type lunSnapshots struct{ wr *writer }
+
+// CheckNotHeld refuses while Kubernetes counts on a snapshot of the LUN.
+func (l lunSnapshots) CheckNotHeld(b lio.Backstore) error { return checkNotHeld(b) }
+
+// Remove deletes every snapshot of the LUN.
+func (l lunSnapshots) Remove(b lio.Backstore) error {
+	_, err := removeSnapshots(b)
+	return err
+}
+
+// DropSchedule forgets the snapshot schedule of the LUN.
+func (l lunSnapshots) DropSchedule(id string) error { return l.wr.dropSchedule(id) }

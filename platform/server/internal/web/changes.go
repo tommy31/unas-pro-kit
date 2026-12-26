@@ -50,3 +50,11 @@ func (c Changes) Handle(do Change) http.HandlerFunc {
 		WriteJSON(w, http.StatusOK, result)
 	}
 }
+
+// Answer gives the document of a change to the gate, or its failure alone.
+func Answer[T any](doc T, err error) (any, error) {
+	if err != nil {
+		return nil, err
+	}
+	return doc, nil
+}

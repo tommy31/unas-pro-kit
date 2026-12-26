@@ -9,6 +9,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/tommy31/unas-pro-kit/platform/server/internal/lio"
 	"github.com/tommy31/unas-pro-kit/platform/server/internal/testkit"
 )
 
@@ -40,7 +41,7 @@ func (s csiSetup) serial(t *testing.T, volume string) string {
 	if err != nil {
 		t.Fatal(err)
 	}
-	b := findStore(stores, volume)
+	b := lio.FindStore(stores, volume)
 	if b == nil {
 		t.Fatalf("no volume %s", volume)
 	}

@@ -14,6 +14,7 @@ import (
 
 	"golang.org/x/sys/unix"
 
+	"github.com/tommy31/unas-pro-kit/platform/server/internal/lun"
 	"github.com/tommy31/unas-pro-kit/platform/server/internal/s3"
 	"github.com/tommy31/unas-pro-kit/platform/server/internal/web"
 )
@@ -90,7 +91,7 @@ func plainFolders(data, inside string) ([]string, error) {
 		return nil, err
 	}
 	for _, e := range entries {
-		if e.IsDir() && lunNamePattern.MatchString(e.Name()) {
+		if e.IsDir() && lun.NamePattern.MatchString(e.Name()) {
 			names = append(names, e.Name())
 		}
 	}
@@ -109,7 +110,7 @@ func (b *backups) folder(share, folder string) (string, error) {
 		return "", web.BadRequest("folder: %d levels at most", maxFolderDepth)
 	}
 	for _, part := range parts {
-		if !lunNamePattern.MatchString(part) {
+		if !lun.NamePattern.MatchString(part) {
 			return "", web.BadRequest("folder: each level is 1 to 63 letters, digits, '_', '.' or '-', starting with a letter or digit")
 		}
 	}

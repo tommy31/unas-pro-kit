@@ -17,6 +17,7 @@ import (
 	"time"
 
 	"github.com/tommy31/unas-pro-kit/platform/server/internal/lio"
+	"github.com/tommy31/unas-pro-kit/platform/server/internal/lun"
 	"github.com/tommy31/unas-pro-kit/platform/server/internal/space"
 	"github.com/tommy31/unas-pro-kit/platform/server/internal/storage"
 	"github.com/tommy31/unas-pro-kit/platform/server/internal/testkit"
@@ -48,6 +49,7 @@ func newBackupSetup(t *testing.T) backupSetup {
 		volume: newFakeVolume(), notify: silent{},
 	}
 	s.wr.space = &space.Service{Volume: s.wr.volume, Notify: silent{}, LunDir: s.lunDir}
+	s.wr.luns = &lun.Service{LIO: s.wr.lio, PoolID: testkit.Pool, Dir: s.lunDir, Volume: s.wr.volume, Snapshots: lunSnapshots{s.wr}}
 	for _, dir := range []string{filepath.Join(testShare, shareDataDir), ".temp", "homes"} {
 		if err := os.MkdirAll(filepath.Join(s.shares, dir), 0o770); err != nil {
 			t.Fatal(err)

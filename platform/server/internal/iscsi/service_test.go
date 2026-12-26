@@ -121,17 +121,6 @@ func TestAfterEachWaitsBeforeTheFirstRun(t *testing.T) {
 	}
 }
 
-// TestFindSerial checks the search of a LUN by its identifier.
-func TestFindSerial(t *testing.T) {
-	stores := []lio.Backstore{{Name: "a", Serial: "1"}, {Name: "b", Serial: "2"}}
-	if b := findSerial(stores, "2"); b == nil || b.Name != "b" {
-		t.Errorf("findSerial: %+v, want b", b)
-	}
-	if b := findSerial(stores, "3"); b != nil {
-		t.Errorf("findSerial of an unknown identifier: %+v", b)
-	}
-}
-
 // TestServiceServesWhatTheOtherPackagesAnswer checks the wiring: the health
 // of the kit is a route of Drive, the S3 page exists only when the service
 // writes, and the callback of the Alarm Manager is reached without a user

@@ -14,6 +14,7 @@ import (
 	"syscall"
 	"time"
 
+	"github.com/tommy31/unas-pro-kit/platform/server/internal/lun"
 	"github.com/tommy31/unas-pro-kit/platform/server/internal/web"
 )
 
@@ -118,7 +119,7 @@ func (b *backups) listCopies(w http.ResponseWriter, req *http.Request) {
 		return
 	}
 	for _, e := range entries {
-		if !e.IsDir() || !lunNamePattern.MatchString(e.Name()) {
+		if !e.IsDir() || !lun.NamePattern.MatchString(e.Name()) {
 			continue
 		}
 		copies, err := copiesIn(data, filepath.Join(folder, e.Name()), e.Name())
@@ -146,7 +147,7 @@ func (b *backups) copySource(in copyRestoreRequest) (copySource, error) {
 	if err != nil {
 		return copySource{}, err
 	}
-	if !lunNamePattern.MatchString(in.Lun) || !backupCopyPattern.MatchString(in.Copy) {
+	if !lun.NamePattern.MatchString(in.Lun) || !backupCopyPattern.MatchString(in.Copy) {
 		return copySource{}, web.BadRequest("lun and copy must name a copy as the list gives it")
 	}
 	data := filepath.Join(b.sharesDir, in.Share, shareDataDir)
@@ -188,7 +189,7 @@ func (b *backups) deleteCopy(_ context.Context, _ string, body json.RawMessage) 
 	if err != nil {
 		return nil, err
 	}
-	if !lunNamePattern.MatchString(in.Lun) || !backupCopyPattern.MatchString(in.Copy) {
+	if !lun.NamePattern.MatchString(in.Lun) || !backupCopyPattern.MatchString(in.Copy) {
 		return nil, web.BadRequest("lun and copy must name a copy as the list gives it")
 	}
 	if b.job != nil {
@@ -223,7 +224,7 @@ func (b *backups) restoreCopy(_ context.Context, _ string, body json.RawMessage)
 	if err != nil {
 		return nil, err
 	}
-	if !lunNamePattern.MatchString(in.Name) {
+	if !lun.NamePattern.MatchString(in.Name) {
 		return nil, web.BadRequest("name: 1 to 63 letters, digits, '_', '.' or '-', starting with a letter or digit")
 	}
 	if b.job != nil {
@@ -280,7 +281,7 @@ func (b *backups) conclude(ctx context.Context, in copyRestoreRequest, file stri
 		slog.Info("copy restored as a LUN", "copy", doc.Copy, "lun", in.Name)
 		return
 	}
-	b.wr.discardImage(file)
+	b.wr.luns.DiscardImage(file)
 	doc.State, doc.Error = backupFailed, err.Error()
 	if errors.Is(err, context.Canceled) {
 		doc.State, doc.Error = backupCancelled, "cancelled"

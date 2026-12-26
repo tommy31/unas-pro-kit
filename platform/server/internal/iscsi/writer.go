@@ -7,6 +7,7 @@ import (
 	"time"
 
 	"github.com/tommy31/unas-pro-kit/platform/server/internal/lio"
+	"github.com/tommy31/unas-pro-kit/platform/server/internal/lun"
 	"github.com/tommy31/unas-pro-kit/platform/server/internal/space"
 	"github.com/tommy31/unas-pro-kit/platform/server/internal/web"
 )
@@ -46,6 +47,8 @@ type writer struct {
 	lunDir string
 	roles  []string
 	volume volume
+	// luns creates, changes and deletes the LUNs.
+	luns *lun.Service
 	// space is the reserve of free space that snapshots and backups respect.
 	space    *space.Service
 	notify   notifier
@@ -60,9 +63,6 @@ type change func(ctx context.Context, id string, body json.RawMessage) (any, err
 func (wr *writer) routes(mux *http.ServeMux) {
 	space.Handler{Space: wr.space}.Routes(mux)
 	mux.HandleFunc("POST "+beforeStopRoute, wr.handle(wr.snapshotBeforeStop))
-	mux.HandleFunc("POST "+web.APIPrefix+"luns", wr.handle(wr.createLUN))
-	mux.HandleFunc("PATCH "+web.APIPrefix+"luns/{id}", wr.handle(wr.updateLUN))
-	mux.HandleFunc("DELETE "+web.APIPrefix+"luns/{id}", wr.handle(wr.deleteLUN))
 	wr.snapshotRoutes(mux)
 	if wr.backups != nil {
 		wr.backups.routes(mux)

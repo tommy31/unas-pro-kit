@@ -16,6 +16,7 @@ import (
 
 	"github.com/tommy31/unas-pro-kit/platform/server/internal/hostgroup"
 	"github.com/tommy31/unas-pro-kit/platform/server/internal/lio"
+	"github.com/tommy31/unas-pro-kit/platform/server/internal/lun"
 	"github.com/tommy31/unas-pro-kit/platform/server/internal/storage"
 	"github.com/tommy31/unas-pro-kit/platform/server/internal/web"
 )
@@ -145,44 +146,13 @@ func (c csiAPI) handle(do volumeChange) http.HandlerFunc {
 // targetIQN returns the IQN of the target of a volume.
 func (c csiAPI) targetIQN(name string) string { return c.base + ":" + name }
 
-// findStore returns the storage object with the given name, if LIO holds it.
-func findStore(stores []lio.Backstore, name string) *lio.Backstore {
-	for i := range stores {
-		if stores[i].Name == name {
-			return &stores[i]
-		}
-	}
-	return nil
-}
-
-// findSerial returns the storage object with the given identifier, the one
-// the Drive API names a LUN by, if LIO holds it.
-func findSerial(stores []lio.Backstore, id string) *lio.Backstore {
-	for i := range stores {
-		if stores[i].Serial == id {
-			return &stores[i]
-		}
-	}
-	return nil
-}
-
-// findTarget returns the target with the given IQN, if LIO holds it.
-func findTarget(targets []lio.Target, iqn string) *lio.Target {
-	for i := range targets {
-		if targets[i].IQN == iqn {
-			return &targets[i]
-		}
-	}
-	return nil
-}
-
 // volume describes a volume from the live state of LIO.
 func (c csiAPI) volume(name string) (volumeJSON, error) {
 	state, err := c.wr.lio.State()
 	if err != nil {
 		return volumeJSON{}, err
 	}
-	store := findStore(state.Stores, name)
+	store := lio.FindStore(state.Stores, name)
 	if store == nil {
 		return volumeJSON{}, web.NotFound("volume")
 	}
@@ -190,7 +160,7 @@ func (c csiAPI) volume(name string) (volumeJSON, error) {
 		Name: name, SizeBytes: store.SizeBytes, TargetIQN: c.targetIQN(name), LUN: volumeLUN,
 		Initiators: []string{}, ActiveInitiators: []string{},
 	}
-	if t := findTarget(state.Targets, v.TargetIQN); t != nil {
+	if t := lio.FindTarget(state.Targets, v.TargetIQN); t != nil {
 		for _, i := range t.Initiators {
 			v.Initiators = append(v.Initiators, i.IQN)
 		}
@@ -226,8 +196,8 @@ func checkVolume(name string, in volumeRequest) error {
 		return badVolumeName()
 	case in.SizeBytes < minVolumeBytes || in.SizeBytes > maxVolumeBytes:
 		return web.BadRequest("sizeBytes must be between %d and %d", minVolumeBytes, int64(maxVolumeBytes))
-	case in.SizeBytes%sectorBytes != 0:
-		return web.BadRequest("sizeBytes must be a multiple of %d", sectorBytes)
+	case in.SizeBytes%lun.SectorBytes != 0:
+		return web.BadRequest("sizeBytes must be a multiple of %d", lun.SectorBytes)
 	}
 	return nil
 }
@@ -247,14 +217,14 @@ func (c csiAPI) putVolume(ctx context.Context, req *http.Request, body json.RawM
 	if err != nil {
 		return nil, err
 	}
-	if store := findStore(state.Stores, name); store == nil {
+	if store := lio.FindStore(state.Stores, name); store == nil {
 		if err := c.createStore(ctx, name, in); err != nil {
 			return nil, err
 		}
 	} else if store.SizeBytes != in.SizeBytes {
 		return nil, web.Conflict("volume %q already exists with %d bytes", name, store.SizeBytes)
 	}
-	if findTarget(state.Targets, c.targetIQN(name)) == nil {
+	if lio.FindTarget(state.Targets, c.targetIQN(name)) == nil {
 		params := map[string]any{
 			"iqn": c.targetIQN(name), "alias": name, "enabled": true,
 			"backstores": []string{name}, "initiators": []map[string]string{},
@@ -285,7 +255,7 @@ func (c csiAPI) createStore(ctx context.Context, name string, in volumeRequest) 
 	}
 	params := map[string]any{"name": name, "file": file, "size": in.SizeBytes, "write_back": in.WriteCache, "targets": []string{}}
 	if err := c.wr.lio.Apply(ctx, "create_lun", params); err != nil {
-		c.wr.discardImage(file)
+		c.wr.luns.DiscardImage(file)
 		return err
 	}
 	return nil
@@ -315,7 +285,7 @@ func (c csiAPI) deleteVolume(ctx context.Context, req *http.Request, _ json.RawM
 	if err != nil {
 		return nil, err
 	}
-	t, store := findTarget(state.Targets, c.targetIQN(name)), findStore(state.Stores, name)
+	t, store := lio.FindTarget(state.Targets, c.targetIQN(name)), lio.FindStore(state.Stores, name)
 	if t == nil && store == nil {
 		return nil, web.NotFound("volume")
 	}
@@ -335,7 +305,7 @@ func (c csiAPI) deleteVolume(ctx context.Context, req *http.Request, _ json.RawM
 	if store == nil {
 		return struct{}{}, nil
 	}
-	return c.wr.deleteLUN(ctx, store.Serial, nil)
+	return web.Answer(struct{}{}, c.wr.luns.Delete(ctx, store.Serial))
 }
 
 // changeInitiator answers PUT and DELETE /volumes/{name}/initiators/{iqn}: it
@@ -354,7 +324,7 @@ func (c csiAPI) changeInitiator(allow bool) volumeChange {
 		if err != nil {
 			return nil, err
 		}
-		t := findTarget(state.Targets, c.targetIQN(name))
+		t := lio.FindTarget(state.Targets, c.targetIQN(name))
 		if t == nil {
 			return nil, web.NotFound("volume")
 		}

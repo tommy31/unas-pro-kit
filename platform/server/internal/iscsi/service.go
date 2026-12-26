@@ -21,6 +21,7 @@ import (
 	"github.com/tommy31/unas-pro-kit/platform/server/internal/health"
 	"github.com/tommy31/unas-pro-kit/platform/server/internal/hostgroup"
 	"github.com/tommy31/unas-pro-kit/platform/server/internal/lio"
+	"github.com/tommy31/unas-pro-kit/platform/server/internal/lun"
 	"github.com/tommy31/unas-pro-kit/platform/server/internal/s3"
 	"github.com/tommy31/unas-pro-kit/platform/server/internal/space"
 	"github.com/tommy31/unas-pro-kit/platform/server/internal/storage"
@@ -51,12 +52,16 @@ type service struct {
 func newServer(addr string, s service) *http.Server {
 	a, wr := s.read, s.wr
 	mux := http.NewServeMux()
-	mux.HandleFunc("GET "+web.APIPrefix+"luns", a.listLUNs)
 	groups := hostgroup.Handler{Groups: &hostgroup.Service{LIO: lio.NewStore(a.lio, nil), NICs: a.nics}}
 	if wr != nil {
 		groups.Groups.LIO, groups.Changes = wr.lio, wr.changes()
 	}
 	groups.ReadRoutes(mux)
+	luns := lun.Handler{LUNs: &lun.Service{LIO: groups.Groups.LIO, PoolID: a.poolID}}
+	if wr != nil {
+		luns.LUNs, luns.Changes = wr.luns, wr.changes()
+	}
+	luns.ReadRoutes(mux)
 	mux.HandleFunc("GET "+snapshotsRoute, a.getSnapshots)
 	mux.HandleFunc("GET "+usageRoute, slow(a.getSnapshotUsage))
 	if s.metrics != nil {
@@ -67,6 +72,7 @@ func newServer(addr string, s service) *http.Server {
 	}
 	if wr != nil && len(wr.roles) > 0 {
 		groups.WriteRoutes(mux)
+		luns.WriteRoutes(mux)
 		wr.routes(mux)
 	} else {
 		mux.HandleFunc("PATCH "+hostgroup.CHAPRoute, hostgroup.RefuseSecret)
@@ -142,6 +148,7 @@ func newService(work context.Context, s config.Config) (service, error) {
 		lunDir: s.LunDir, roles: config.Roles(s.WriteRoles), volume: storage.Btrfs{}, notify: silent{},
 		space: &space.Service{Volume: storage.Btrfs{}, Reserve: space.Reserve{WarnPercent: s.SpaceWarn, BlockPercent: s.SpaceBlock}, Notify: silent{}, LunDir: s.LunDir},
 	}
+	wr.luns = &lun.Service{LIO: wr.lio, PoolID: s.PoolID, Dir: s.LunDir, Volume: wr.volume, Snapshots: lunSnapshots{wr}}
 	wr.backups = &backups{wr: wr, sharesDir: s.SharedDrives(), ctx: work, copy: sparseCopy}
 	wr.space.SharesDir = s.SharedDrives()
 	if s.AlarmAgent != "" {
