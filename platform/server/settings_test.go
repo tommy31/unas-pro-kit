@@ -6,6 +6,7 @@ import (
 	"path/filepath"
 	"testing"
 	"time"
+	"unas-kitd/internal/web"
 )
 
 // validSettings returns settings the service accepts, on a free port.
@@ -36,7 +37,7 @@ func TestRefusesRolesThatMayNotRead(t *testing.T) {
 	paths := []string{"luns", "host-groups", "host-groups/unknown/chap", "luns/unknown/snapshots", "not-a-route"}
 	for _, role := range []string{"viewer", "admin", ""} {
 		for _, path := range paths {
-			req, err := http.NewRequest(http.MethodGet, srv.URL+apiPrefix+path, nil)
+			req, err := http.NewRequest(http.MethodGet, srv.URL+web.APIPrefix+path, nil)
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -55,7 +56,7 @@ func TestRefusesRolesThatMayNotRead(t *testing.T) {
 	if logged.applied() != 0 {
 		t.Errorf("refused calls were applied: %s", logged)
 	}
-	if status, _ := do(t, srv, http.MethodGet, apiPrefix+"luns", "", "user-1"); status != http.StatusOK {
+	if status, _ := do(t, srv, http.MethodGet, web.APIPrefix+"luns", "", "user-1"); status != http.StatusOK {
 		t.Errorf("reader role: got %d, want 200", status)
 	}
 }

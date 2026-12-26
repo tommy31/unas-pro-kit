@@ -12,6 +12,7 @@ import (
 	"slices"
 	"strings"
 	"syscall"
+	"unas-kitd/internal/web"
 )
 
 // shareDataDir is the directory of a shared drive that holds its files.
@@ -54,15 +55,15 @@ func (b *backups) listFolders(w http.ResponseWriter, req *http.Request) {
 	defer b.wr.mu.Unlock()
 	share, inside := req.URL.Query().Get("share"), req.URL.Query().Get("folder")
 	if _, err := b.folder(share, inside); err != nil {
-		respondError(w, req, err)
+		web.RespondError(w, req, err)
 		return
 	}
 	names, err := plainFolders(filepath.Join(b.sharesDir, share, shareDataDir), filepath.FromSlash(inside))
 	if err != nil {
-		internalError(w, "list the folders of the shared drive", err)
+		web.InternalError(w, "list the folders of the shared drive", err)
 		return
 	}
-	writeJSON(w, http.StatusOK, map[string][]string{"folders": names})
+	web.WriteJSON(w, http.StatusOK, map[string][]string{"folders": names})
 }
 
 // plainFolders lists the folders a task can name directly inside a folder
@@ -99,14 +100,14 @@ func plainFolders(data, inside string) ([]string, error) {
 func (b *backups) folder(share, folder string) (string, error) {
 	parts := strings.FieldsFunc(folder, func(r rune) bool { return r == '/' })
 	if folder != strings.Join(parts, "/") {
-		return "", badRequest("folder: names joined by one '/', with none at either end")
+		return "", web.BadRequest("folder: names joined by one '/', with none at either end")
 	}
 	if len(parts) > maxFolderDepth {
-		return "", badRequest("folder: %d levels at most", maxFolderDepth)
+		return "", web.BadRequest("folder: %d levels at most", maxFolderDepth)
 	}
 	for _, part := range parts {
 		if !lunNamePattern.MatchString(part) {
-			return "", badRequest("folder: each level is 1 to 63 letters, digits, '_', '.' or '-', starting with a letter or digit")
+			return "", web.BadRequest("folder: each level is 1 to 63 letters, digits, '_', '.' or '-', starting with a letter or digit")
 		}
 	}
 	names, err := b.shares()
@@ -114,7 +115,7 @@ func (b *backups) folder(share, folder string) (string, error) {
 		return "", err
 	}
 	if !slices.Contains(names, share) {
-		return "", badRequest("share: no shared drive named %q", share)
+		return "", web.BadRequest("share: no shared drive named %q", share)
 	}
 	return filepath.Join(b.sharesDir, share, shareDataDir, filepath.FromSlash(folder)), nil
 }

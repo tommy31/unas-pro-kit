@@ -5,9 +5,10 @@ import (
 	"encoding/json"
 	"net/http"
 	"regexp"
+	"unas-kitd/internal/web"
 )
 
-const chapRoute = apiPrefix + "ext/host-groups/{id}/chap"
+const chapRoute = web.APIPrefix + "ext/host-groups/{id}/chap"
 
 var (
 	chapUserPattern = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9._:@-]{0,62}$`)
@@ -33,21 +34,21 @@ type chapRequest struct {
 func (a api) getCHAP(w http.ResponseWriter, req *http.Request) {
 	targets, err := a.lio.targets()
 	if err != nil {
-		internalError(w, "read targets", err)
+		web.InternalError(w, "read targets", err)
 		return
 	}
 	for _, t := range targets {
 		if hostGroupID(t.IQN) == req.PathValue("id") {
-			writeJSON(w, http.StatusOK, chapJSON{Enabled: t.CHAP, Username: t.CHAPUser})
+			web.WriteJSON(w, http.StatusOK, chapJSON{Enabled: t.CHAP, Username: t.CHAPUser})
 			return
 		}
 	}
-	writeError(w, http.StatusNotFound, "ErrNotFound", "no host group with this identifier")
+	web.WriteError(w, http.StatusNotFound, "ErrNotFound", "no host group with this identifier")
 }
 
 // refuseSecret answers a CHAP change when the service is read-only, without reading its body.
 func refuseSecret(w http.ResponseWriter, _ *http.Request) {
-	writeError(w, http.StatusNotImplemented, "ErrNotImplemented", "unas-kitd is read-only: CHAP cannot be changed")
+	web.WriteError(w, http.StatusNotImplemented, "ErrNotImplemented", "unas-kitd is read-only: CHAP cannot be changed")
 }
 
 // checkCHAP validates the credentials of a host group that will require CHAP.
@@ -55,9 +56,9 @@ func refuseSecret(w http.ResponseWriter, _ *http.Request) {
 func checkCHAP(in chapRequest) error {
 	switch {
 	case !chapUserPattern.MatchString(in.Username) || in.Username == unsetAuth:
-		return badRequest("CHAP user name: 1 to 63 letters, digits, '.', '_', ':', '@' or '-', starting with a letter or digit")
+		return web.BadRequest("CHAP user name: 1 to 63 letters, digits, '.', '_', ':', '@' or '-', starting with a letter or digit")
 	case !chapSecretPattern.MatchString(in.Secret):
-		return badRequest("CHAP secret: 12 to 32 letters, digits or punctuation, without space, quote or backslash")
+		return web.BadRequest("CHAP secret: 12 to 32 letters, digits or punctuation, without space, quote or backslash")
 	}
 	return nil
 }
@@ -68,7 +69,7 @@ func checkCHAP(in chapRequest) error {
 func (wr *writer) setCHAP(ctx context.Context, id string, body json.RawMessage) (any, error) {
 	var in chapRequest
 	if err := json.Unmarshal(body, &in); err != nil {
-		return nil, badRequest("body is not a CHAP setting")
+		return nil, web.BadRequest("body is not a CHAP setting")
 	}
 	params := map[string]any{"enabled": in.Enabled}
 	if in.Enabled {
@@ -91,7 +92,7 @@ func (wr *writer) setCHAP(ctx context.Context, id string, body json.RawMessage) 
 		}
 		return wr.findCHAP(t.IQN)
 	}
-	return nil, notFound("host group")
+	return nil, web.NotFound("host group")
 }
 
 // findCHAP returns the CHAP setting the panel expects after a change.
@@ -105,5 +106,5 @@ func (wr *writer) findCHAP(iqn string) (any, error) {
 			return chapJSON{Enabled: t.CHAP, Username: t.CHAPUser}, nil
 		}
 	}
-	return nil, notFound("host group")
+	return nil, web.NotFound("host group")
 }

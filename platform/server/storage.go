@@ -7,6 +7,7 @@ import (
 	"os"
 	"path/filepath"
 	"syscall"
+	"unas-kitd/internal/web"
 	"unsafe"
 )
 
@@ -19,7 +20,7 @@ const (
 func createImage(path string, size int64, thick bool) error {
 	f, err := os.OpenFile(path, os.O_CREATE|os.O_EXCL|os.O_WRONLY, 0o600)
 	if errors.Is(err, os.ErrExist) {
-		return conflict("an image named %s already exists", filepath.Base(path))
+		return web.Conflict("an image named %s already exists", filepath.Base(path))
 	}
 	if err != nil {
 		return fmt.Errorf("create image: %w", err)

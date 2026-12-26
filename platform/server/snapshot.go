@@ -15,10 +15,11 @@ import (
 	"strings"
 	"syscall"
 	"time"
+	"unas-kitd/internal/web"
 )
 
 const (
-	snapshotsRoute = apiPrefix + "ext/luns/{id}/snapshots"
+	snapshotsRoute = web.APIPrefix + "ext/luns/{id}/snapshots"
 	snapshotRoute  = snapshotsRoute + "/{snap}"
 	restoreRoute   = snapshotRoute + "/restore"
 	revertRoute    = snapshotRoute + "/revert"
@@ -119,20 +120,20 @@ func listSnapshots(b backstore) ([]snapshotJSON, error) {
 func (a api) getSnapshots(w http.ResponseWriter, req *http.Request) {
 	stores, err := a.lio.backstores()
 	if err != nil {
-		internalError(w, "read backstores", err)
+		web.InternalError(w, "read backstores", err)
 		return
 	}
 	b := findSerial(stores, req.PathValue("id"))
 	if b == nil {
-		respondError(w, req, notFound("LUN"))
+		web.RespondError(w, req, web.NotFound("LUN"))
 		return
 	}
 	list, err := listSnapshots(*b)
 	if err != nil {
-		internalError(w, "list snapshots", err)
+		web.InternalError(w, "list snapshots", err)
 		return
 	}
-	writeJSON(w, http.StatusOK, map[string][]snapshotJSON{"snapshots": list})
+	web.WriteJSON(w, http.StatusOK, map[string][]snapshotJSON{"snapshots": list})
 }
 
 // slow gives a snapshot call the time it may need, beyond the write timeout
@@ -140,7 +141,7 @@ func (a api) getSnapshots(w http.ResponseWriter, req *http.Request) {
 func slow(next http.HandlerFunc) http.HandlerFunc {
 	return func(w http.ResponseWriter, req *http.Request) {
 		if err := http.NewResponseController(w).SetWriteDeadline(time.Now().Add(snapshotTimeout)); err != nil {
-			internalError(w, "extend the answer deadline", err)
+			web.InternalError(w, "extend the answer deadline", err)
 			return
 		}
 		next(w, req)
@@ -175,10 +176,10 @@ func (wr *writer) lunInDir(id string) (backstore, error) {
 	}
 	b := findSerial(stores, id)
 	if b == nil {
-		return backstore{}, notFound("LUN")
+		return backstore{}, web.NotFound("LUN")
 	}
 	if filepath.Dir(b.File) != filepath.Clean(wr.lunDir) {
-		return backstore{}, conflict("the image of %q is outside %s: it cannot be snapshotted", b.Name, wr.lunDir)
+		return backstore{}, web.Conflict("the image of %q is outside %s: it cannot be snapshotted", b.Name, wr.lunDir)
 	}
 	return *b, nil
 }
@@ -196,7 +197,7 @@ func (wr *writer) checkRoom(name string, used int64) error {
 		return err
 	}
 	if free < used {
-		return conflict("not enough free space to keep a copy of %q: it holds %d bytes, %d are free", name, used, free)
+		return web.Conflict("not enough free space to keep a copy of %q: it holds %d bytes, %d are free", name, used, free)
 	}
 	return nil
 }
@@ -238,7 +239,7 @@ func (wr *writer) snapshotAs(b backstore, suffix string) (snapshotJSON, error) {
 	id := created.Format(snapshotLayout) + suffix
 	err := wr.clone(b.File, filepath.Join(dir, id+".img"))
 	if errors.Is(err, os.ErrExist) {
-		return snapshotJSON{}, conflict("a snapshot of %q was already taken this second", b.Name)
+		return snapshotJSON{}, web.Conflict("a snapshot of %q was already taken this second", b.Name)
 	}
 	if err != nil {
 		return snapshotJSON{}, err
@@ -272,7 +273,7 @@ func checkNotHeld(b backstore) error {
 		return err
 	}
 	if len(held) > 0 {
-		return conflict("%q has %d snapshots taken by Kubernetes (%s): delete their VolumeSnapshot first", b.Name, len(held), strings.Join(held, ", "))
+		return web.Conflict("%q has %d snapshots taken by Kubernetes (%s): delete their VolumeSnapshot first", b.Name, len(held), strings.Join(held, ", "))
 	}
 	return nil
 }
@@ -280,12 +281,12 @@ func checkNotHeld(b backstore) error {
 // snapshotFile returns the image of one snapshot of a LUN, which must exist.
 func snapshotFile(b backstore, snap string) (snapshotImage, error) {
 	if !snapshotIDPattern.MatchString(snap) {
-		return snapshotImage{}, badRequest("snapshot identifier must look like 20261224T143501Z")
+		return snapshotImage{}, web.BadRequest("snapshot identifier must look like 20261224T143501Z")
 	}
 	image := snapshotImage{File: filepath.Join(snapshotsOf(b), snap+".img")}
 	info, err := os.Stat(image.File)
 	if errors.Is(err, os.ErrNotExist) {
-		return image, notFound("snapshot")
+		return image, web.NotFound("snapshot")
 	}
 	if err != nil {
 		return image, fmt.Errorf("snapshot %s of %s: %w", snap, b.Name, err)
@@ -310,7 +311,7 @@ func (wr *writer) deleteSnapshot(snap string) change {
 			return nil, err
 		}
 		if _, held, byKubernetes := strings.Cut(snap, kubernetesMark); byKubernetes {
-			return nil, conflict("this snapshot was taken by Kubernetes: delete its VolumeSnapshot, %s", held)
+			return nil, web.Conflict("this snapshot was taken by Kubernetes: delete its VolumeSnapshot, %s", held)
 		}
 		if err := os.Remove(image.File); err != nil {
 			return nil, fmt.Errorf("delete snapshot %s of %s: %w", snap, b.Name, err)
@@ -365,12 +366,12 @@ func removeSnapshots(b backstore) (int, error) {
 // file system inside keeps the identifier of the original.
 func (wr *writer) restoreSnapshot(snap string) change {
 	return func(ctx context.Context, id string, body json.RawMessage) (any, error) {
-		in, err := decodeBody[restoreRequest](body)
+		in, err := web.DecodeBody[restoreRequest](body)
 		if err != nil {
 			return nil, err
 		}
 		if !lunNamePattern.MatchString(in.Name) {
-			return nil, badRequest("name: 1 to 63 letters, digits, '_', '.' or '-', starting with a letter or digit")
+			return nil, web.BadRequest("name: 1 to 63 letters, digits, '_', '.' or '-', starting with a letter or digit")
 		}
 		b, err := wr.lunInDir(id)
 		if err != nil {
@@ -389,7 +390,7 @@ func (wr *writer) restoreSnapshot(snap string) change {
 		}
 		file := filepath.Join(wr.lunDir, in.Name+".img")
 		if err := wr.clone(source.File, file); errors.Is(err, os.ErrExist) {
-			return nil, conflict("an image named %s already exists", filepath.Base(file))
+			return nil, web.Conflict("an image named %s already exists", filepath.Base(file))
 		} else if err != nil {
 			return nil, err
 		}
@@ -411,7 +412,7 @@ func (wr *writer) newLUNTargets(in restoreRequest) ([]string, error) {
 	}
 	for _, b := range state.stores {
 		if b.Name == in.Name {
-			return nil, conflict("a LUN named %q already exists", in.Name)
+			return nil, web.Conflict("a LUN named %q already exists", in.Name)
 		}
 	}
 	return targetIQNs(in.HostGroupIDs, state.targets)
@@ -436,7 +437,7 @@ func (wr *writer) revertSnapshot(snap string) change {
 			return nil, err
 		}
 		if source.SizeBytes != b.SizeBytes {
-			return nil, conflict("snapshot %s has not the size of %q: %d bytes for %d", snap, b.Name, source.SizeBytes, b.SizeBytes)
+			return nil, web.Conflict("snapshot %s has not the size of %q: %d bytes for %d", snap, b.Name, source.SizeBytes, b.SizeBytes)
 		}
 		if err := wr.checkNoHost(b.Name); err != nil {
 			return nil, err
@@ -484,14 +485,14 @@ func (wr *writer) checkNoHost(name string) error {
 	}
 	for _, t := range targets {
 		if hosts := activeHosts(t); slices.Contains(t.Backstores, name) && len(hosts) > 0 {
-			return conflict("LUN %q is in use by %s: unmount and disconnect it first", name, strings.Join(hosts, ", "))
+			return web.Conflict("LUN %q is in use by %s: unmount and disconnect it first", name, strings.Join(hosts, ", "))
 		}
 	}
 	return nil
 }
 
 const (
-	beforeStopRoute = apiPrefix + "ext/snapshots/before-stop"
+	beforeStopRoute = web.APIPrefix + "ext/snapshots/before-stop"
 	// beforeStopKept is the number of snapshots taken at a stop of the NAS
 	// that each LUN keeps.
 	beforeStopKept = 3

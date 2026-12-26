@@ -13,6 +13,7 @@ import (
 	"strings"
 	"testing"
 	"time"
+	"unas-kitd/internal/web"
 )
 
 func TestSignV4MatchesTheExamplesOfTheAWSDocumentation(t *testing.T) {
@@ -55,13 +56,13 @@ func TestAnswersOfTheS3ServerBecomeRefusals(t *testing.T) {
 	}
 	for code, status := range cases {
 		resp := &http.Response{StatusCode: 400, Body: io.NopCloser(strings.NewReader("<Error><Code>" + code + "</Code></Error>"))}
-		refused, isRefusal := refusalOf(resp).(*refusal)
-		if !isRefusal || refused.status != status {
+		refused, isRefusal := refusalOf(resp).(*web.Refusal)
+		if !isRefusal || refused.Status != status {
 			t.Errorf("%s: got %+v, want %d", code, refused, status)
 		}
 	}
 	resp := &http.Response{StatusCode: 500, Body: io.NopCloser(strings.NewReader("not xml"))}
-	if refused := refusalOf(resp).(*refusal); refused.status != http.StatusBadGateway || !strings.Contains(refused.msg, "500") {
+	if refused := refusalOf(resp).(*web.Refusal); refused.Status != http.StatusBadGateway || !strings.Contains(refused.Msg, "500") {
 		t.Errorf("unreadable answer: %+v", refused)
 	}
 }

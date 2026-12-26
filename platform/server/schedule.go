@@ -10,10 +10,11 @@ import (
 	"os"
 	"path/filepath"
 	"time"
+	"unas-kitd/internal/web"
 )
 
 const (
-	scheduleRoute = apiPrefix + "ext/luns/{id}/snapshot-schedule"
+	scheduleRoute = web.APIPrefix + "ext/luns/{id}/snapshot-schedule"
 	// schedulesFile cannot be the name of a LUN, which never starts with a dot.
 	schedulesFile = ".schedules.json"
 	// scheduledSuffix ends the identifier of a snapshot taken by a schedule:
@@ -64,15 +65,15 @@ type attempt struct {
 func (s schedule) check() error {
 	switch {
 	case s.Frequency != "hourly" && s.Frequency != "daily" && s.Frequency != "weekly":
-		return badRequest("frequency must be hourly, daily or weekly")
+		return web.BadRequest("frequency must be hourly, daily or weekly")
 	case s.Weekday < 0 || s.Weekday > 6:
-		return badRequest("weekday must be 0 (Sunday) to 6 (Saturday)")
+		return web.BadRequest("weekday must be 0 (Sunday) to 6 (Saturday)")
 	case s.Hour < 0 || s.Hour > 23:
-		return badRequest("hour must be 0 to 23")
+		return web.BadRequest("hour must be 0 to 23")
 	case s.Minute < 0 || s.Minute > 59:
-		return badRequest("minute must be 0 to 59")
+		return web.BadRequest("minute must be 0 to 59")
 	case s.Keep < 1 || s.Keep > maxKeptSnapshots:
-		return badRequest("snapshots to keep must be 1 to %d", maxKeptSnapshots)
+		return web.BadRequest("snapshots to keep must be 1 to %d", maxKeptSnapshots)
 	}
 	return nil
 }
@@ -164,21 +165,21 @@ func (wr *writer) getSchedule(w http.ResponseWriter, req *http.Request) {
 	defer wr.mu.Unlock()
 	b, err := wr.lunInDir(req.PathValue("id"))
 	if err != nil {
-		respondError(w, req, err)
+		web.RespondError(w, req, err)
 		return
 	}
 	plans, err := loadSchedules(wr.lunDir)
 	if err != nil {
-		respondError(w, req, err)
+		web.RespondError(w, req, err)
 		return
 	}
-	writeJSON(w, http.StatusOK, wr.scheduleAnswer(b.Serial, plans))
+	web.WriteJSON(w, http.StatusOK, wr.scheduleAnswer(b.Serial, plans))
 }
 
 // setSchedule answers PATCH /ext/luns/{id}/snapshot-schedule: it sets the
 // schedule of a LUN, or removes it. The snapshots already taken stay.
 func (wr *writer) setSchedule(_ context.Context, id string, body json.RawMessage) (any, error) {
-	in, err := decodeBody[scheduleJSON](body)
+	in, err := web.DecodeBody[scheduleJSON](body)
 	if err != nil {
 		return nil, err
 	}

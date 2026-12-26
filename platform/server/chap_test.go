@@ -7,6 +7,7 @@ import (
 	"reflect"
 	"strings"
 	"testing"
+	"unas-kitd/internal/web"
 )
 
 const (
@@ -32,18 +33,18 @@ func (f *fakeChanger) setCHAP(params map[string]any) {
 func TestGetCHAP(t *testing.T) {
 	root := fakeLIO(t)
 	srv, _ := testServer(t, root, oneNIC)
-	status, body := do(t, srv, http.MethodGet, apiPrefix+chapPath(), "", testUser)
+	status, body := do(t, srv, http.MethodGet, web.APIPrefix+chapPath(), "", testUser)
 	if status != http.StatusOK || body != `{"enabled":false,"username":""}` {
 		t.Errorf("CHAP off: got %d %s", status, body)
 	}
 	tpg := filepath.Join(root, "iscsi", testTarget, portalGroup)
 	put(t, filepath.Join(tpg, "attrib", "authentication"), "1")
 	put(t, filepath.Join(tpg, "auth", "userid"), "kube")
-	status, body = do(t, srv, http.MethodGet, apiPrefix+chapPath(), "", testUser)
+	status, body = do(t, srv, http.MethodGet, web.APIPrefix+chapPath(), "", testUser)
 	if status != http.StatusOK || body != `{"enabled":true,"username":"kube"}` {
 		t.Errorf("CHAP on: got %d %s", status, body)
 	}
-	status, body = do(t, srv, http.MethodGet, apiPrefix+"ext/host-groups/0000000000000000/chap", "", testUser)
+	status, body = do(t, srv, http.MethodGet, web.APIPrefix+"ext/host-groups/0000000000000000/chap", "", testUser)
 	if status != http.StatusNotFound || errCode(t, body) != "ErrNotFound" {
 		t.Errorf("unknown group: got %d %s", status, body)
 	}
@@ -57,7 +58,7 @@ func TestGetCHAPAnswers500WhenStateIsUnreadable(t *testing.T) {
 			t.Fatal(err)
 		}
 		srv, _ := testServer(t, root, oneNIC)
-		if status, body := do(t, srv, http.MethodGet, apiPrefix+chapPath(), "", testUser); status != http.StatusInternalServerError {
+		if status, body := do(t, srv, http.MethodGet, web.APIPrefix+chapPath(), "", testUser); status != http.StatusInternalServerError {
 			t.Errorf("%s missing: got %d %s, want 500", missing, status, body)
 		}
 	}
@@ -75,7 +76,7 @@ func TestSetCHAP(t *testing.T) {
 		t.Errorf("sent %v %v, want set_chap %v", s.lio.ops, s.lio.params, want)
 	}
 	logged := s.journal.String()
-	if strings.Contains(logged, chapSecret) || !strings.Contains(logged, "INFO applied PATCH "+apiPrefix+chapPath()+` user="`+testUser+`"`) {
+	if strings.Contains(logged, chapSecret) || !strings.Contains(logged, "INFO applied PATCH "+web.APIPrefix+chapPath()+` user="`+testUser+`"`) {
 		t.Errorf("the journal must name the change and its user, and never hold the secret: %s", logged)
 	}
 
@@ -139,7 +140,7 @@ func TestSetCHAPFailuresAreNotHidden(t *testing.T) {
 // TestReadOnlyServiceNeverLogsTheSecret checks that a read-only service refuses CHAP without logging its secret.
 func TestReadOnlyServiceNeverLogsTheSecret(t *testing.T) {
 	srv, logged := testServer(t, fakeLIO(t), oneNIC)
-	status, body := do(t, srv, http.MethodPatch, apiPrefix+chapPath(), chapOn, testUser)
+	status, body := do(t, srv, http.MethodPatch, web.APIPrefix+chapPath(), chapOn, testUser)
 	if status != http.StatusNotImplemented || errCode(t, body) != "ErrNotImplemented" || strings.Contains(logged.String(), chapSecret) {
 		t.Errorf("got %d %s, journal %q, want 501 and no secret logged", status, body, logged.String())
 	}

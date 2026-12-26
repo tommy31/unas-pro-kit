@@ -17,6 +17,7 @@ import (
 	"strings"
 	"sync"
 	"time"
+	"unas-kitd/internal/web"
 )
 
 const (
@@ -170,7 +171,7 @@ func (n *notifier) manifest() map[string]any {
 			"headers": []map[string]string{{"name": alarmTokenHeader, "value": n.token}},
 		}},
 		"scope":  map[string]any{"type": "object", "properties": map[string]any{}},
-		"config": map[string]any{"reset_url": "/proxy/drive" + apiPrefix + "ext/alarms/reset"},
+		"config": map[string]any{"reset_url": "/proxy/drive" + web.APIPrefix + "ext/alarms/reset"},
 	}
 }
 
@@ -281,12 +282,12 @@ func (n *notifier) raise(id, body string) {
 func (n *notifier) notify(w http.ResponseWriter, req *http.Request) {
 	if req.Method != http.MethodPost || subtle.ConstantTimeCompare([]byte(req.Header.Get(alarmTokenHeader)), []byte(n.token)) != 1 {
 		log.Printf("WARNING alarm callback refused: missing or wrong token")
-		writeError(w, http.StatusForbidden, "ErrForbidden", "not the Alarm Manager of this NAS")
+		web.WriteError(w, http.StatusForbidden, "ErrForbidden", "not the Alarm Manager of this NAS")
 		return
 	}
 	var notice alarmNotice
 	if err := json.NewDecoder(http.MaxBytesReader(w, req.Body, 1<<20)).Decode(&notice); err != nil {
-		writeError(w, http.StatusBadRequest, "ErrBadRequest", "the notice is not JSON")
+		web.WriteError(w, http.StatusBadRequest, "ErrBadRequest", "the notice is not JSON")
 		return
 	}
 	to := []string{}
@@ -297,11 +298,11 @@ func (n *notifier) notify(w http.ResponseWriter, req *http.Request) {
 	}
 	for _, event := range notice.Events {
 		if err := n.push(req.Context(), to, event); err != nil {
-			internalError(w, "send the push of an alarm", err)
+			web.InternalError(w, "send the push of an alarm", err)
 			return
 		}
 	}
-	writeJSON(w, http.StatusOK, map[string]int{"pushed": len(to) * len(notice.Events)})
+	web.WriteJSON(w, http.StatusOK, map[string]int{"pushed": len(to) * len(notice.Events)})
 }
 
 // push sends one event to the UniFi mobile app of these users of UniFi OS.

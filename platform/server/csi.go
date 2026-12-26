@@ -13,6 +13,7 @@ import (
 	"regexp"
 	"strings"
 	"time"
+	"unas-kitd/internal/web"
 )
 
 const (
@@ -111,7 +112,7 @@ func (c csiAPI) requireToken(next http.Handler) http.Handler {
 		given, found := strings.CutPrefix(req.Header.Get("Authorization"), "Bearer ")
 		if !found || subtle.ConstantTimeCompare([]byte(given), c.token) != 1 {
 			log.Printf("WARNING CSI call refused: missing or wrong token on %s %.80q", req.Method, req.URL.Path)
-			writeError(w, http.StatusUnauthorized, "ErrForbidden", "missing or wrong token")
+			web.WriteError(w, http.StatusUnauthorized, "ErrForbidden", "missing or wrong token")
 			return
 		}
 		next.ServeHTTP(w, req)
@@ -121,20 +122,20 @@ func (c csiAPI) requireToken(next http.Handler) http.Handler {
 // handle applies the call alone.
 func (c csiAPI) handle(do volumeChange) http.HandlerFunc {
 	return func(w http.ResponseWriter, req *http.Request) {
-		body, status, err := readJSONBody(w, req)
+		body, status, err := web.ReadJSONBody(w, req)
 		if err != nil {
-			writeError(w, status, "ErrBadRequest", err.Error())
+			web.WriteError(w, status, "ErrBadRequest", err.Error())
 			return
 		}
 		c.wr.mu.Lock()
 		defer c.wr.mu.Unlock()
 		result, err := do(req.Context(), req, body)
 		if err != nil {
-			respondError(w, req, err)
+			web.RespondError(w, req, err)
 			return
 		}
 		log.Printf("INFO applied %s %s", req.Method, req.URL.Path)
-		writeJSON(w, http.StatusOK, result)
+		web.WriteJSON(w, http.StatusOK, result)
 	}
 }
 
@@ -180,7 +181,7 @@ func (c csiAPI) volume(name string) (volumeJSON, error) {
 	}
 	store := findStore(state.stores, name)
 	if store == nil {
-		return volumeJSON{}, notFound("volume")
+		return volumeJSON{}, web.NotFound("volume")
 	}
 	v := volumeJSON{
 		Name: name, SizeBytes: store.SizeBytes, TargetIQN: c.targetIQN(name), LUN: volumeLUN,
@@ -199,20 +200,20 @@ func (c csiAPI) volume(name string) (volumeJSON, error) {
 func (c csiAPI) getVolume(w http.ResponseWriter, req *http.Request) {
 	name := req.PathValue("name")
 	if !volumeNamePattern.MatchString(name) {
-		respondError(w, req, badVolumeName())
+		web.RespondError(w, req, badVolumeName())
 		return
 	}
 	v, err := c.volume(name)
 	if err != nil {
-		respondError(w, req, err)
+		web.RespondError(w, req, err)
 		return
 	}
-	writeJSON(w, http.StatusOK, v)
+	web.WriteJSON(w, http.StatusOK, v)
 }
 
 // badVolumeName refuses a name outside the ones reserved for Kubernetes volumes.
-func badVolumeName() *refusal {
-	return badRequest("volume name: 'pvc-' followed by 1 to 59 lower-case letters, digits or '-'")
+func badVolumeName() *web.Refusal {
+	return web.BadRequest("volume name: 'pvc-' followed by 1 to 59 lower-case letters, digits or '-'")
 }
 
 // checkVolume validates the name and the request of a new volume.
@@ -221,9 +222,9 @@ func checkVolume(name string, in volumeRequest) error {
 	case !volumeNamePattern.MatchString(name):
 		return badVolumeName()
 	case in.SizeBytes < minVolumeBytes || in.SizeBytes > maxVolumeBytes:
-		return badRequest("sizeBytes must be between %d and %d", minVolumeBytes, int64(maxVolumeBytes))
+		return web.BadRequest("sizeBytes must be between %d and %d", minVolumeBytes, int64(maxVolumeBytes))
 	case in.SizeBytes%sectorBytes != 0:
-		return badRequest("sizeBytes must be a multiple of %d", sectorBytes)
+		return web.BadRequest("sizeBytes must be a multiple of %d", sectorBytes)
 	}
 	return nil
 }
@@ -232,7 +233,7 @@ func checkVolume(name string, in volumeRequest) error {
 // volume, so that a call repeated after a failure completes it.
 func (c csiAPI) putVolume(ctx context.Context, req *http.Request, body json.RawMessage) (any, error) {
 	name := req.PathValue("name")
-	in, err := decodeBody[volumeRequest](body)
+	in, err := web.DecodeBody[volumeRequest](body)
 	if err != nil {
 		return nil, err
 	}
@@ -248,7 +249,7 @@ func (c csiAPI) putVolume(ctx context.Context, req *http.Request, body json.RawM
 			return nil, err
 		}
 	} else if store.SizeBytes != in.SizeBytes {
-		return nil, conflict("volume %q already exists with %d bytes", name, store.SizeBytes)
+		return nil, web.Conflict("volume %q already exists with %d bytes", name, store.SizeBytes)
 	}
 	if findTarget(state.targets, c.targetIQN(name)) == nil {
 		params := map[string]any{
@@ -267,7 +268,7 @@ func (c csiAPI) putVolume(ctx context.Context, req *http.Request, body json.RawM
 func (c csiAPI) createStore(ctx context.Context, name string, in volumeRequest) error {
 	dir := c.wr.lunDir
 	if err := c.wr.checkDir(dir); err != nil {
-		return &refusal{http.StatusServiceUnavailable, "ErrUnavailable", err.Error()}
+		return web.Refuse(http.StatusServiceUnavailable, "ErrUnavailable", err.Error())
 	}
 	file := filepath.Join(dir, name+".img")
 	var err error
@@ -294,7 +295,7 @@ func blankImage(file string, in volumeRequest) error {
 		return err
 	}
 	if in.SizeBytes > free {
-		return badRequest("not enough free space: %d bytes asked, %d free", in.SizeBytes, free)
+		return web.BadRequest("not enough free space: %d bytes asked, %d free", in.SizeBytes, free)
 	}
 	return createImage(file, in.SizeBytes, in.Thick)
 }
@@ -313,7 +314,7 @@ func (c csiAPI) deleteVolume(ctx context.Context, req *http.Request, _ json.RawM
 	}
 	t, store := findTarget(state.targets, c.targetIQN(name)), findStore(state.stores, name)
 	if t == nil && store == nil {
-		return nil, notFound("volume")
+		return nil, web.NotFound("volume")
 	}
 	if store != nil {
 		if err := checkNotHeld(*store); err != nil {
@@ -322,7 +323,7 @@ func (c csiAPI) deleteVolume(ctx context.Context, req *http.Request, _ json.RawM
 	}
 	if t != nil {
 		if hosts := activeHosts(*t); len(hosts) > 0 {
-			return nil, conflict("volume %q is in use by %s: disconnect it first", name, strings.Join(hosts, ", "))
+			return nil, web.Conflict("volume %q is in use by %s: disconnect it first", name, strings.Join(hosts, ", "))
 		}
 		if err := c.wr.lio.apply(ctx, "delete_target", map[string]any{"iqn": t.IQN}); err != nil {
 			return nil, err
@@ -344,7 +345,7 @@ func (c csiAPI) changeInitiator(allow bool) volumeChange {
 			return nil, badVolumeName()
 		}
 		if !iqnPattern.MatchString(iqn) || len(iqn) > 223 || iqn == c.targetIQN(name) {
-			return nil, badRequest("host IQN %.60q must look like iqn.2026-12.lan.host:name, in lower case", iqn)
+			return nil, web.BadRequest("host IQN %.60q must look like iqn.2026-12.lan.host:name, in lower case", iqn)
 		}
 		state, err := c.wr.state()
 		if err != nil {
@@ -352,7 +353,7 @@ func (c csiAPI) changeInitiator(allow bool) volumeChange {
 		}
 		t := findTarget(state.targets, c.targetIQN(name))
 		if t == nil {
-			return nil, notFound("volume")
+			return nil, web.NotFound("volume")
 		}
 		hosts, allowed := hostsWithout(t.Initiators, iqn)
 		if allow == allowed {

@@ -10,6 +10,7 @@ import (
 	"strings"
 	"testing"
 	"time"
+	"unas-kitd/internal/web"
 )
 
 const (
@@ -116,7 +117,7 @@ func TestSnapshotThenRestore(t *testing.T) {
 	if s.lio.params["write_back"] != true || s.lio.params["size"] != int64(1000000000) {
 		t.Errorf("restored with %v, want the cache setting and the size of the original", s.lio.params)
 	}
-	if !strings.Contains(s.journal.String(), "INFO applied POST "+apiPrefix+snapshotsPath+" user=") {
+	if !strings.Contains(s.journal.String(), "INFO applied POST "+web.APIPrefix+snapshotsPath+" user=") {
 		t.Errorf("snapshot missing from the journal: %s", s.journal.String())
 	}
 }
@@ -225,12 +226,12 @@ func TestSnapshotsAreListedWithoutWrites(t *testing.T) {
 		put(t, filepath.Join(dir, name), "data")
 	}
 	srv, _ := testServer(t, root, oneNIC)
-	path := apiPrefix + "ext/luns/" + testSerial + "/snapshots"
+	path := web.APIPrefix + "ext/luns/" + testSerial + "/snapshots"
 	want := `{"snapshots":[{"id":"` + testSnapshot + `","createdAt":"2026-12-24T12:00:00Z","sizeBytes":5,"scheduled":false}]}`
 	if status, answer := do(t, srv, http.MethodGet, path, "", testUser); status != http.StatusOK || answer != want {
 		t.Errorf("list: got %d %s, want 200 %s", status, answer, want)
 	}
-	if status, _ := do(t, srv, http.MethodGet, apiPrefix+"ext/luns/nope/snapshots", "", testUser); status != http.StatusNotFound {
+	if status, _ := do(t, srv, http.MethodGet, web.APIPrefix+"ext/luns/nope/snapshots", "", testUser); status != http.StatusNotFound {
 		t.Errorf("unknown LUN: got %d, want 404", status)
 	}
 	if status, _ := do(t, srv, http.MethodPost, path, "", testUser); status != http.StatusNotImplemented {

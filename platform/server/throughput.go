@@ -8,6 +8,7 @@ import (
 	"io/fs"
 	"os"
 	"time"
+	"unas-kitd/internal/web"
 )
 
 // historyVersion is the format of the file that keeps the throughput.
@@ -43,7 +44,7 @@ func rangeNamed(name string) (throughputRange, error) {
 			return span, nil
 		}
 	}
-	return throughputRange{}, badRequest("range must be 1h, 1d or 1w")
+	return throughputRange{}, web.BadRequest("range must be 1h, 1d or 1w")
 }
 
 // series is the throughput of one view: its finished points, oldest first,

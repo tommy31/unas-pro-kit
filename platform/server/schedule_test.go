@@ -11,6 +11,7 @@ import (
 	"strings"
 	"testing"
 	"time"
+	"unas-kitd/internal/web"
 )
 
 const (
@@ -294,7 +295,7 @@ func TestRunSchedulesUntilCancelled(t *testing.T) {
 // TestSchedulesNeedWrites checks that a service that applies no change has no schedule to show.
 func TestSchedulesNeedWrites(t *testing.T) {
 	srv, _ := testServer(t, fakeLIO(t), oneNIC)
-	if status, _ := do(t, srv, http.MethodGet, apiPrefix+"ext/luns/"+testSerial+"/snapshot-schedule", "", testUser); status != http.StatusNotImplemented {
+	if status, _ := do(t, srv, http.MethodGet, web.APIPrefix+"ext/luns/"+testSerial+"/snapshot-schedule", "", testUser); status != http.StatusNotImplemented {
 		t.Errorf("got %d, want 501", status)
 	}
 }

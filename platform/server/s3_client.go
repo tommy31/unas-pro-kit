@@ -20,6 +20,7 @@ import (
 	"strings"
 	"syscall"
 	"time"
+	"unas-kitd/internal/web"
 )
 
 const (
@@ -163,7 +164,7 @@ func (c *s3Client) send(ctx context.Context, method, resource string, query url.
 	signV4(req, c.keyID, c.secret, hash, c.now())
 	resp, err := c.http.Do(req)
 	if errors.Is(err, syscall.ECONNREFUSED) {
-		return nil, &refusal{http.StatusServiceUnavailable, "ErrS3Stopped", "the S3 server is not running"}
+		return nil, web.Refuse(http.StatusServiceUnavailable, "ErrS3Stopped", "the S3 server is not running")
 	}
 	if err != nil {
 		return nil, fmt.Errorf("call the S3 server: %w", err)
@@ -185,17 +186,17 @@ func refusalOf(resp *http.Response) error {
 	}
 	switch doc.Code {
 	case "NoSuchBucket":
-		return &refusal{http.StatusNotFound, "ErrNotFound", "this bucket no longer exists"}
+		return web.Refuse(http.StatusNotFound, "ErrNotFound", "this bucket no longer exists")
 	case "NoSuchKey":
-		return &refusal{http.StatusNotFound, "ErrNotFound", "this object no longer exists"}
+		return web.Refuse(http.StatusNotFound, "ErrNotFound", "this object no longer exists")
 	case "BucketAlreadyExists", "BucketAlreadyOwnedByYou":
-		return conflict("a bucket with this name already exists")
+		return web.Conflict("a bucket with this name already exists")
 	case "BucketNotEmpty":
-		return conflict("the bucket is not empty: it may hold folders without any object, which only Drive or SMB can remove")
+		return web.Conflict("the bucket is not empty: it may hold folders without any object, which only Drive or SMB can remove")
 	case "InvalidBucketName", "InvalidArgument":
-		return badRequest("the S3 server refuses this name")
+		return web.BadRequest("the S3 server refuses this name")
 	}
-	return &refusal{http.StatusBadGateway, "ErrS3", fmt.Sprintf("the S3 server answered %d %.60q", resp.StatusCode, doc.Code)}
+	return web.Refuse(http.StatusBadGateway, "ErrS3", fmt.Sprintf("the S3 server answered %d %.60q", resp.StatusCode, doc.Code))
 }
 
 // call sends a call without content and decodes its XML answer into out, when out is not nil.
@@ -289,10 +290,10 @@ func (c *s3Client) purge(ctx context.Context, bucket, prefix string, expect int)
 		return 0, err
 	}
 	if !complete {
-		return 0, conflict("more than %d objects: delete them with an S3 client, or delete the folder in Drive", maxPurgeKeys)
+		return 0, web.Conflict("more than %d objects: delete them with an S3 client, or delete the folder in Drive", maxPurgeKeys)
 	}
 	if len(keys) != expect {
-		return 0, conflict("there are now %d objects, not %d: look at the content again before deleting it", len(keys), expect)
+		return 0, web.Conflict("there are now %d objects, not %d: look at the content again before deleting it", len(keys), expect)
 	}
 	for done, key := range keys {
 		if err := c.call(ctx, http.MethodDelete, bucket+"/"+key, nil, nil); err != nil {

@@ -14,6 +14,7 @@ import (
 	"sync/atomic"
 	"syscall"
 	"time"
+	"unas-kitd/internal/web"
 )
 
 const (
@@ -37,7 +38,7 @@ type backupPlace struct {
 // schedule the run answers, zero for a run asked by hand.
 func (b *backups) start(t backupTask, slot time.Time) error {
 	if b.job != nil {
-		return conflict("another backup is running: wait for it or cancel it")
+		return web.Conflict("another backup is running: wait for it or cancel it")
 	}
 	lun, err := b.wr.lunInDir(t.LunID)
 	if err != nil {
@@ -85,7 +86,7 @@ func (b *backups) checkRoomIn(data string, lun backstore) error {
 		return err
 	}
 	if free < lun.UsedBytes {
-		return conflict("not enough free space in the shared drive for a copy of %q: it holds %d bytes, %d are free", lun.Name, lun.UsedBytes, free)
+		return web.Conflict("not enough free space in the shared drive for a copy of %q: it holds %d bytes, %d are free", lun.Name, lun.UsedBytes, free)
 	}
 	return nil
 }

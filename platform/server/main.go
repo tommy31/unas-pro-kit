@@ -20,14 +20,15 @@ import (
 	"strings"
 	"syscall"
 	"time"
+	"unas-kitd/internal/web"
 )
 
 // newServer builds the HTTP server: the two lists are read from LIO, the
 // changes of wr are applied when it is set, and every other call is refused.
 func newServer(addr string, a api, wr *writer) *http.Server {
 	mux := http.NewServeMux()
-	mux.HandleFunc("GET "+apiPrefix+"luns", a.listLUNs)
-	mux.HandleFunc("GET "+apiPrefix+"host-groups", a.listHostGroups)
+	mux.HandleFunc("GET "+web.APIPrefix+"luns", a.listLUNs)
+	mux.HandleFunc("GET "+web.APIPrefix+"host-groups", a.listHostGroups)
 	mux.HandleFunc("GET "+chapRoute, a.getCHAP)
 	mux.HandleFunc("GET "+snapshotsRoute, a.getSnapshots)
 	mux.HandleFunc("GET "+usageRoute, slow(a.getSnapshotUsage))
@@ -43,10 +44,10 @@ func newServer(addr string, a api, wr *writer) *http.Server {
 		mux.HandleFunc("PATCH "+chapRoute, refuseSecret)
 	}
 	s3API{cfg: a.s3, wr: wr}.routes(mux)
-	mux.HandleFunc(apiPrefix, notImplemented)
+	mux.HandleFunc(web.APIPrefix, web.NotImplemented)
 	// The Alarm Manager calls back on the loopback, outside the path the
 	// UniFi OS proxy serves, with the token the kit gave it: it has no user.
-	var handler http.Handler = requireUser(requireRole(a.readRoles, mux))
+	var handler http.Handler = web.RequireUser(web.RequireRole(a.readRoles, mux))
 	if wr != nil && wr.alarms != nil {
 		outer := http.NewServeMux()
 		outer.HandleFunc(alarmNotifyPath, wr.alarms.notify)

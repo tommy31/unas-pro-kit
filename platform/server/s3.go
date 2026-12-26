@@ -15,6 +15,7 @@ import (
 	"strconv"
 	"strings"
 	"time"
+	"unas-kitd/internal/web"
 	"unicode/utf8"
 )
 
@@ -24,7 +25,7 @@ import (
 // needs no right on them, and what the page creates is created by rclone, like
 // what any S3 client creates.
 const (
-	s3Route = apiPrefix + "ext/s3/"
+	s3Route = web.APIPrefix + "ext/s3/"
 
 	// A bucket is measured for this long at most; the page then says that there is more.
 	s3UsageBudget  = 5 * time.Second
@@ -101,7 +102,7 @@ type s3UsageJSON struct {
 // checkBucket refuses a bucket name that is not one folder name.
 func checkBucket(name string) error {
 	if name == "" || len(name) > 255 || name == "." || name == ".." || !utf8.ValidString(name) || strings.ContainsFunc(name, unsafeRune) {
-		return badRequest("this is not the name of a bucket")
+		return web.BadRequest("this is not the name of a bucket")
 	}
 	return nil
 }
@@ -113,15 +114,15 @@ func unsafeRune(r rune) bool { return r == '/' || r == '\\' || r < 0x20 || r == 
 // leave its bucket: empty, ".", or ".." path segments.
 func checkKey(key string) error {
 	if key == "" || len(key) > maxKeyBytes || !utf8.ValidString(key) {
-		return badRequest("an object key holds 1 to %d bytes of text", maxKeyBytes)
+		return web.BadRequest("an object key holds 1 to %d bytes of text", maxKeyBytes)
 	}
 	for _, segment := range strings.Split(key, "/") {
 		if segment == "" || segment == "." || segment == ".." {
-			return badRequest("an object key cannot start or end with '/', nor hold '//', '.' or '..' as a folder")
+			return web.BadRequest("an object key cannot start or end with '/', nor hold '//', '.' or '..' as a folder")
 		}
 	}
 	if strings.ContainsFunc(key, func(r rune) bool { return r < 0x20 || r == 0x7f || r == '\\' }) {
-		return badRequest("an object key cannot hold control characters or backslashes")
+		return web.BadRequest("an object key cannot hold control characters or backslashes")
 	}
 	return nil
 }
@@ -132,7 +133,7 @@ func checkPrefix(prefix string) error {
 		return nil
 	}
 	if !strings.HasSuffix(prefix, "/") {
-		return badRequest("a folder prefix ends with '/'")
+		return web.BadRequest("a folder prefix ends with '/'")
 	}
 	return checkKey(strings.TrimSuffix(prefix, "/"))
 }
@@ -142,13 +143,13 @@ func checkPrefix(prefix string) error {
 // change also needs the CSRF token of the session.
 func (a s3API) allow(req *http.Request, change bool) error {
 	if a.wr == nil {
-		return &refusal{http.StatusNotImplemented, "ErrNotImplemented", "unas-kitd is read-only: the S3 page is not available"}
+		return web.Refuse(http.StatusNotImplemented, "ErrNotImplemented", "unas-kitd is read-only: the S3 page is not available")
 	}
 	if change {
 		return a.wr.authorize(req)
 	}
 	if role := req.Header.Get("X-UserRole"); !slices.Contains(a.wr.roles, role) {
-		return &refusal{http.StatusForbidden, "ErrForbidden", fmt.Sprintf("role %.40q may not use the S3 page", role)}
+		return web.Refuse(http.StatusForbidden, "ErrForbidden", fmt.Sprintf("role %.40q may not use the S3 page", role))
 	}
 	return nil
 }
@@ -157,7 +158,7 @@ func (a s3API) allow(req *http.Request, change bool) error {
 func (a s3API) client() (*s3Client, error) {
 	setup, err := a.cfg.load()
 	if errors.Is(err, errS3NotConfigured) || errors.Is(err, errS3NotInstalled) {
-		return nil, &refusal{http.StatusServiceUnavailable, "ErrS3NotInstalled", "the S3 server is not installed: " + err.Error()}
+		return nil, web.Refuse(http.StatusServiceUnavailable, "ErrS3NotInstalled", "the S3 server is not installed: "+err.Error())
 	}
 	if err != nil {
 		return nil, err
@@ -180,17 +181,17 @@ func allowTime(w http.ResponseWriter, d time.Duration) {
 func (a s3API) handle(change bool, limit time.Duration, do s3Call) http.HandlerFunc {
 	return func(w http.ResponseWriter, req *http.Request) {
 		if err := a.allow(req, change); err != nil {
-			respondError(w, req, err)
+			web.RespondError(w, req, err)
 			return
 		}
-		body, status, err := readJSONBody(w, req)
+		body, status, err := web.ReadJSONBody(w, req)
 		if err != nil {
-			writeError(w, status, "ErrBadRequest", err.Error())
+			web.WriteError(w, status, "ErrBadRequest", err.Error())
 			return
 		}
 		client, err := a.client()
 		if err != nil {
-			respondError(w, req, err)
+			web.RespondError(w, req, err)
 			return
 		}
 		allowTime(w, limit+5*time.Second)
@@ -198,13 +199,13 @@ func (a s3API) handle(change bool, limit time.Duration, do s3Call) http.HandlerF
 		defer cancel()
 		result, err := do(ctx, client, req, body)
 		if err != nil {
-			respondError(w, req, err)
+			web.RespondError(w, req, err)
 			return
 		}
 		if change {
 			log.Printf("INFO applied %s %s query=%.300q user=%.64q", req.Method, req.URL.Path, req.URL.RawQuery, req.Header.Get("X-UserId"))
 		}
-		writeJSON(w, http.StatusOK, result)
+		web.WriteJSON(w, http.StatusOK, result)
 	}
 }
 
@@ -228,7 +229,7 @@ func (a s3API) routes(mux *http.ServeMux) {
 // installed and running, and what a client needs to connect, secrets excepted.
 func (a s3API) status(w http.ResponseWriter, req *http.Request) {
 	if err := a.allow(req, false); err != nil {
-		respondError(w, req, err)
+		web.RespondError(w, req, err)
 		return
 	}
 	setup, err := a.cfg.load()
@@ -251,7 +252,7 @@ func (a s3API) status(w http.ResponseWriter, req *http.Request) {
 		doc.CertificateExpires = certificateExpiry(setup.cert)
 		doc.State, doc.Detail = probe(req.Context(), setup)
 	}
-	writeJSON(w, http.StatusOK, doc)
+	web.WriteJSON(w, http.StatusOK, doc)
 }
 
 // certificateExpiry returns the day the certificate of the server expires, or nothing when it cannot be read.
@@ -275,12 +276,12 @@ func probe(ctx context.Context, setup s3Setup) (string, string) {
 		defer cancel()
 		_, err = client.buckets(ctx)
 	}
-	var refused *refusal
+	var refused *web.Refusal
 	switch {
 	case err == nil:
 		return "running", ""
-	case errors.As(err, &refused) && refused.code == "ErrS3Stopped":
-		return "stopped", refused.msg
+	case errors.As(err, &refused) && refused.Code == "ErrS3Stopped":
+		return "stopped", refused.Msg
 	}
 	log.Printf("ERROR probe the S3 server: %v", err)
 	return "error", "the S3 server does not answer as expected, see the journal of unas-kitd and of unas-s3"
@@ -289,12 +290,12 @@ func probe(ctx context.Context, setup s3Setup) (string, string) {
 // certificate answers GET /ext/s3/certificate: the certificate the clients must trust. It is not a secret.
 func (a s3API) certificate(w http.ResponseWriter, req *http.Request) {
 	if err := a.allow(req, false); err != nil {
-		respondError(w, req, err)
+		web.RespondError(w, req, err)
 		return
 	}
 	setup, err := a.cfg.load()
 	if err != nil {
-		respondError(w, req, &refusal{http.StatusServiceUnavailable, "ErrS3NotInstalled", "no certificate yet: the S3 server is not installed"})
+		web.RespondError(w, req, web.Refuse(http.StatusServiceUnavailable, "ErrS3NotInstalled", "no certificate yet: the S3 server is not installed"))
 		return
 	}
 	w.Header().Set("Content-Type", "application/x-pem-file")
@@ -316,10 +317,10 @@ func createBucket(ctx context.Context, c *s3Client, _ *http.Request, body json.R
 		Name string `json:"name"`
 	}
 	if err := json.Unmarshal(body, &in); err != nil {
-		return nil, badRequest("body is not a bucket")
+		return nil, web.BadRequest("body is not a bucket")
 	}
 	if !bucketNamePattern.MatchString(in.Name) {
-		return nil, badRequest("bucket name: 3 to 63 lower-case letters, digits or '-', starting and ending with a letter or digit")
+		return nil, web.BadRequest("bucket name: 3 to 63 lower-case letters, digits or '-', starting and ending with a letter or digit")
 	}
 	if err := c.call(ctx, http.MethodPut, in.Name, nil, nil); err != nil {
 		return nil, err
@@ -331,7 +332,7 @@ func createBucket(ctx context.Context, c *s3Client, _ *http.Request, body json.R
 func expected(req *http.Request) (int, error) {
 	count, err := strconv.Atoi(req.URL.Query().Get("expect"))
 	if err != nil || count < 0 {
-		return 0, badRequest("expect: the number of objects shown before the deletion")
+		return 0, web.BadRequest("expect: the number of objects shown before the deletion")
 	}
 	return count, nil
 }
@@ -367,7 +368,7 @@ func deleteFolder(ctx context.Context, c *s3Client, req *http.Request, _ json.Ra
 		return nil, firstRefusal(err)
 	}
 	if prefix == "" {
-		return nil, badRequest("prefix: the folder to delete")
+		return nil, web.BadRequest("prefix: the folder to delete")
 	}
 	deleted, err := c.purge(ctx, bucket, prefix, expect)
 	if err != nil {
@@ -378,7 +379,7 @@ func deleteFolder(ctx context.Context, c *s3Client, req *http.Request, _ json.Ra
 
 // firstRefusal returns the refusal an error holds, or the error itself.
 func firstRefusal(err error) error {
-	var refused *refusal
+	var refused *web.Refusal
 	if errors.As(err, &refused) {
 		return refused
 	}
