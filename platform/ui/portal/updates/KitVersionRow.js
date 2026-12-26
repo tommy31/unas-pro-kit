@@ -1,10 +1,16 @@
 // Page of UniFi OS: Settings > Updates (/drive/settings/updates), table "Application".
 // Adds a row for unas-pro-kit under the row of Drive: the release that runs on the NAS, and whether
 // a newer one is published. The row is a copy of the row of Drive, so it keeps the look of the table
-// whatever names UniFi OS gives its classes.
+// whatever names UniFi OS gives its classes, and it reads like the rows of UniFi OS: a logo, a plain
+// status, a channel, and a version made of three numbers.
 kit.portal("portal/updates/KitVersionRow", function (portal) {
   var MARK = "portal/updates/KitVersionRow";
   var RELEASES = "https://github.com/";
+  var SVG = "http://www.w3.org/2000/svg";
+  // The releases of the kit have one channel: the signed releases of its repository.
+  var CHANNEL = "Official";
+  // The logo of the kit, drawn in a square of 256 like the logos of UniFi OS: a box with a plus.
+  var LOGO = "M48 32h160a16 16 0 0 1 16 16v160a16 16 0 0 1-16 16H48a16 16 0 0 1-16-16V48a16 16 0 0 1 16-16zm68 52v32H84v24h32v32h24v-32h32v-24h-32V84z";
   // The answer of ext/kit/version: undefined until it is asked for, null while it is awaited.
   var status;
 
@@ -18,20 +24,32 @@ kit.portal("portal/updates/KitVersionRow", function (portal) {
     return row.querySelector('td[data-column-id="' + column + '"]');
   }
 
-  // Says what the status column shows, and where it leads when a release is to be read.
+  // Returns a release the way UniFi OS writes its versions, three numbers: "v0.3.0-3-gfc1d1e6", which
+  // a build made after a release carries, does not fit the column. A build with no release keeps its name.
+  function numbersOf(release) {
+    var found = /^v?([0-9]+\.[0-9]+\.[0-9]+)/.exec(String(release || ""));
+    return found ? found[1] : String(release || "");
+  }
+
+  // Says what the status column shows, and where it leads when a newer release is to be read.
   function stateOf(answer) {
     if (answer === null || answer === undefined) return { text: "Checking…" };
     if (!answer.latest) return { text: "Unknown" };
+    if (!answer.updateAvailable) return { text: "Up to Date" };
     var link = String(answer.url || "").indexOf(RELEASES) === 0 ? answer.url : "";
-    if (answer.updateAvailable) return { text: "Update Available: " + answer.latest, link: link };
-    return { text: "Up to Date", link: link };
+    return { text: "Update Available: " + numbersOf(answer.latest), link: link };
   }
 
   // Writes the release and its state in the row of the kit.
   function fill(row) {
     var state = stateOf(status);
     var version = textOf(cellOf(row, "currentVersion"));
-    if (version) version.textContent = (status && status.installed) || "";
+    var installed = (status && status.installed) || "";
+    if (version) {
+      version.textContent = numbersOf(installed);
+      // The whole name of the build stays one pointer away.
+      if (installed) version.setAttribute("title", installed);
+    }
     var text = textOf(cellOf(row, "statusData"));
     if (!text) return;
     text.textContent = "";
@@ -61,7 +79,18 @@ kit.portal("portal/updates/KitVersionRow", function (portal) {
     });
   }
 
-  // Returns a copy of the row of Drive that names the kit: no logo, no control of Drive, and no id
+  // Draws the logo of the kit in the place of the logo of Drive, which gives it its size.
+  function drawLogo(logo) {
+    while (logo.firstChild) logo.removeChild(logo.firstChild);
+    logo.setAttribute("viewBox", "0 0 256 256");
+    var path = logo.ownerDocument.createElementNS(SVG, "path");
+    path.setAttribute("d", LOGO);
+    path.setAttribute("fill", "currentColor");
+    path.setAttribute("fill-rule", "evenodd");
+    logo.appendChild(path);
+  }
+
+  // Returns a copy of the row of Drive that names the kit: its logo, no control of Drive, and no id
   // that the page would then hold twice.
   function rowLike(driveRow) {
     var row = driveRow.cloneNode(true);
@@ -76,8 +105,15 @@ kit.portal("portal/updates/KitVersionRow", function (portal) {
     });
     var name = cellOf(row, "id");
     var logo = name && name.querySelector("svg");
-    if (logo) logo.remove();
+    if (logo) drawLogo(logo);
     if (textOf(name)) textOf(name).textContent = "unas-pro-kit";
+    // The channel is written as the other texts of the row: the kit has no list to choose from.
+    var channel = cellOf(row, "releaseChannel");
+    if (channel && channel.firstElementChild && textOf(name)) {
+      var label = textOf(name).cloneNode(false);
+      label.textContent = CHANNEL;
+      channel.firstElementChild.appendChild(label);
+    }
     return row;
   }
 
