@@ -411,7 +411,7 @@ func TestRunServesCSIWithoutDriveWrites(t *testing.T) {
 func TestDriveStaysReadOnlyWhenOnlyCSIWrites(t *testing.T) {
 	s := newWriteSetup(t)
 	s.wr.roles = roleList("")
-	srv := httptest.NewServer(newServer("127.0.0.1:0", s.wr.read, s.wr).Handler)
+	srv := httptest.NewServer(newServer("127.0.0.1:0", serviceOf(s.wr.read, s.wr)).Handler)
 	defer srv.Close()
 	req, err := http.NewRequest(http.MethodPost, srv.URL+web.APIPrefix+"luns", strings.NewReader(lunBody))
 	if err != nil {

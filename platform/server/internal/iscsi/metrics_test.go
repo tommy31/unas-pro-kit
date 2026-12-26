@@ -75,8 +75,8 @@ func (s *metricsSetup) read(t *testing.T) (int, metricsJSON) {
 // returns the answer as it came.
 func (s *metricsSetup) readRange(t *testing.T, query string) (int, metricsJSON, string) {
 	t.Helper()
-	a := api{readRoles: []string{"owner"}, lio: s.m.lio, poolID: testkit.Pool, nics: oneNIC, metrics: s.m}
-	srv := httptest.NewServer(newServer("127.0.0.1:0", a, nil).Handler)
+	a := api{lio: s.m.lio, poolID: testkit.Pool, nics: oneNIC}
+	srv := httptest.NewServer(newServer("127.0.0.1:0", service{read: a, readRoles: []string{"owner"}, metrics: s.m}).Handler)
 	defer srv.Close()
 	status, body := do(t, srv, http.MethodGet, metricsRoute+query, "", testkit.User)
 	var got metricsJSON
@@ -382,8 +382,8 @@ func TestMetricsSpaceFailures(t *testing.T) {
 // and that the route asks for a user.
 func TestMetricsWithoutLIO(t *testing.T) {
 	s := newMetricsSetup(t)
-	a := api{readRoles: []string{"owner"}, lio: s.m.lio, poolID: testkit.Pool, nics: oneNIC, metrics: s.m}
-	srv := httptest.NewServer(newServer("127.0.0.1:0", a, nil).Handler)
+	a := api{lio: s.m.lio, poolID: testkit.Pool, nics: oneNIC}
+	srv := httptest.NewServer(newServer("127.0.0.1:0", service{read: a, readRoles: []string{"owner"}, metrics: s.m}).Handler)
 	defer srv.Close()
 	if status, _ := do(t, srv, http.MethodGet, metricsRoute, "", ""); status != http.StatusForbidden {
 		t.Errorf("no user: got %d, want 403", status)

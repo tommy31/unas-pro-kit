@@ -20,27 +20,44 @@ import (
 	"unas-kitd/internal/web"
 )
 
+// service is what the HTTP server of Drive serves.
+type service struct {
+	// read answers the lists of Drive from LIO.
+	read api
+	// wr applies the changes when it is set; without it the service is read-only.
+	wr *writer
+	// readRoles are the UniFi OS roles that may call the service from Drive.
+	readRoles []string
+	// s3 is the setup of the S3 page.
+	s3 s3.Config
+	// metrics serves the dashboard figures when it is set.
+	metrics *metrics
+	// health tells what an update of UniFi OS or of Drive broke, when it is set.
+	health *health.Checker
+}
+
 // newServer builds the HTTP server: the two lists are read from LIO, the
-// changes of wr are applied when it is set, and every other call is refused.
-func newServer(addr string, a api, wr *writer) *http.Server {
+// changes of the writer are applied when it is set, and every other call is refused.
+func newServer(addr string, s service) *http.Server {
+	a, wr := s.read, s.wr
 	mux := http.NewServeMux()
 	mux.HandleFunc("GET "+web.APIPrefix+"luns", a.listLUNs)
 	mux.HandleFunc("GET "+web.APIPrefix+"host-groups", a.listHostGroups)
 	mux.HandleFunc("GET "+chapRoute, a.getCHAP)
 	mux.HandleFunc("GET "+snapshotsRoute, a.getSnapshots)
 	mux.HandleFunc("GET "+usageRoute, slow(a.getSnapshotUsage))
-	if a.metrics != nil {
-		mux.HandleFunc("GET "+metricsRoute, a.metrics.get)
+	if s.metrics != nil {
+		mux.HandleFunc("GET "+metricsRoute, s.metrics.get)
 	}
-	if a.health != nil {
-		mux.HandleFunc("GET "+health.Route, a.health.Get)
+	if s.health != nil {
+		mux.HandleFunc("GET "+health.Route, s.health.Get)
 	}
 	if wr != nil && len(wr.roles) > 0 {
 		wr.routes(mux)
 	} else {
 		mux.HandleFunc("PATCH "+chapRoute, refuseSecret)
 	}
-	page := s3.API{Cfg: a.s3}
+	page := s3.API{Cfg: s.s3}
 	if wr != nil {
 		page.Roles, page.Authorize = wr.roles, wr.authorize
 	}
@@ -48,7 +65,7 @@ func newServer(addr string, a api, wr *writer) *http.Server {
 	mux.HandleFunc(web.APIPrefix, web.NotImplemented)
 	// The Alarm Manager calls back on the loopback, outside the path the
 	// UniFi OS proxy serves, with the token the kit gave it: it has no user.
-	var handler http.Handler = web.RequireUser(web.RequireRole(a.readRoles, mux))
+	var handler http.Handler = web.RequireUser(web.RequireRole(s.readRoles, mux))
 	if wr != nil && wr.alarms != nil {
 		outer := http.NewServeMux()
 		outer.HandleFunc(unifi.NotifyPath, wr.alarms.Notify)
@@ -70,12 +87,11 @@ func Run(ctx context.Context, s Config) error {
 	if err := s.validate(); err != nil {
 		return err
 	}
-	read := api{lio: lio.Reader{Root: s.ConfigFS}, poolID: s.PoolID, nics: systemNICs, extents: storage.FileExtents, readRoles: roleList(s.ReadRoles)}
-	read.s3 = s3.Config{Settings: s.S3Settings, Dir: s.S3Dir}
-	read.metrics = newMetrics(read.lio, s.Throughput)
+	read := api{lio: lio.Reader{Root: s.ConfigFS}, poolID: s.PoolID, nics: systemNICs, extents: storage.FileExtents}
+	svc := service{read: read, readRoles: roleList(s.ReadRoles), s3: s3.Config{Settings: s.S3Settings, Dir: s.S3Dir}, metrics: newMetrics(read.lio, s.Throughput)}
 	if s.KitDir != "" {
-		read.health = s.Health()
-		read.health.NoteChanges()
+		svc.health = s.Health()
+		svc.health.NoteChanges()
 	}
 	var wr *writer
 	if s.WriteRoles != "" || s.CSIAddr != "" {
@@ -113,16 +129,16 @@ func Run(ctx context.Context, s Config) error {
 			wr.backups.jobs.Wait()
 		}
 	}()
-	if read.health != nil {
+	if svc.health != nil {
 		var alarms *unifi.Notifier
 		if wr != nil {
 			alarms = wr.alarms
 		}
-		go read.health.TellAfter(work, health.Grace, alarms)
+		go svc.health.TellAfter(work, health.Grace, alarms)
 	}
 	go func() {
 		defer close(sampler)
-		read.metrics.run(work, sampleEvery, spaceEvery)
+		svc.metrics.run(work, sampleEvery, spaceEvery)
 	}()
 	// A scheduled snapshot in progress ends before the service does, and a
 	// backup in progress is cancelled and removes its incomplete copy.
@@ -132,7 +148,8 @@ func Run(ctx context.Context, s Config) error {
 		<-sampler
 		<-copier
 	}()
-	servers := []*http.Server{newServer(s.Addr, read, wr)}
+	svc.wr = wr
+	servers := []*http.Server{newServer(s.Addr, svc)}
 	if s.CSIAddr != "" {
 		token, err := loadToken(s.CSIToken)
 		if err != nil {

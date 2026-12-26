@@ -23,10 +23,15 @@ import (
 func testServer(t *testing.T, root string, nics func() (map[string][]net.IP, error)) (*httptest.Server, *testkit.Journal) {
 	t.Helper()
 	out := testkit.CaptureJournal(t)
-	a := api{readRoles: []string{"owner"}, lio: lio.Reader{Root: root}, poolID: testkit.Pool, nics: nics, extents: storage.FileExtents}
-	srv := httptest.NewServer(newServer("127.0.0.1:0", a, nil).Handler)
+	a := api{lio: lio.Reader{Root: root}, poolID: testkit.Pool, nics: nics, extents: storage.FileExtents}
+	srv := httptest.NewServer(newServer("127.0.0.1:0", serviceOf(a, nil)).Handler)
 	t.Cleanup(srv.Close)
 	return srv, out
+}
+
+// serviceOf returns the service of a test: these lists, this writer or none, and the owner as reader.
+func serviceOf(read api, wr *writer) service {
+	return service{read: read, wr: wr, readRoles: []string{"owner"}}
 }
 
 // oneNIC is the interface list of the UNAS: one port with one address.
@@ -132,8 +137,9 @@ func TestServiceServesWhatTheOtherPackagesAnswer(t *testing.T) {
 	testkit.CaptureJournal(t)
 	s := newWriteSetup(t)
 	s.wr.alarms = unifitest.Notifier(t, unifitest.NewUniFiOS(t))
-	s.wr.read.health = Config{KitDir: t.TempDir(), ConfigFS: s.wr.read.lio.Root, LunDir: s.wr.lunDir}.Health()
-	srv := httptest.NewServer(newServer("127.0.0.1:0", s.wr.read, s.wr).Handler)
+	svc := serviceOf(s.wr.read, s.wr)
+	svc.health = Config{KitDir: t.TempDir(), ConfigFS: s.wr.read.lio.Root, LunDir: s.wr.lunDir}.Health()
+	srv := httptest.NewServer(newServer("127.0.0.1:0", svc).Handler)
 	defer srv.Close()
 	if status, got := do(t, srv, http.MethodGet, health.Route, "", testkit.User); status != http.StatusOK || !strings.Contains(got, `"checks":[`) {
 		t.Errorf("health: got %d %s, want the checks", status, got)
@@ -141,7 +147,7 @@ func TestServiceServesWhatTheOtherPackagesAnswer(t *testing.T) {
 	if status, got := do(t, srv, http.MethodGet, web.APIPrefix+"ext/s3/status", "", testkit.User); status != http.StatusOK {
 		t.Errorf("S3 page of a service that writes: got %d %s, want its status", status, got)
 	}
-	readOnly := httptest.NewServer(newServer("127.0.0.1:0", s.wr.read, nil).Handler)
+	readOnly := httptest.NewServer(newServer("127.0.0.1:0", serviceOf(s.wr.read, nil)).Handler)
 	defer readOnly.Close()
 	if status, got := do(t, readOnly, http.MethodGet, web.APIPrefix+"ext/s3/status", "", testkit.User); status != http.StatusNotImplemented {
 		t.Errorf("S3 page of a read-only service: got %d %s, want 501", status, got)

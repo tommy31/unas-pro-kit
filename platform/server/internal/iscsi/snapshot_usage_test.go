@@ -29,14 +29,14 @@ func usageServer(t *testing.T, place func(ctx context.Context, name string) ([]s
 	for _, name := range []string{"other.img", snapshotDir + "/vm1/20261224T100000Z.img", snapshotDir + "/vm1/20261224T110000Z-auto.img", snapshotDir + "/db9/20261224T100000Z.img"} {
 		testkit.Put(t, filepath.Join(dir, name), "data")
 	}
-	a := api{readRoles: []string{"owner"}, lio: lio.Reader{Root: root}, poolID: testkit.Pool, nics: oneNIC, extents: func(ctx context.Context, path string) ([]storage.Extent, error) {
+	a := api{lio: lio.Reader{Root: root}, poolID: testkit.Pool, nics: oneNIC, extents: func(ctx context.Context, path string) ([]storage.Extent, error) {
 		rel, err := filepath.Rel(dir, path)
 		if err != nil {
 			return nil, err
 		}
 		return place(ctx, rel)
 	}}
-	srv := httptest.NewServer(newServer("127.0.0.1:0", a, nil).Handler)
+	srv := httptest.NewServer(newServer("127.0.0.1:0", serviceOf(a, nil)).Handler)
 	t.Cleanup(srv.Close)
 	return srv
 }
