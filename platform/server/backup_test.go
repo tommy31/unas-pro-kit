@@ -40,7 +40,7 @@ func newBackupSetup(t *testing.T) backupSetup {
 	read := api{readRoles: []string{"owner"}, lio: lioReader{root: root}, poolID: testPool, nics: oneNIC, extents: fileExtents}
 	s.wr = &writer{
 		read: read, lio: s.lio, now: fixedNow, lunDir: s.lunDir, roles: []string{"owner"},
-		checkDir: func(string) error { return nil }, clone: copyStart, overwrite: copyOver, free: freeBytes,
+		checkDir: func(string) error { return nil }, clone: copyStart, overwrite: copyOver, free: freeBytes, capacity: totalBytes,
 	}
 	for _, dir := range []string{filepath.Join(testShare, shareDataDir), ".temp", "homes"} {
 		if err := os.MkdirAll(filepath.Join(s.shares, dir), 0o770); err != nil {

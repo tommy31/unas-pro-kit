@@ -63,5 +63,25 @@ kit.define("pages/backup/BackupTexts", function () {
     return STATES[state].name + (task.last ? " (" + moment(task.last.at) + ")" : "");
   }
 
-  return { HOME: HOME, WEEKDAYS: WEEKDAYS, STATES: STATES, two: two, size: size, moment: moment, schedule: schedule, place: place, lunNameProblem: lunNameProblem, stateOf: stateOf, status: status };
+  // Returns the alert of the volume that is the furthest under the reserve, { type, text }, or null
+  // while both volumes have room. space: the answer of GET ext/space, null on a NAS whose kit has no reserve.
+  function spaceAlert(space) {
+    if (!space) return null;
+    var worst = null;
+    [["luns", "The volume of the LUNs"], ["sharedDrives", "The volume of the shared drives"]].forEach(function (volume) {
+      var read = space[volume[0]];
+      if (!read || read.state === "ok") return;
+      if (!worst || read.freeBytes / read.totalBytes < worst.read.freeBytes / worst.read.totalBytes) worst = { read: read, name: volume[1] };
+    });
+    if (!worst) return null;
+    var blocked = worst.read.state === "blocked";
+    var free = size(worst.read.freeBytes) + " free of " + size(worst.read.totalBytes);
+    return {
+      type: blocked ? "danger" : "warning",
+      text: worst.name + (blocked ? " is full: " : " is almost full: ") + free + ". Snapshots, backups and restores " +
+        (blocked ? "are refused" : "stop") + " under " + worst.read.blockPercent + "% free. Delete snapshots, copies or files.",
+    };
+  }
+
+  return { spaceAlert: spaceAlert, HOME: HOME, WEEKDAYS: WEEKDAYS, STATES: STATES, two: two, size: size, moment: moment, schedule: schedule, place: place, lunNameProblem: lunNameProblem, stateOf: stateOf, status: status };
 });

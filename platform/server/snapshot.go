@@ -209,10 +209,13 @@ func (wr *writer) lunInDir(id string) (backstore, error) {
 }
 
 // checkRoom refuses a copy that shares its data with an image when the volume
-// could not hold a full rewrite of that data. Every write to shared data takes
-// new space, and a LUN that runs out of space fails its host. The check holds
-// when it is made: it reserves nothing.
+// is under its reserve, or could not hold a full rewrite of that data. Every
+// write to shared data takes new space, and a LUN that runs out of space
+// fails its host. The check holds when it is made: it reserves nothing.
 func (wr *writer) checkRoom(name string, used int64) error {
+	if err := wr.checkReserve(wr.lunDir); err != nil {
+		return err
+	}
 	free, err := wr.free(wr.lunDir)
 	if err != nil {
 		return err
@@ -419,18 +422,37 @@ func (wr *writer) revertSnapshot(snap string) change {
 		if err := wr.checkNoHost(b.Name); err != nil {
 			return nil, err
 		}
-		if err := wr.checkRoom(b.Name, source.UsedBytes); err != nil {
-			return nil, err
-		}
-		kept, err := wr.snapshot(b, false)
+		kept, err := wr.keepBeforeRevert(b, source)
 		if err != nil {
 			return nil, err
 		}
 		if err := wr.overwrite(source.File, b.File); err != nil {
 			return nil, err
 		}
-		return map[string]snapshotJSON{"kept": kept}, nil
+		return map[string]*snapshotJSON{"kept": kept}, nil
 	}
+}
+
+// keepBeforeRevert takes the snapshot that lets a revert be undone. Under the
+// blocking threshold of the reserve it takes none: a revert is how a volume
+// that is filling up gets its space back, so it is not refused.
+func (wr *writer) keepBeforeRevert(b backstore, source snapshotImage) (*snapshotJSON, error) {
+	space, err := wr.space(wr.lunDir)
+	if err != nil {
+		return nil, err
+	}
+	if space.State == spaceBlocked {
+		log.Printf("WARNING revert of %s without a safety snapshot: the volume is under its reserve of %d%%", b.Name, space.BlockPercent)
+		return nil, nil
+	}
+	if err := wr.checkRoom(b.Name, source.UsedBytes); err != nil {
+		return nil, err
+	}
+	kept, err := wr.snapshot(b, false)
+	if err != nil {
+		return nil, err
+	}
+	return &kept, nil
 }
 
 // checkNoHost refuses when a host is connected to a target that exports a

@@ -270,6 +270,7 @@ func (wr *writer) runSchedules(ctx context.Context, every time.Duration) {
 func (wr *writer) takeDue() error {
 	wr.mu.Lock()
 	defer wr.mu.Unlock()
+	wr.watchSpace()
 	plans, err := loadSchedules(wr.lunDir)
 	if err != nil || len(plans) == 0 {
 		return err
@@ -295,6 +296,7 @@ func (wr *writer) takeDue() error {
 		if err := wr.followPlan(b, p, slot); err != nil {
 			log.Printf("ERROR scheduled snapshot of %s: %v", b.Name, err)
 			wr.attempts[b.Serial] = attempt{slot: slot, err: err.Error()}
+			wr.alarms.raise(alarmSnapshotFailed, fmt.Sprintf("The scheduled snapshot of %s was not taken: %v", b.Name, err))
 		}
 	}
 	return nil
