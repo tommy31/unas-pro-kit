@@ -2,6 +2,7 @@ package lio
 
 import (
 	"context"
+	"fmt"
 	"sync"
 )
 
@@ -21,7 +22,8 @@ type Store struct {
 	mu      sync.Mutex
 }
 
-// NewStore returns the LIO tree read by r, changed through changer.
+// NewStore returns the LIO tree read by r, changed through changer. Without
+// a changer the store only reads.
 func NewStore(r Reader, changer Changer) *Store {
 	return &Store{Reader: r, changer: changer}
 }
@@ -35,6 +37,9 @@ func (s *Store) Unlock() { s.mu.Unlock() }
 
 // Apply sends one change to LIO. The caller holds the lock.
 func (s *Store) Apply(ctx context.Context, op string, params map[string]any) error {
+	if s.changer == nil {
+		return fmt.Errorf("%s: this service does not change LIO", op)
+	}
 	return s.changer.Apply(ctx, op, params)
 }
 

@@ -30,6 +30,9 @@ func TestStoreAppliesThroughItsChanger(t *testing.T) {
 	if err := s.Apply(context.Background(), "create_lun", nil); err != nil || len(sent.ops) != 1 || sent.ops[0] != "create_lun" {
 		t.Errorf("got %v, sent %v, want create_lun sent", err, sent.ops)
 	}
+	if err := NewStore(Reader{Root: t.TempDir()}, nil).Apply(context.Background(), "create_lun", nil); err == nil {
+		t.Error("a store without a changer must refuse a change")
+	}
 	sent.err = errors.New("refused")
 	if err := s.Apply(context.Background(), "delete_lun", nil); !errors.Is(err, sent.err) {
 		t.Errorf("got %v, want the failure of the changer", err)
