@@ -60,7 +60,7 @@ test("two cards come after the card that removes the LUN: the space and the sche
     "Snapshots Space Used = 3.0 MB (5.0 GB free on the volume) Schedule = Off Take Snapshot",
     "Snapshot List " + when("2026-12-24T12:00:00Z") + " = 2.0 KBRestoreRevertDelete " + when("2026-12-25T02:00:00Z") + " (Scheduled) = RestoreRevertDelete Delete All",
   ].join(" "));
-  assert.deepEqual(fake.asked.map((address) => address.replace("/proxy/drive/api/v2/iscsi/" + PATH, "")).sort(), ["snapshot-schedule", "snapshot-usage", "snapshots"]);
+  assert.deepEqual(fake.asked.map((address) => address.replace("/proxy/drive/api/v2/iscsi/" + PATH, "")).sort(), ["/proxy/drive/api/v2/iscsi/ext/space", "snapshot-schedule", "snapshot-usage", "snapshots"]);
   assert.deepEqual(state.files[FILE], { kind: "override", on: true, seen: 1, hits: 1, error: "" });
   assert.deepEqual(marks(drawn), [FILE, "drive/iscsi/Controls", FILE, FILE]);
   assert.deepEqual(errors, []);
@@ -103,6 +103,20 @@ test("deleting a snapshot asks for a confirmation whose button waits 5 seconds",
   await press(drawn, "confirm:Delete");
   assert.deepEqual(fake.sent.map((asked) => asked.method + " " + asked.path), ["DELETE " + PATH + "snapshots/" + FIRST]);
   assert.doesNotMatch(text(drawn), /2\.0 KB/);
+});
+
+test("a volume under its reserve is told in the card, and a revert on a full one warns that nothing is kept", async () => {
+  const space = (state, freeBytes) => ({ "ext/space": { status: 200, body: { luns: { freeBytes, totalBytes: 100 * 2 ** 30, warnPercent: 15, blockPercent: 10, state } } } });
+  const low = await panel(server(space("low", 12 * 2 ** 30)));
+  assert.match(text(low.drawn), /Volume Almost Full = 12\.0 GB free of 100\.0 GB: snapshots stop under 10% free/);
+  await press(low.drawn, "Revert");
+  assert.match(text(low.drawn), /What it holds now is kept as a new snapshot\./);
+  const full = await panel(server(space("blocked", 9 * 2 ** 30)));
+  assert.match(text(full.drawn), /Volume Full = 9\.0 GB free of 100\.0 GB: snapshots are refused under 10% free/);
+  await press(full.drawn, "Revert");
+  assert.match(text(full.drawn), /The volume is full: what the LUN holds now is NOT kept as a snapshot, and the revert cannot be undone\. Unmount/);
+  const roomy = await panel(server(space("ok", 50 * 2 ** 30)));
+  assert.doesNotMatch(text(roomy.drawn), /Volume (Almost )?Full/);
 });
 
 test("\"Revert\" asks for a confirmation that tells to disconnect the hosts, then gives the LUN the data of the snapshot", async () => {

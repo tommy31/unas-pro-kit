@@ -91,6 +91,18 @@ test("the menu holds LUN Backup after the Backup of Drive, and its address lists
   assert.deepEqual(errors, []);
 });
 
+test("an alert tells the volume that is the furthest under its reserve of free space", async () => {
+  const volume = (state, freeBytes) => ({ freeBytes, totalBytes: 100 * 2 ** 30, warnPercent: 15, blockPercent: 10, state });
+  const roomy = await openBackup(answers({ "ext/space": ok({ luns: volume("ok", 50 * 2 ** 30), sharedDrives: volume("ok", 50 * 2 ** 30) }) }));
+  assert.deepEqual(alerts(roomy.renderer), []);
+  const low = await openBackup(answers({ "ext/space": ok({ luns: volume("low", 12 * 2 ** 30) }) }));
+  assert.deepEqual(alerts(low.renderer), ["warning: The volume of the LUNs is almost full: 12.0 GB free of 100.0 GB. Snapshots, backups and restores stop under 10% free. Delete snapshots, copies or files."]);
+  const full = await openBackup(answers({ "ext/space": ok({ luns: volume("low", 12 * 2 ** 30), sharedDrives: volume("blocked", 9 * 2 ** 30) }) }));
+  assert.deepEqual(alerts(full.renderer), ["danger: The volume of the shared drives is full: 9.0 GB free of 100.0 GB. Snapshots, backups and restores are refused under 10% free. Delete snapshots, copies or files."]);
+  const blind = await openBackup(answers({ "ext/space": { status: 500, body: {} } }));
+  assert.deepEqual(alerts(blind.renderer), ["warning: The free space of the volumes is not read: ext/space answers HTTP 500"]);
+});
+
 test("a NAS without a task says what a task is, and one that does not list them says why", async () => {
   const empty = await openBackup(answers({ [TASKS]: ok({ tasks: [] }) }));
   assert.match(pageText(empty.renderer), /No Backup Tasks Created A backup task copies a LUN to a folder of a shared drive/);

@@ -79,6 +79,13 @@ Data:
 - A restored LUN keeps the file system identifier (UUID) of the original. Do not mount both on the same host without changing it.
 - Deleting a LUN erases its image file, with no recycle bin. Its snapshots and its snapshot schedule are deleted with it: restore a snapshot as a new LUN first to keep its data.
 - Thin LUNs and snapshots share the pool with Drive and can fill it. A snapshot is refused when the free space is lower than the data it shares, but nothing is reserved.
+- A reserve of free space guards the volume of the LUNs and the one of the shared drives. Under 15% free, the "LUN Backup" page and the card "Snapshots" of a LUN warn. Under 10% free, snapshots (by hand or scheduled), backups, and restores as a new LUN are refused, and a refused scheduled snapshot shows as "Last Scheduled Snapshot". Nothing is deleted to make room: delete snapshots, copies or files yourself.
+- Under 10% free a revert still goes through, because it is how a volume that fills up gets its space back, but it keeps no snapshot of what the LUN held: it cannot be undone. The confirmation says so.
+- The reserve stops the copies the kit makes, not the writes of the hosts or of Drive: a thin LUN can still fill the pool.
+- `unas-kitd` takes the two thresholds as `-space-warn-percent` (15) and `-space-block-percent` (10); 0 for the second refuses nothing.
+- The kit tells the owner of the NAS, by a push in the UniFi mobile app, when a backup task fails, when a scheduled snapshot is not taken, and when the volume of the LUNs goes under 15% then under 10% free (once per threshold crossed, and again after a restart of the service while the volume is still under it).
+- The alarms are in the Alarm Manager of UniFi OS, under "iSCSI LUNs (unas-pro-kit)": one per event, created for the owner at the first start. Delete one there to stop its pushes, or change who receives it; a deleted alarm is not created again. Only pushes are sent, not e-mails.
+- This uses two internal, undocumented APIs of UniFi OS on the loopback, the Alarm Manager (`127.0.0.1:11010`) and the push relay (`127.0.0.1:11081`), and the push goes through the cloud of Ubiquiti: an update of UniFi OS can break it. A notification that cannot be sent is logged and stops nothing. `-alarm-manager ""` turns the notifications off.
 - A backup task copies a LUN, as it is when the task runs, to a folder of a Drive shared drive: `<folder>/<LUN name>/<date>.img`, a raw image that any Linux host mounts, with a `.json` file that describes it. The copy is a full one: it takes the space the LUN uses, and stays on the same pool until Drive, or you, copy the folder elsewhere. The oldest copies beyond those the task keeps are deleted.
 - A copy is restored as a new LUN, with a new identifier: a host sees a different disk, and a Kubernetes volume does not follow. An image alone, without its `.json` file, is restored too, with the write cache off. A copy that is a link is refused.
 - The service writes in the shared drives as a member of the group of Drive. One copy runs at a time; a copy that is cancelled, or cut by a restart, leaves no file.
@@ -105,7 +112,8 @@ API, under `/proxy/drive/api/v2/iscsi/`. Every call needs the UniFi OS session; 
 | `ext/luns/{id}/snapshots` | `GET`, `POST`, `DELETE` (all of them) | |
 | `ext/luns/{id}/snapshots/{snapshot}` | `DELETE` | |
 | `ext/luns/{id}/snapshots/{snapshot}/restore` | `POST` | `{"name", "hostGroupIds"}` |
-| `ext/luns/{id}/snapshots/{snapshot}/revert` | `POST` | none; answers `{"kept"}`, the snapshot of what the LUN held |
+| `ext/luns/{id}/snapshots/{snapshot}/revert` | `POST` | none; answers `{"kept"}`, the snapshot of what the LUN held, or `null` on a volume under its reserve |
+| `ext/space` | `GET` | `{"luns", "sharedDrives"}`: for each volume `freeBytes`, `totalBytes`, `warnPercent`, `blockPercent` and `state` (`ok`, `low` or `blocked`) |
 | `ext/luns/{id}/snapshot-schedule` | `GET`, `PATCH` | `{"enabled", "frequency", "weekday", "hour", "minute", "keep"}` |
 | `ext/luns/{id}/snapshot-usage` | `GET` | |
 | `ext/backup-destinations` | `GET` | the Drive shared drives a backup task can copy to |

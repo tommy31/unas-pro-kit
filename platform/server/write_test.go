@@ -99,7 +99,7 @@ func newWriteSetup(t *testing.T) writeSetup {
 	read := api{readRoles: []string{"owner"}, lio: lioReader{root: root}, poolID: testPool, nics: oneNIC, extents: fileExtents}
 	s.wr = &writer{
 		read: read, lio: s.lio, now: fixedNow, lunDir: s.lunDir, roles: []string{"owner"},
-		checkDir: func(string) error { return nil }, clone: copyStart, overwrite: copyOver, free: freeBytes,
+		checkDir: func(string) error { return nil }, clone: copyStart, overwrite: copyOver, free: freeBytes, capacity: totalBytes,
 	}
 	s.srv = httptest.NewServer(newServer("127.0.0.1:0", read, s.wr).Handler)
 	t.Cleanup(s.srv.Close)

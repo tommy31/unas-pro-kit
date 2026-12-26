@@ -136,6 +136,10 @@ type settings struct {
 	s3Dir      string
 	throughput string
 	sharesDir  string
+	spaceWarn  int
+	spaceBlock int
+	alarmAgent string
+	unifiCore  string
 }
 
 // sharedDrives returns the directory that holds the Drive shared drives:
@@ -155,6 +159,9 @@ var poolIDPattern = regexp.MustCompile(`^[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{1
 // validate rejects the settings the service cannot run with.
 func (s settings) validate() error {
 	if err := loopbackAddr(s.addr); err != nil {
+		return err
+	}
+	if err := (spaceReserve{warnPercent: s.spaceWarn, blockPercent: s.spaceBlock}).validate(); err != nil {
 		return err
 	}
 	if !poolIDPattern.MatchString(s.poolID) {
@@ -221,9 +228,18 @@ func newServer(addr string, a api, wr *writer) *http.Server {
 	}
 	s3API{cfg: a.s3, wr: wr}.routes(mux)
 	mux.HandleFunc(apiPrefix, notImplemented)
+	// The Alarm Manager calls back on the loopback, outside the path the
+	// UniFi OS proxy serves, with the token the kit gave it: it has no user.
+	var handler http.Handler = requireUser(requireRole(a.readRoles, mux))
+	if wr != nil && wr.alarms != nil {
+		outer := http.NewServeMux()
+		outer.HandleFunc(alarmNotifyPath, wr.alarms.notify)
+		outer.Handle("/", handler)
+		handler = outer
+	}
 	return &http.Server{
 		Addr:              addr,
-		Handler:           requireUser(requireRole(a.readRoles, mux)),
+		Handler:           handler,
 		ReadHeaderTimeout: 5 * time.Second,
 		ReadTimeout:       10 * time.Second,
 		WriteTimeout:      10 * time.Second,
@@ -244,12 +260,23 @@ func run(ctx context.Context, s settings) error {
 		wr = &writer{
 			read: read, lio: helper{python: pythonPath, script: s.helper}, now: time.Now,
 			lunDir: s.lunDir, roles: roleList(s.writeRoles), checkDir: checkLUNDir, clone: reflinkCopy, overwrite: reflinkOver, free: freeBytes,
+			capacity: totalBytes, reserve: spaceReserve{warnPercent: s.spaceWarn, blockPercent: s.spaceBlock},
 		}
 	}
 	work, stopWork := context.WithCancel(ctx)
 	scheduler, sampler, copier := make(chan struct{}), make(chan struct{}), make(chan struct{})
 	if wr != nil {
 		wr.backups = &backups{wr: wr, sharesDir: s.sharedDrives(), ctx: work, copy: sparseCopy}
+	}
+	if wr != nil && s.alarmAgent != "" {
+		alarms, err := newNotifier(s.alarmAgent, s.unifiCore, s.addr, filepath.Join(s.lunDir, snapshotDir, alarmsMarker))
+		if err != nil {
+			stopWork()
+			return err
+		}
+		wr.alarms = alarms
+		go alarms.run(work)
+		defer alarms.pending.Wait()
 	}
 	go func() {
 		defer close(scheduler)
@@ -328,6 +355,10 @@ func main() {
 	flag.StringVar(&s.s3Dir, "s3-dir", "/persistent/unas-kit/s3", "directory where s3-install.sh keeps the certificate and the key pairs of the S3 server")
 	flag.StringVar(&s.sharesDir, "shares-dir", "", "directory that holds the Drive shared drives, where the backup tasks copy the LUNs; empty names the one of the pool of -pool-id")
 	flag.StringVar(&s.throughput, "throughput-file", "", "file that keeps the iSCSI throughput of the last week across a restart; empty keeps it in memory only")
+	flag.IntVar(&s.spaceWarn, "space-warn-percent", 15, "free space of a volume, in percent, under which the pages warn")
+	flag.IntVar(&s.spaceBlock, "space-block-percent", 10, "free space of a volume, in percent, under which snapshots and backups are refused; 0 refuses nothing")
+	flag.StringVar(&s.alarmAgent, "alarm-manager", "http://127.0.0.1:11010", "internal API of the Alarm Manager of UniFi OS, told when a backup or a snapshot fails or the volume fills up; empty tells nothing")
+	flag.StringVar(&s.unifiCore, "unifi-core", "http://127.0.0.1:11081", "internal API of UniFi OS that sends the push of an alarm")
 	flag.Parse()
 
 	ctx, cancel := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)

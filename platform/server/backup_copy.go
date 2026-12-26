@@ -74,8 +74,12 @@ func (b *backups) start(t backupTask, slot time.Time) error {
 	return nil
 }
 
-// checkRoomIn refuses a copy the shared drive could not hold.
+// checkRoomIn refuses a copy the shared drive could not hold, or that would
+// be written under its reserve.
 func (b *backups) checkRoomIn(data string, lun backstore) error {
+	if err := b.wr.checkReserve(data); err != nil {
+		return err
+	}
 	free, err := b.wr.free(data)
 	if err != nil {
 		return err
@@ -119,6 +123,7 @@ func (b *backups) finish(ctx context.Context, job *backupJob, t backupTask, plac
 		run.State, run.Error, run.Copy = backupCancelled, "cancelled", ""
 	default:
 		run.State, run.Error, run.Copy = backupFailed, err.Error(), ""
+		b.wr.alarms.raise(alarmBackupFailed, fmt.Sprintf("The backup task %s of %s failed: %v", t.Name, place.lun.Name, err))
 	}
 	log.Printf("ERROR backup task %q of %s: %v", t.Name, place.lun.Name, err)
 	return run

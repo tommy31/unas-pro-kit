@@ -7,7 +7,8 @@
 // "Snapshots", the space the snapshots take, their schedule (edited in an inline editor of Drive) and
 // "Take Snapshot"; below it "Snapshot List", the snapshots of the LUN (restore as a new LUN, revert
 // the LUN to the snapshot, delete) and "Delete All".
-// Reads and writes: the snapshots, their schedule and their space, through the API of the kit.
+// Reads and writes: the snapshots, their schedule and their space, through the API of the kit; and
+// the reserve of free space of the volume (GET ext/space), told in the card "Snapshots" once reached.
 kit.override("drive/iscsi/EditLunPanel", function (drive) {
   var React = drive.React;
   var create = drive.create;
@@ -132,6 +133,10 @@ kit.override("drive/iscsi/EditLunPanel", function (drive) {
     var path = "ext/luns/" + props.lun.id + "/";
     var loaded = drive.useLoad(function () { return readSnapshots(path); }, props.lun.id);
     var space = drive.useLoad(function () { return drive.api.read(path + "snapshot-usage"); }, props.lun.id);
+    // The volume of the LUNs against its reserve of free space: nothing on a NAS whose kit has none.
+    var reserve = drive.useLoad(function () { return drive.api.read("ext/space"); }, props.lun.id);
+    var volume = reserve.value ? reserve.value.luns : null;
+    var blocked = Boolean(volume) && volume.state === "blocked";
     // What is open under a line: "" for nothing, "schedule", or the id of the snapshot to restore.
     var opened = React.useState("");
     // Shows the panel again as the NAS has it after a change.
@@ -139,6 +144,7 @@ kit.override("drive/iscsi/EditLunPanel", function (drive) {
       opened[1]("");
       loaded.again();
       space.again();
+      reserve.again();
     }
     var change = controls.useChange(refresh);
     // Returns the card with this header and the rest inside.
@@ -163,11 +169,13 @@ kit.override("drive/iscsi/EditLunPanel", function (drive) {
       return confirmed({ text: text, confirm: "Delete", title: title, body: body, method: "DELETE", address: address });
     }
     // Returns the button that gives the LUN the data of a snapshot again. The NAS refuses while a
-    // host is connected, and keeps what the LUN held as a new snapshot.
+    // host is connected, and keeps what the LUN held as a new snapshot, except on a volume under
+    // its reserve, where it keeps nothing.
     function revert(day, address) {
       return confirmed({
         text: "Revert", confirm: "Revert", title: "Revert LUN", method: "POST", address: address + "/revert",
-        body: "The data of " + props.lun.name + " is replaced by the data it held on " + day + ". What it holds now is kept as a new snapshot. " +
+        body: "The data of " + props.lun.name + " is replaced by the data it held on " + day + ". " +
+          (blocked ? "The volume is full: what the LUN holds now is NOT kept as a snapshot, and the revert cannot be undone. " : "What it holds now is kept as a new snapshot. ") +
           "Unmount and disconnect the LUN on every host first, and keep it so until the revert is done.",
       });
     }
@@ -205,6 +213,12 @@ kit.override("drive/iscsi/EditLunPanel", function (drive) {
     });
     if (schedule.enabled && schedule.next) properties.push({ label: "Next Snapshot", value: dateText(schedule.next) });
     if (schedule.lastError) properties.push({ label: "Last Scheduled Snapshot", value: schedule.lastError });
+    if (volume && volume.state !== "ok") {
+      properties.push({
+        label: blocked ? "Volume Full" : "Volume Almost Full",
+        value: sizeText(volume.freeBytes) + " free of " + sizeText(volume.totalBytes) + ": snapshots " + (blocked ? "are refused" : "stop") + " under " + volume.blockPercent + "% free",
+      });
+    }
 
     // Two cards: the settings, then below them the list of the snapshots taken.
     return create(React.Fragment, null, card("Snapshots",
