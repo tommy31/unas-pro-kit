@@ -1,0 +1,28 @@
+{
+  "$schema": "https://docs.renovatebot.com/renovate-schema.json",
+  "extends": ["config:recommended", "helpers:pinGitHubActionDigests"],
+  "labels": ["dependencies"],
+  "schedule": ["before 6am on monday"],
+  "postUpdateOptions": ["gomodTidy"],
+  "packageRules": [
+    {
+      "description": "One pull request for the Go modules of unas-kitd, minor and patch together",
+      "matchManagers": ["gomod"],
+      "matchFileNames": ["platform/server/**"],
+      "matchUpdateTypes": ["minor", "patch"],
+      "groupName": "unas-kitd Go modules"
+    },
+    {
+      "description": "One pull request for the Go modules of the CSI driver, minor and patch together",
+      "matchManagers": ["gomod"],
+      "matchFileNames": ["features/kubernetes/**"],
+      "matchUpdateTypes": ["minor", "patch"],
+      "groupName": "CSI driver Go modules"
+    },
+    {
+      "description": "One pull request for the GitHub Actions",
+      "matchManagers": ["github-actions"],
+      "groupName": "GitHub Actions"
+    }
+  ]
+}

@@ -1,0 +1,49 @@
+# Linters of unas-kitd. Run with `make lint`.
+version: "2"
+
+run:
+  timeout: 5m
+
+linters:
+  default: none
+  enable:
+    - errcheck
+    - govet
+    - ineffassign
+    - staticcheck
+    - unused
+    - bodyclose
+    - errorlint
+    - gocyclo
+    - misspell
+    - nolintlint
+    - unconvert
+    - unparam
+  settings:
+    gocyclo:
+      min-complexity: 18
+    errcheck:
+      # A deferred Close of a file that was only read, or that was synced
+      # before, has no error worth a branch.
+      exclude-functions:
+        - (*os.File).Close
+        - (io.Closer).Close
+  exclusions:
+    rules:
+      # A test, or a fake the tests share, may drop the error of a cleanup,
+      # and a test that walks through one scenario is long on purpose.
+      - path: (_test\.go|internal/testkit/|internal/unifi/unifitest/)
+        linters:
+          - errcheck
+          - bodyclose
+          - gocyclo
+          - unparam
+
+formatters:
+  enable:
+    - gofmt
+    - goimports
+  settings:
+    goimports:
+      local-prefixes:
+        - github.com/tommy31/unas-pro-kit
