@@ -27,14 +27,6 @@ type spaceReserve struct {
 	blockPercent int
 }
 
-// validate refuses thresholds that cannot be told apart or respected.
-func (r spaceReserve) validate() error {
-	if r.blockPercent < 0 || r.warnPercent > 90 || r.blockPercent > r.warnPercent {
-		return fmt.Errorf("-space-block-percent %d and -space-warn-percent %d: want 0 <= block <= warn <= 90", r.blockPercent, r.warnPercent)
-	}
-	return nil
-}
-
 // reserveJSON is the free space of one volume and its state against the reserve.
 type reserveJSON struct {
 	FreeBytes    int64  `json:"freeBytes"`

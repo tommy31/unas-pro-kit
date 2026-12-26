@@ -17,6 +17,7 @@ import (
 
 	"golang.org/x/sync/errgroup"
 
+	"github.com/tommy31/unas-pro-kit/platform/server/internal/config"
 	"github.com/tommy31/unas-pro-kit/platform/server/internal/health"
 	"github.com/tommy31/unas-pro-kit/platform/server/internal/lio"
 	"github.com/tommy31/unas-pro-kit/platform/server/internal/s3"
@@ -88,17 +89,17 @@ func newServer(addr string, s service) *http.Server {
 }
 
 // Run serves until ctx is cancelled, then shuts down within five seconds.
-func Run(ctx context.Context, s Config) error {
-	if err := s.validate(); err != nil {
+func Run(ctx context.Context, s config.Config) error {
+	if err := s.Validate(); err != nil {
 		return err
 	}
 	work, stop := context.WithCancel(ctx)
 	defer stop()
-	svc, err := s.service(work)
+	svc, err := newService(work, s)
 	if err != nil {
 		return err
 	}
-	servers, err := s.servers(svc)
+	servers, err := newServers(s, svc)
 	if err != nil {
 		return err
 	}
@@ -116,24 +117,24 @@ func Run(ctx context.Context, s Config) error {
 	return err
 }
 
-// service builds what the servers serve. The background work of the writer
+// newService builds what the servers serve. The background work of the writer
 // runs under work, which ends when the service stops.
-func (s Config) service(work context.Context) (service, error) {
+func newService(work context.Context, s config.Config) (service, error) {
 	read := api{lio: lio.Reader{Root: s.ConfigFS}, poolID: s.PoolID, nics: systemNICs, extents: storage.FileExtents}
-	svc := service{read: read, readRoles: roleList(s.ReadRoles), s3: s3.Config{Settings: s.S3Settings, Dir: s.S3Dir}, metrics: newMetrics(read.lio, s.Throughput)}
+	svc := service{read: read, readRoles: config.Roles(s.ReadRoles), s3: s3.Config{Settings: s.S3Settings, Dir: s.S3Dir}, metrics: newMetrics(read.lio, s.Throughput)}
 	if s.KitDir != "" {
-		svc.health = s.Health()
+		svc.health = health.OfNAS(s.KitDir, s.ConfigFS, s.LunDir)
 		svc.health.NoteChanges()
 	}
-	if s.WriteRoles == "" && s.CSIAddr == "" {
+	if !s.Writes() {
 		return svc, nil
 	}
 	wr := &writer{
-		read: read, lio: lio.Helper{Python: pythonPath, Script: s.Helper}, now: time.Now,
-		lunDir: s.LunDir, roles: roleList(s.WriteRoles), checkDir: storage.CheckLUNDir, clone: storage.ReflinkCopy, overwrite: storage.ReflinkOver, free: storage.FreeBytes,
+		read: read, lio: lio.Helper{Python: config.PythonPath, Script: s.Helper}, now: time.Now,
+		lunDir: s.LunDir, roles: config.Roles(s.WriteRoles), checkDir: storage.CheckLUNDir, clone: storage.ReflinkCopy, overwrite: storage.ReflinkOver, free: storage.FreeBytes,
 		capacity: storage.TotalBytes, reserve: spaceReserve{warnPercent: s.SpaceWarn, blockPercent: s.SpaceBlock},
 	}
-	wr.backups = &backups{wr: wr, sharesDir: s.sharedDrives(), ctx: work, copy: sparseCopy}
+	wr.backups = &backups{wr: wr, sharesDir: s.SharedDrives(), ctx: work, copy: sparseCopy}
 	if s.AlarmAgent != "" {
 		alarms, err := unifi.NewNotifier(s.AlarmAgent, s.UnifiCore, s.Addr, filepath.Join(s.LunDir, snapshotDir, unifi.MarkerFile))
 		if err != nil {
@@ -145,8 +146,8 @@ func (s Config) service(work context.Context) (service, error) {
 	return svc, nil
 }
 
-// servers returns the server of Drive and, when it is asked for, the one of the CSI driver.
-func (s Config) servers(svc service) ([]*http.Server, error) {
+// newServers returns the server of Drive and, when it is asked for, the one of the CSI driver.
+func newServers(s config.Config, svc service) ([]*http.Server, error) {
 	servers := []*http.Server{newServer(s.Addr, svc)}
 	if s.CSIAddr == "" {
 		return servers, nil

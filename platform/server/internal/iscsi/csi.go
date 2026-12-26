@@ -33,7 +33,6 @@ var (
 	// The token of the driver only reaches objects named like the volumes of
 	// the Kubernetes provisioner: it cannot touch what was created in Drive.
 	volumeNamePattern = regexp.MustCompile(`^pvc-[a-z0-9-]{1,59}$`)
-	iqnBasePattern    = regexp.MustCompile(`^iqn\.[0-9]{4}-[0-9]{2}\.[a-z0-9][a-z0-9.-]*$`)
 	tokenPattern      = regexp.MustCompile(`^[A-Za-z0-9._~+/=-]{32,512}$`)
 )
 

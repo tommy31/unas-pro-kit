@@ -546,17 +546,6 @@ func TestMakeSharedDirs(t *testing.T) {
 	}
 }
 
-// TestSharedDrivesDirectory checks that the shared drives are looked for in
-// the pool of the service, unless the options name another directory.
-func TestSharedDrivesDirectory(t *testing.T) {
-	if got := (Config{PoolID: testkit.Pool}).sharedDrives(); got != "/volume/"+testkit.Pool+"/.srv/.unifi-drive" {
-		t.Errorf("got %s, want the directory of Drive in the pool", got)
-	}
-	if got := (Config{PoolID: testkit.Pool, SharesDir: "/elsewhere"}).sharedDrives(); got != "/elsewhere" {
-		t.Errorf("got %s, want the directory of the options", got)
-	}
-}
-
 const backupCopiesPath = "ext/backup-copies"
 
 // restoreBodyOf returns the body that restores the copy of db1 as db2.

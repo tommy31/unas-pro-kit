@@ -10,6 +10,7 @@ package main
 
 import (
 	"context"
+	"errors"
 	"flag"
 	"fmt"
 	"log/slog"
@@ -18,62 +19,61 @@ import (
 	"strings"
 	"syscall"
 
+	"github.com/tommy31/unas-pro-kit/platform/server/internal/config"
 	"github.com/tommy31/unas-pro-kit/platform/server/internal/health"
 	"github.com/tommy31/unas-pro-kit/platform/server/internal/iscsi"
 )
 
+// version is the release of the kit this binary was built from: the build sets it with -ldflags "-X main.version=...".
+var version = "dev"
+
 // main parses the flags, then checks the kit or runs the service until SIGINT or SIGTERM.
 func main() {
 	slog.SetDefault(slog.New(slog.NewTextHandler(os.Stderr, &slog.HandlerOptions{ReplaceAttr: withoutTime})))
-	var s iscsi.Config
-	registerFlags(&s)
+	cfg := config.Register(flag.CommandLine)
 	check := flag.Bool("check", false, "print what an update of UniFi OS or of Drive broke, then exit: 1 when something is broken")
 	images := flag.Bool("check-images", false, "exit with 1 when a saved LUN has no image: run before the targets are restored, because LIO creates a missing image empty")
+	validate := flag.Bool("validate", false, "check the options and exit: 1 when the service would refuse to start with them")
+	showVersion := flag.Bool("version", false, "print the release of the kit this binary was built from, then exit")
 	flag.Parse()
-	var err error
-	switch {
-	case *images:
-		err = checkImages(s)
-	case *check:
-		if !printHealth(s) {
-			os.Exit(1)
-		}
-	default:
-		ctx, cancel := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
-		defer cancel()
-		err = iscsi.Run(ctx, s)
-	}
-	if err != nil {
+	if err := run(*cfg, mode{check: *check, images: *images, validate: *validate, version: *showVersion}); err != nil {
 		slog.Error("unas-kitd stopped", "err", err)
 		os.Exit(1)
 	}
 }
 
-// registerFlags declares the options of the service and their defaults on the NAS.
-func registerFlags(s *iscsi.Config) {
-	flag.StringVar(&s.Addr, "listen", "127.0.0.1:16090", "loopback address to listen on")
-	flag.StringVar(&s.ConfigFS, "configfs", "/sys/kernel/config/target", "LIO configuration tree to read")
-	flag.StringVar(&s.PoolID, "pool-id", "", "identifier of the Drive storage pool that holds the LUN images")
-	flag.StringVar(&s.WriteRoles, "write-roles", "", "comma-separated UniFi OS roles allowed to change LIO; empty keeps the service read-only")
-	flag.StringVar(&s.ReadRoles, "read-roles", "owner", "comma-separated UniFi OS roles allowed to call the service from Drive")
-	flag.StringVar(&s.LunDir, "lun-dir", "/mnt/iscsi", "mounted directory that holds the LUN images")
-	flag.StringVar(&s.Helper, "helper", "/persistent/unas-kit/ui/lio_apply.py", "rtslib script that applies the changes")
-	flag.StringVar(&s.CSIAddr, "csi-listen", "", "loopback address of the API of the Kubernetes CSI driver; empty disables it")
-	flag.StringVar(&s.CSIToken, "csi-token-file", "", "private file that holds the token of the CSI driver")
-	flag.StringVar(&s.CSIIQNBase, "csi-iqn-base", "iqn.2026-12.lan.unas", "IQN prefix of the targets of the Kubernetes volumes")
-	flag.StringVar(&s.S3Settings, "s3-settings", "/persistent/unas-kit/settings.env", "settings file that names the shared drive, the port and the hosts of the S3 server")
-	flag.StringVar(&s.S3Dir, "s3-dir", "/persistent/unas-kit/s3", "directory where s3-install.sh keeps the certificate and the key pairs of the S3 server")
-	flag.StringVar(&s.SharesDir, "shares-dir", "", "directory that holds the Drive shared drives, where the backup tasks copy the LUNs; empty names the one of the pool of -pool-id")
-	flag.StringVar(&s.Throughput, "throughput-file", "", "file that keeps the iSCSI throughput of the last week across a restart; empty keeps it in memory only")
-	flag.IntVar(&s.SpaceWarn, "space-warn-percent", 15, "free space of a volume, in percent, under which the pages warn")
-	flag.IntVar(&s.SpaceBlock, "space-block-percent", 10, "free space of a volume, in percent, under which snapshots and backups are refused; 0 refuses nothing")
-	flag.StringVar(&s.AlarmAgent, "alarm-manager", "http://127.0.0.1:11010", "internal API of the Alarm Manager of UniFi OS, told when a backup or a snapshot fails or the volume fills up; empty tells nothing")
-	flag.StringVar(&s.UnifiCore, "unifi-core", "http://127.0.0.1:11081", "internal API of UniFi OS that sends the push of an alarm")
-	flag.StringVar(&s.KitDir, "kit-dir", "/persistent/unas-kit", "directory of the kit on the NAS, whose modules, saved targets and versions the health check reads; empty skips the check")
+// mode is what the command was asked to do in place of serving.
+type mode struct {
+	check, images, validate, version bool
+}
+
+// errBroken is the failure of -check when the kit is broken: what is broken is already printed.
+var errBroken = errors.New("the kit is broken")
+
+// run does what the flags ask: one of the checks, or the service until SIGINT or SIGTERM.
+func run(cfg config.Config, m mode) error {
+	switch {
+	case m.version:
+		fmt.Println(version)
+		return nil
+	case m.images:
+		return checkImages(cfg)
+	case m.check:
+		if !printHealth(cfg) {
+			return errBroken
+		}
+		return nil
+	case m.validate:
+		return cfg.Validate()
+	}
+	ctx, cancel := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
+	defer cancel()
+	slog.Info("starting", "version", version)
+	return iscsi.Run(ctx, cfg)
 }
 
 // checkImages fails when a saved LUN has no image: LIO would create it empty at the restore of the targets.
-func checkImages(s iscsi.Config) error {
+func checkImages(s config.Config) error {
 	missing, err := health.MissingImages(health.NASPaths(s.KitDir).Saved)
 	if err != nil {
 		return fmt.Errorf("saved targets: %w", err)
@@ -85,8 +85,8 @@ func checkImages(s iscsi.Config) error {
 }
 
 // printHealth prints what an update of UniFi OS or of Drive broke, and reports whether nothing is broken.
-func printHealth(s iscsi.Config) bool {
-	checks := s.Health().Report()
+func printHealth(s config.Config) bool {
+	checks := health.OfNAS(s.KitDir, s.ConfigFS, s.LunDir).Report()
 	for _, c := range checks {
 		fmt.Printf("%-8s %-15s %s\n", c.State, c.ID, c.Detail)
 		if c.Remedy != "" {
