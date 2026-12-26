@@ -41,7 +41,7 @@ func (c csiAPI) store(name string) (lio.Backstore, error) {
 	if !volumeNamePattern.MatchString(name) {
 		return lio.Backstore{}, badVolumeName()
 	}
-	stores, err := c.wr.read.lio.Backstores()
+	stores, err := c.wr.lio.Backstores()
 	if err != nil {
 		return lio.Backstore{}, err
 	}

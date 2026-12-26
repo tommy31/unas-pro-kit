@@ -43,7 +43,7 @@ func newBackupSetup(t *testing.T) backupSetup {
 	s.writeSetup = writeSetup{lio: &fakeChanger{t: t, root: root}, lunDir: t.TempDir(), journal: testkit.CaptureJournal(t)}
 	read := api{lio: lio.Reader{Root: root}, poolID: testkit.Pool, nics: oneNIC, extents: storage.FileExtents}
 	s.wr = &writer{
-		read: read, lio: s.lio, now: testkit.FixedNow, lunDir: s.lunDir, roles: []string{"owner"},
+		read: read, lio: lio.NewStore(read.lio, s.lio), now: testkit.FixedNow, lunDir: s.lunDir, roles: []string{"owner"},
 		volume: newFakeVolume(), notify: silent{},
 	}
 	for _, dir := range []string{filepath.Join(testShare, shareDataDir), ".temp", "homes"} {
@@ -633,15 +633,15 @@ func TestDeleteCopy(t *testing.T) {
 		t.Fatal(err)
 	}
 	with := func(old, new string) string { return strings.Replace(restoreBodyOf(copy), old, new, 1) }
-	s.b.wr.mu.Lock()
+	s.b.wr.lio.Lock()
 	s.b.job = &backupJob{}
-	s.b.wr.mu.Unlock()
+	s.b.wr.lio.Unlock()
 	if status, answer := s.send(t, http.MethodPost, backupCopiesPath+"/delete", restoreBodyOf(copy), nil); status != http.StatusConflict {
 		t.Errorf("deletion while a job runs: got %d %s, want 409", status, answer)
 	}
-	s.b.wr.mu.Lock()
+	s.b.wr.lio.Lock()
 	s.b.job = nil
-	s.b.wr.mu.Unlock()
+	s.b.wr.lio.Unlock()
 	for name, c := range map[string]struct {
 		body   string
 		status int

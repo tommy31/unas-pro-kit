@@ -5,18 +5,11 @@ import (
 	"encoding/json"
 	"log/slog"
 	"net/http"
-	"sync"
 	"time"
 
 	"github.com/tommy31/unas-pro-kit/platform/server/internal/lio"
 	"github.com/tommy31/unas-pro-kit/platform/server/internal/web"
 )
-
-// lioState is what LIO holds when a change is checked.
-type lioState struct {
-	stores  []lio.Backstore
-	targets []lio.Target
-}
 
 // volume is what the service asks of the volume that holds the LUN images.
 type volume interface {
@@ -46,8 +39,9 @@ func (silent) Raise(string, string) {}
 
 // writer applies the changes asked by the Drive UI, one at a time.
 type writer struct {
-	read    api
-	lio     lio.Changer
+	read api
+	// lio is the LIO tree, its changes and the lock shared by every change.
+	lio     *lio.Store
 	now     func() time.Time
 	lunDir  string
 	roles   []string
@@ -58,7 +52,6 @@ type writer struct {
 	spaceState string
 	attempts   map[string]attempt
 	backups    *backups
-	mu         sync.Mutex
 }
 
 // change is one operation of the API: it returns the document to answer.
@@ -94,8 +87,8 @@ func (wr *writer) handle(do change) http.HandlerFunc {
 			web.WriteError(w, status, "ErrBadRequest", err.Error())
 			return
 		}
-		wr.mu.Lock()
-		defer wr.mu.Unlock()
+		wr.lio.Lock()
+		defer wr.lio.Unlock()
 		result, err := do(req.Context(), req.PathValue("id"), body)
 		if err != nil {
 			web.RespondError(w, req, err)
@@ -109,14 +102,4 @@ func (wr *writer) handle(do change) http.HandlerFunc {
 // authorize accepts a change only from an allowed role with the CSRF token of its session.
 func (wr *writer) authorize(req *http.Request) error {
 	return web.AuthorizeChange(req, wr.roles)
-}
-
-// state reads the storage objects and targets of LIO.
-func (wr *writer) state() (lioState, error) {
-	stores, err := wr.read.lio.Backstores()
-	if err != nil {
-		return lioState{}, err
-	}
-	targets, err := wr.read.lio.Targets()
-	return lioState{stores: stores, targets: targets}, err
 }

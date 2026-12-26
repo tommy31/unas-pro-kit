@@ -132,7 +132,7 @@ func newService(work context.Context, s config.Config) (service, error) {
 		return svc, nil
 	}
 	wr := &writer{
-		read: read, lio: lio.Helper{Python: config.PythonPath, Script: s.Helper}, now: time.Now,
+		read: read, lio: lio.NewStore(read.lio, lio.Helper{Python: config.PythonPath, Script: s.Helper}), now: time.Now,
 		lunDir: s.LunDir, roles: config.Roles(s.WriteRoles), volume: storage.Btrfs{}, notify: silent{},
 		reserve: spaceReserve{warnPercent: s.SpaceWarn, blockPercent: s.SpaceBlock},
 	}

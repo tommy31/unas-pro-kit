@@ -141,7 +141,7 @@ func TestServiceServesWhatTheOtherPackagesAnswer(t *testing.T) {
 	s := newWriteSetup(t)
 	svc := serviceOf(s.wr.read, s.wr)
 	svc.alarms = unifitest.Notifier(t, unifitest.NewUniFiOS(t))
-	svc.health = health.OfNAS(t.TempDir(), s.wr.read.lio.Root, s.wr.lunDir)
+	svc.health = health.OfNAS(t.TempDir(), s.wr.lio.Root, s.wr.lunDir)
 	srv := httptest.NewServer(newServer("127.0.0.1:0", svc).Handler)
 	defer srv.Close()
 	if status, got := do(t, srv, http.MethodGet, health.Route, "", testkit.User); status != http.StatusOK || !strings.Contains(got, `"checks":[`) {

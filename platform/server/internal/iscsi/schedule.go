@@ -165,8 +165,8 @@ func (wr *writer) scheduleAnswer(id string, plans map[string]plan) scheduleJSON 
 
 // getSchedule answers GET /ext/luns/{id}/snapshot-schedule.
 func (wr *writer) getSchedule(w http.ResponseWriter, req *http.Request) {
-	wr.mu.Lock()
-	defer wr.mu.Unlock()
+	wr.lio.Lock()
+	defer wr.lio.Unlock()
 	b, err := wr.lunInDir(req.PathValue("id"))
 	if err != nil {
 		web.RespondError(w, req, err)
@@ -231,7 +231,7 @@ func (wr *writer) currentPlans() (map[string]plan, error) {
 	if err != nil {
 		return nil, err
 	}
-	stores, err := wr.read.lio.Backstores()
+	stores, err := wr.lio.Backstores()
 	if err != nil {
 		return nil, err
 	}
@@ -248,14 +248,14 @@ func (wr *writer) currentPlans() (map[string]plan, error) {
 // since it was set. An instant missed while the service was stopped is caught
 // up once, whatever the number of instants missed.
 func (wr *writer) takeDue() error {
-	wr.mu.Lock()
-	defer wr.mu.Unlock()
+	wr.lio.Lock()
+	defer wr.lio.Unlock()
 	wr.watchSpace()
 	plans, err := loadSchedules(wr.lunDir)
 	if err != nil || len(plans) == 0 {
 		return err
 	}
-	stores, err := wr.read.lio.Backstores()
+	stores, err := wr.lio.Backstores()
 	if err != nil {
 		return err
 	}

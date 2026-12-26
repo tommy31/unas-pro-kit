@@ -54,8 +54,8 @@ func (b *backups) listShares() (any, error) {
 // folders reached through plain folders are listed: a link could lead
 // outside the shared drive.
 func (b *backups) listFolders(w http.ResponseWriter, req *http.Request) {
-	b.wr.mu.Lock()
-	defer b.wr.mu.Unlock()
+	b.wr.lio.Lock()
+	defer b.wr.lio.Unlock()
 	share, inside := req.URL.Query().Get("share"), req.URL.Query().Get("folder")
 	if _, err := b.folder(share, inside); err != nil {
 		web.RespondError(w, req, err)
