@@ -16,6 +16,7 @@ import (
 	"github.com/tommy31/unas-pro-kit/platform/server/internal/snapshot"
 	"github.com/tommy31/unas-pro-kit/platform/server/internal/space"
 	"github.com/tommy31/unas-pro-kit/platform/server/internal/unifi"
+	"github.com/tommy31/unas-pro-kit/platform/server/internal/update"
 	"github.com/tommy31/unas-pro-kit/platform/server/internal/web"
 )
 
@@ -51,6 +52,8 @@ type service struct {
 	alarms *unifi.Notifier
 	// releases tells the release installed and the latest published, when it is set.
 	releases *release.Service
+	// updates leaves the request of an update and reads how far it is, when the releases are known.
+	updates *update.Requests
 }
 
 // newService builds the subjects on a platform. A service that does not
@@ -106,6 +109,13 @@ func (s service) routes(mux *http.ServeMux) {
 	}
 	if s.releases != nil {
 		release.Handler{Releases: s.releases}.Routes(mux)
+	}
+	if s.updates != nil {
+		updates := update.Handler{Requests: s.updates, Changes: s.changes()}
+		updates.ReadRoutes(mux)
+		if len(s.writeRoles) > 0 {
+			updates.WriteRoutes(mux)
+		}
 	}
 	if len(s.writeRoles) > 0 {
 		groups.WriteRoutes(mux)
