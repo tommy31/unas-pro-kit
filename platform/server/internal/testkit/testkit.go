@@ -6,7 +6,7 @@ import (
 	"bytes"
 	"encoding/json"
 	"io"
-	"log"
+	"log/slog"
 	"os"
 	"path/filepath"
 	"strings"
@@ -50,14 +50,20 @@ func (j *Journal) String() string {
 }
 
 // Applied counts the changes the service says it applied.
-func (j *Journal) Applied() int { return strings.Count(j.String(), "INFO applied ") }
+func (j *Journal) Applied() int { return strings.Count(j.String(), "level=INFO msg=applied ") }
 
-// CaptureJournal sends the log of the service to a journal until the test ends.
+// CaptureJournal sends the log of the service to a journal until the test
+// ends, as lines without a time: level, message, then the attributes.
 func CaptureJournal(t *testing.T) *Journal {
 	t.Helper()
-	j, before := &Journal{}, log.Writer()
-	log.SetOutput(j)
-	t.Cleanup(func() { log.SetOutput(before) })
+	j, before := &Journal{}, slog.Default()
+	slog.SetDefault(slog.New(slog.NewTextHandler(j, &slog.HandlerOptions{ReplaceAttr: func(groups []string, attr slog.Attr) slog.Attr {
+		if attr.Key == slog.TimeKey && len(groups) == 0 {
+			return slog.Attr{}
+		}
+		return attr
+	}})))
+	t.Cleanup(func() { slog.SetDefault(before) })
 	return j
 }
 

@@ -5,7 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"log"
+	"log/slog"
 	"net/http"
 	"os"
 	"path/filepath"
@@ -274,7 +274,7 @@ func (wr *writer) takeDue() error {
 		}
 		wr.attempts[b.Serial] = attempt{slot: slot}
 		if err := wr.followPlan(b, p, slot); err != nil {
-			log.Printf("ERROR scheduled snapshot of %s: %v", b.Name, err)
+			slog.Error("scheduled snapshot failed", "lun", b.Name, "err", err)
 			wr.attempts[b.Serial] = attempt{slot: slot, err: err.Error()}
 			wr.alarms.Raise(unifi.SnapshotFailed, fmt.Sprintf("The scheduled snapshot of %s was not taken: %v", b.Name, err))
 		}
@@ -303,13 +303,13 @@ func (wr *writer) followPlan(b lio.Backstore, p plan, slot time.Time) error {
 	if err != nil {
 		return err
 	}
-	log.Printf("INFO scheduled snapshot %s of %s taken", taken.ID, b.Name)
+	slog.Info("scheduled snapshot taken", "snapshot", taken.ID, "lun", b.Name)
 	scheduled = append(scheduled, taken)
 	for _, old := range scheduled[:max(0, len(scheduled)-p.Keep)] {
 		if err := os.Remove(filepath.Join(snapshotsOf(b), old.ID+".img")); err != nil {
 			return fmt.Errorf("delete scheduled snapshot %s of %s: %w", old.ID, b.Name, err)
 		}
-		log.Printf("INFO scheduled snapshot %s of %s deleted: the last %d are kept", old.ID, b.Name, p.Keep)
+		slog.Info("scheduled snapshot deleted by the retention", "snapshot", old.ID, "lun", b.Name, "kept", p.Keep)
 	}
 	return nil
 }

@@ -121,7 +121,7 @@ func TestUpdateHostGroup(t *testing.T) {
 	if strings.Count(luns, `"hostGroupIds":["`+hostGroupID(testkit.Target)+`"]`) != 2 {
 		t.Errorf("both LUNs should be exported by the group: %s", luns)
 	}
-	if !strings.Contains(s.journal.String(), "INFO applied PATCH ") {
+	if !strings.Contains(s.journal.String(), "level=INFO msg=applied method=PATCH ") {
 		t.Errorf("the change is missing from the journal: %s", s.journal.String())
 	}
 }

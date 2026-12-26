@@ -223,12 +223,12 @@ func TestHealthToldAfterTheStart(t *testing.T) {
 	if len(got) != 1 || !strings.Contains(got[0], `"id":"kit.broken"`) || !strings.Contains(got[0], "lio-tools broken: the package targetcli-fb is gone") || !strings.Contains(got[0], " | targets warning") {
 		t.Errorf("got %v, want one alarm that names both checks", got)
 	}
-	if logged := journal.String(); !strings.Contains(logged, "ERROR health check after the start:") {
+	if logged := journal.String(); !strings.Contains(logged, `level=ERROR msg="health check after the start"`) {
 		t.Errorf("the journal must tell what is broken: %s", logged)
 	}
 	testkit.Put(t, h.Paths.Targetctl, "command")
 	h.TellAfter(context.Background(), 0, nil)
-	if logged := journal.String(); !strings.Contains(logged, "WARNING health check after the start:") {
+	if logged := journal.String(); !strings.Contains(logged, `level=WARN msg="health check after the start"`) {
 		t.Errorf("a warning alone must be logged as one: %s", logged)
 	}
 }

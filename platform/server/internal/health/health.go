@@ -8,7 +8,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"log"
+	"log/slog"
 	"net/http"
 	"os"
 	"path/filepath"
@@ -314,14 +314,14 @@ func (h Checker) TellAfter(ctx context.Context, grace time.Duration, alarms *uni
 	checks := h.Report()
 	found := Summary(checks)
 	if found == "" {
-		log.Printf("INFO health check after the start: every check is ok")
+		slog.Info("health check after the start: every check is ok")
 		return
 	}
-	level := "WARNING"
+	level := slog.LevelWarn
 	if Worst(checks) == Broken {
-		level = "ERROR"
+		level = slog.LevelError
 	}
-	log.Printf("%s health check after the start:\n%s", level, found)
+	slog.Log(ctx, level, "health check after the start", "found", found)
 	alarms.Raise(unifi.KitBroken, strings.ReplaceAll(found, "\n", " | "))
 }
 

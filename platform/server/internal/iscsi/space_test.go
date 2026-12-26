@@ -108,7 +108,7 @@ func TestRevertUnderTheReserve(t *testing.T) {
 	if err != nil || len(taken) != 1 {
 		t.Errorf("snapshots after the revert: %v %v, want the one reverted to", taken, err)
 	}
-	if logged := s.journal.String(); !strings.Contains(logged, "WARNING revert of db1 without a safety snapshot") {
+	if logged := s.journal.String(); !strings.Contains(logged, `level=WARN msg="revert without a safety snapshot: the volume is under its reserve" lun=db1`) {
 		t.Errorf("the journal must tell the revert kept nothing: %s", logged)
 	}
 	s.wr.free = func(string) (int64, error) { return 0, errors.New("volume gone") }

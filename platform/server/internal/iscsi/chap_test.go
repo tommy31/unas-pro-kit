@@ -79,7 +79,7 @@ func TestSetCHAP(t *testing.T) {
 		t.Errorf("sent %v %v, want set_chap %v", s.lio.ops, s.lio.params, want)
 	}
 	logged := s.journal.String()
-	if strings.Contains(logged, chapSecret) || !strings.Contains(logged, "INFO applied PATCH "+web.APIPrefix+chapPath()+` user="`+testkit.User+`"`) {
+	if strings.Contains(logged, chapSecret) || !strings.Contains(logged, "level=INFO msg=applied method=PATCH path="+web.APIPrefix+chapPath()+" user="+testkit.User) {
 		t.Errorf("the journal must name the change and its user, and never hold the secret: %s", logged)
 	}
 

@@ -2,7 +2,7 @@ package iscsi
 
 import (
 	"fmt"
-	"log"
+	"log/slog"
 	"net/http"
 
 	"github.com/tommy31/unas-pro-kit/platform/server/internal/unifi"
@@ -103,7 +103,7 @@ func (wr *writer) getSpace(w http.ResponseWriter, _ *http.Request) {
 func (wr *writer) watchSpace() {
 	space, err := wr.space(wr.lunDir)
 	if err != nil {
-		log.Printf("ERROR free space of the LUN volume: %v", err)
+		slog.Error("free space of the LUN volume unreadable", "err", err)
 		return
 	}
 	rank := map[string]int{spaceOK: 0, spaceLow: 1, spaceBlocked: 2}

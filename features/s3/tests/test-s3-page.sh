@@ -184,7 +184,7 @@ check_removals() {
 
 # What the journal keeps, and what the page gets when the S3 server is down.
 check_journal_and_stop() {
-    check "the journal names the upload, its object and its user" grep -q 'INFO applied PUT .*big\.bin.* user="tester"' "$WORK/service.log"
+    check "the journal names the upload, its object and its user" grep -q 'level=INFO msg=applied method=PUT .*big\.bin.* user=tester' "$WORK/service.log"
     check "the secret is not in the journal" bash -c "! grep -qF '$SECRET' '$WORK/service.log'"
     kill "$RCLONE_PID" && wait "$RCLONE_PID" 2>/dev/null
     check "status says stopped when the S3 server is down" answers 200 '"state":"stopped"' owner GET status

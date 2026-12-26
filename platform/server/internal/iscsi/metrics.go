@@ -4,7 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"log"
+	"log/slog"
 	"net/http"
 	"os"
 	"path/filepath"
@@ -113,7 +113,7 @@ func newMetrics(lio lio.Reader, historyFile string) *metrics {
 	}
 	kept, err := throughput.Load(historyFile, m.now())
 	if err != nil {
-		log.Printf("ERROR %v: the throughput starts from nothing", err)
+		slog.Error("throughput history refused: it starts from nothing", "err", err)
 		return m
 	}
 	m.history = kept
@@ -247,7 +247,7 @@ func (m *metrics) run(ctx context.Context, samples, measures time.Duration) {
 	}()
 	running.Wait()
 	if err := m.save(); err != nil {
-		log.Printf("ERROR %v", err)
+		slog.Error("throughput history not written", "err", err)
 	}
 }
 

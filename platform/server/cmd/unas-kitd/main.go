@@ -12,7 +12,7 @@ import (
 	"context"
 	"flag"
 	"fmt"
-	"log"
+	"log/slog"
 	"os"
 	"os/signal"
 	"strings"
@@ -24,6 +24,7 @@ import (
 
 // main parses the flags, then checks the kit or runs the service until SIGINT or SIGTERM.
 func main() {
+	slog.SetDefault(slog.New(slog.NewTextHandler(os.Stderr, &slog.HandlerOptions{ReplaceAttr: withoutTime})))
 	var s iscsi.Config
 	registerFlags(&s)
 	check := flag.Bool("check", false, "print what an update of UniFi OS or of Drive broke, then exit: 1 when something is broken")
@@ -43,7 +44,8 @@ func main() {
 		err = iscsi.Run(ctx, s)
 	}
 	if err != nil {
-		log.Fatalf("ERROR %v", err)
+		slog.Error("unas-kitd stopped", "err", err)
+		os.Exit(1)
 	}
 }
 
@@ -92,4 +94,12 @@ func printHealth(s iscsi.Config) bool {
 		}
 	}
 	return health.Worst(checks) != health.Broken
+}
+
+// withoutTime drops the time of a log line: the journal of systemd stamps each line itself.
+func withoutTime(groups []string, attr slog.Attr) slog.Attr {
+	if attr.Key == slog.TimeKey && len(groups) == 0 {
+		return slog.Attr{}
+	}
+	return attr
 }

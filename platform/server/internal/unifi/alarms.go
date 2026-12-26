@@ -12,7 +12,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
-	"log"
+	"log/slog"
 	"net/http"
 	"os"
 	"slices"
@@ -241,14 +241,14 @@ func (n *Notifier) Run(ctx context.Context) {
 	for try := 1; ; try++ {
 		err := n.Declare(ctx)
 		if err == nil {
-			log.Printf("INFO alarms declared to UniFi OS as %q", alarmSource)
+			slog.Info("alarms declared to UniFi OS", "source", alarmSource)
 			return
 		}
 		if try == alarmDeclareTry {
-			log.Printf("ERROR alarms not declared to UniFi OS after %d tries, no notification until the next start: %v", try, err)
+			slog.Error("alarms not declared to UniFi OS: no notification until the next start", "tries", try, "err", err)
 			return
 		}
-		log.Printf("WARNING alarms not declared to UniFi OS, try %d of %d: %v", try, alarmDeclareTry, err)
+		slog.Warn("alarms not declared to UniFi OS, trying again", "try", try, "of", alarmDeclareTry, "err", err)
 		select {
 		case <-ctx.Done():
 			return
@@ -276,7 +276,7 @@ func (n *Notifier) Raise(id, body string) {
 		ctx, cancel := context.WithTimeout(context.Background(), alarmCallTimeout)
 		defer cancel()
 		if err := n.call(ctx, http.MethodPost, n.agent+"/api/v1/alarms/events", []alarmEvent{event}, nil); err != nil {
-			log.Printf("WARNING alarm %s not sent to UniFi OS: %v", id, err)
+			slog.Warn("alarm not sent to UniFi OS", "alarm", id, "err", err)
 		}
 	}()
 }
@@ -285,7 +285,7 @@ func (n *Notifier) Raise(id, body string) {
 // sends each event as a push to the receivers who take pushes.
 func (n *Notifier) Notify(w http.ResponseWriter, req *http.Request) {
 	if req.Method != http.MethodPost || subtle.ConstantTimeCompare([]byte(req.Header.Get(TokenHeader)), []byte(n.Token)) != 1 {
-		log.Printf("WARNING alarm callback refused: missing or wrong token")
+		slog.Warn("alarm callback refused: missing or wrong token")
 		web.WriteError(w, http.StatusForbidden, "ErrForbidden", "not the Alarm Manager of this NAS")
 		return
 	}
@@ -328,6 +328,6 @@ func (n *Notifier) push(ctx context.Context, userIDs []string, event alarmEvent)
 	if err := n.call(ctx, http.MethodPost, n.core+"/api/cloud/notification", map[string]any{"ssoIds": accounts, "app": alarmPushApp, "message": message}, nil); err != nil {
 		return err
 	}
-	log.Printf("INFO push %q sent to %d user(s) of UniFi OS", event.Title, len(accounts))
+	slog.Info("push sent to UniFi OS", "title", event.Title, "users", len(accounts))
 	return nil
 }

@@ -161,7 +161,7 @@ ssh "$NAS" 'bash -s -- --keep-luns' < platform/nas/uninstall.sh
 - `uninstall.sh --delete-luns` cannot be undone.
 - From the Drive screens, only the UniFi OS role `owner` makes changes (`-write-roles` in `platform/nas/units/unas-kitd.service`).
 - Only the role `owner` reads the service from Drive too (`-read-roles`, which defaults to `owner`): the LUNs, the hosts, the snapshots, the dashboard figures and the S3 page. Another user of Drive sees "Unavailable" where the kit adds figures.
-- Each change made from Drive is in the journal of the service, with its user, its method and its path, never its content: `journalctl -u unas-kitd | grep 'INFO applied'`.
+- Each change made from Drive is in the journal of the service, with its user, its method and its path, never its content: `journalctl -u unas-kitd | grep 'msg=applied'`. A line of the journal is a level, a message, then named values: `level=INFO msg=applied method=POST path=/api/v2/iscsi/luns user=…`.
 
 ## Settings
 

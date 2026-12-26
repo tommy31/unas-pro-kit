@@ -9,7 +9,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"log"
+	"log/slog"
 	"net/http"
 	"path/filepath"
 	"sync"
@@ -104,7 +104,7 @@ func Run(ctx context.Context, s Config) error {
 	}
 	var tasks sync.WaitGroup
 	svc.start(work, &tasks)
-	log.Printf("INFO listening on %s, reading %s, write roles %q, CSI API on %q", s.Addr, s.ConfigFS, s.WriteRoles, s.CSIAddr)
+	slog.Info("listening", "addr", s.Addr, "configfs", s.ConfigFS, "writeRoles", s.WriteRoles, "csiAddr", s.CSIAddr)
 	err = serve(ctx, servers)
 	// A scheduled snapshot in progress ends before the service does, and a
 	// backup in progress is cancelled and removes its incomplete copy.
@@ -233,7 +233,7 @@ func every(ctx context.Context, period time.Duration, what string, work func() e
 			logged = ""
 		} else if ctx.Err() == nil && err.Error() != logged {
 			logged = err.Error()
-			log.Printf("ERROR %s: %v", what, err)
+			slog.Error("background work failed", "work", what, "err", err)
 		}
 		select {
 		case <-ctx.Done():

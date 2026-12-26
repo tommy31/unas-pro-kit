@@ -73,7 +73,7 @@ func TestCreateLUN(t *testing.T) {
 	if !reflect.DeepEqual(s.lio.ops, []string{"create_lun"}) || !reflect.DeepEqual(s.lio.params, want) {
 		t.Errorf("sent %v %v\nwant create_lun %v", s.lio.ops, s.lio.params, want)
 	}
-	if logged := s.journal.String(); !strings.Contains(logged, `INFO applied POST /api/v2/iscsi/luns user="`+testkit.User+`"`) || strings.Contains(logged, "db1") {
+	if logged := s.journal.String(); !strings.Contains(logged, "level=INFO msg=applied method=POST path=/api/v2/iscsi/luns user="+testkit.User) || strings.Contains(logged, "db1") {
 		t.Errorf("the journal must name the change and its user, without the body: %s", logged)
 	}
 }

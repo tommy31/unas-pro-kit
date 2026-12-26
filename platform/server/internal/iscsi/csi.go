@@ -6,7 +6,7 @@ import (
 	"crypto/subtle"
 	"encoding/json"
 	"fmt"
-	"log"
+	"log/slog"
 	"net/http"
 	"os"
 	"path/filepath"
@@ -114,7 +114,7 @@ func (c csiAPI) requireToken(next http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, req *http.Request) {
 		given, found := strings.CutPrefix(req.Header.Get("Authorization"), "Bearer ")
 		if !found || subtle.ConstantTimeCompare([]byte(given), c.token) != 1 {
-			log.Printf("WARNING CSI call refused: missing or wrong token on %s %.80q", req.Method, req.URL.Path)
+			slog.Warn("CSI call refused: missing or wrong token", "method", req.Method, "path", web.Clip(req.URL.Path, 80))
 			web.WriteError(w, http.StatusUnauthorized, "ErrForbidden", "missing or wrong token")
 			return
 		}
@@ -137,7 +137,7 @@ func (c csiAPI) handle(do volumeChange) http.HandlerFunc {
 			web.RespondError(w, req, err)
 			return
 		}
-		log.Printf("INFO applied %s %s", req.Method, req.URL.Path)
+		slog.Info("applied", "method", req.Method, "path", req.URL.Path)
 		web.WriteJSON(w, http.StatusOK, result)
 	}
 }

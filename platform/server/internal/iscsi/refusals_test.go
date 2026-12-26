@@ -48,7 +48,7 @@ func TestUnknownCallsAnswer501AndKeepNoBody(t *testing.T) {
 		t.Fatalf("DELETE got %d, want 501", status)
 	}
 	logged := out.String()
-	if strings.Count(logged, `INFO unknown call POST "/api/v2/iscsi/luns"`) != 2 || !strings.Contains(logged, "INFO unknown call DELETE") {
+	if strings.Count(logged, `level=INFO msg="unknown call" method=POST path=/api/v2/iscsi/luns`+"\n") != 2 || !strings.Contains(logged, `msg="unknown call" method=DELETE`) {
 		t.Errorf("the journal must name the three calls: %s", logged)
 	}
 	for _, private := range []string{"vm2", "secret-session-token", testkit.User} {
@@ -104,7 +104,7 @@ func TestChangesNeedRoleAndCSRFToken(t *testing.T) {
 func TestUnknownCallsAreRefusedByAWritingService(t *testing.T) {
 	s := newWriteSetup(t)
 	status, _ := s.send(t, http.MethodPost, "luns/"+testkit.Serial+"/snapshots", `{"name":"s1"}`, nil)
-	if logged := s.journal.String(); status != http.StatusNotImplemented || !strings.Contains(logged, "INFO unknown call POST") || strings.Contains(logged, "s1") {
+	if logged := s.journal.String(); status != http.StatusNotImplemented || !strings.Contains(logged, `msg="unknown call" method=POST`) || strings.Contains(logged, "s1") {
 		t.Errorf("got %d, journal %s, want 501 and the call named without its body", status, logged)
 	}
 }

@@ -7,7 +7,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"log"
+	"log/slog"
 	"net/http"
 	"os"
 	"path/filepath"
@@ -382,7 +382,7 @@ func (b *backups) record(id string, run backupRun) {
 		}
 	}
 	if err != nil {
-		log.Printf("ERROR result of backup task %s not kept: %v", id, err)
+		slog.Error("result of a backup task not kept", "task", id, "err", err)
 	}
 }
 
@@ -415,7 +415,7 @@ func (b *backups) startDue() error {
 			continue
 		}
 		if err := b.start(t, slot); err != nil {
-			log.Printf("ERROR scheduled backup %q: %v", t.Name, err)
+			slog.Error("scheduled backup failed", "task", t.Name, "err", err)
 			t.Last = &backupRun{At: now, State: backupFailed, Error: err.Error(), Slot: slot}
 			b.wr.alarms.Raise(unifi.BackupFailed, fmt.Sprintf("The scheduled backup task %s did not start: %v", t.Name, err))
 			tasks[id] = t

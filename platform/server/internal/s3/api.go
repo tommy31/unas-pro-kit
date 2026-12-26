@@ -9,7 +9,7 @@ import (
 	"encoding/pem"
 	"errors"
 	"fmt"
-	"log"
+	"log/slog"
 	"net"
 	"net/http"
 	"regexp"
@@ -177,7 +177,7 @@ func allowTime(w http.ResponseWriter, d time.Duration) {
 	deadline := time.Now().Add(d)
 	control := http.NewResponseController(w)
 	if err := errors.Join(control.SetReadDeadline(deadline), control.SetWriteDeadline(deadline)); err != nil {
-		log.Printf("WARNING cannot extend the deadline of a call: %v", err)
+		slog.Warn("cannot extend the deadline of a call", "err", err)
 	}
 }
 
@@ -209,7 +209,7 @@ func (a API) handle(change bool, limit time.Duration, do s3Call) http.HandlerFun
 			return
 		}
 		if change {
-			log.Printf("INFO applied %s %s query=%.300q user=%.64q", req.Method, req.URL.Path, req.URL.RawQuery, req.Header.Get("X-UserId"))
+			slog.Info("applied", "method", req.Method, "path", req.URL.Path, "query", web.Clip(req.URL.RawQuery, 300), "user", web.Clip(req.Header.Get("X-UserId"), 64))
 		}
 		web.WriteJSON(w, http.StatusOK, result)
 	}
@@ -252,7 +252,7 @@ func (a API) status(w http.ResponseWriter, req *http.Request) {
 	case errors.Is(err, ErrNotInstalled):
 		doc.State, doc.Detail = "not_installed", err.Error()
 	case err != nil:
-		log.Printf("ERROR read the S3 setup: %v", err)
+		slog.Error("read the S3 setup", "err", err)
 		doc.State, doc.Detail = "error", err.Error()
 	default:
 		doc.CertificateExpires = certificateExpiry(setup.Cert)
@@ -289,7 +289,7 @@ func Probe(ctx context.Context, setup Setup) (string, string) {
 	case errors.As(err, &refused) && refused.Code == "ErrS3Stopped":
 		return "stopped", refused.Msg
 	}
-	log.Printf("ERROR probe the S3 server: %v", err)
+	slog.Error("probe the S3 server", "err", err)
 	return "error", "the S3 server does not answer as expected, see the journal of unas-kitd and of unas-s3"
 }
 
@@ -307,7 +307,7 @@ func (a API) certificate(w http.ResponseWriter, req *http.Request) {
 	w.Header().Set("Content-Type", "application/x-pem-file")
 	w.Header().Set("Content-Disposition", `attachment; filename="unas-s3.crt"`)
 	if _, err := w.Write(setup.Cert); err != nil {
-		log.Printf("ERROR send the S3 certificate: %v", err)
+		slog.Error("send the S3 certificate", "err", err)
 	}
 }
 

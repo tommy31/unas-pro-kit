@@ -11,7 +11,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
-	"log"
+	"log/slog"
 	"net"
 	"net/http"
 	"net/url"
@@ -183,7 +183,7 @@ func RefusalOf(resp *http.Response) error {
 		err = xml.Unmarshal(raw, &doc)
 	}
 	if err != nil {
-		log.Printf("WARNING unreadable error of the S3 server (HTTP %d): %v", resp.StatusCode, err)
+		slog.Warn("unreadable error of the S3 server", "status", resp.StatusCode, "err", err)
 	}
 	switch doc.Code {
 	case "NoSuchBucket":
