@@ -19,6 +19,7 @@ import (
 
 	"github.com/tommy31/unas-pro-kit/platform/server/internal/backup"
 	"github.com/tommy31/unas-pro-kit/platform/server/internal/config"
+	"github.com/tommy31/unas-pro-kit/platform/server/internal/csi"
 	"github.com/tommy31/unas-pro-kit/platform/server/internal/health"
 	"github.com/tommy31/unas-pro-kit/platform/server/internal/hostgroup"
 	"github.com/tommy31/unas-pro-kit/platform/server/internal/lio"
@@ -179,11 +180,14 @@ func newServers(s config.Config, svc service) ([]*http.Server, error) {
 	if s.CSIAddr == "" {
 		return servers, nil
 	}
-	token, err := loadToken(s.CSIToken)
+	token, err := csi.LoadToken(s.CSIToken)
 	if err != nil {
 		return nil, err
 	}
-	return append(servers, newCSIServer(s.CSIAddr, csiAPI{wr: svc.wr, base: s.CSIIQNBase, token: token})), nil
+	return append(servers, csi.NewServer(s.CSIAddr, csi.API{
+		LIO: svc.wr.lio, Dir: s.LunDir, Volume: svc.wr.volume, Snapshots: svc.wr.snapshots, LUNs: svc.wr.luns,
+		Base: s.CSIIQNBase, Token: token,
+	})), nil
 }
 
 // start runs the background work until ctx is cancelled: the figures of the

@@ -1,9 +1,7 @@
-package iscsi
+package csi
 
 import (
-	"context"
 	"io"
-	"net"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -11,10 +9,12 @@ import (
 	"reflect"
 	"strings"
 	"testing"
-	"time"
 
-	"github.com/tommy31/unas-pro-kit/platform/server/internal/config"
 	"github.com/tommy31/unas-pro-kit/platform/server/internal/lio"
+	"github.com/tommy31/unas-pro-kit/platform/server/internal/lun"
+	"github.com/tommy31/unas-pro-kit/platform/server/internal/snapshot"
+	"github.com/tommy31/unas-pro-kit/platform/server/internal/space"
+	"github.com/tommy31/unas-pro-kit/platform/server/internal/storage"
 	"github.com/tommy31/unas-pro-kit/platform/server/internal/testkit"
 	"github.com/tommy31/unas-pro-kit/platform/server/internal/web"
 )
@@ -29,19 +29,74 @@ const (
 	volumeBody = `{"sizeBytes":1048576,"thick":false,"writeCache":false}`
 )
 
-// csiSetup is the CSI API over a fake LIO tree, sharing the writer of the Drive API.
+// silent drops the events a service raises.
+type silent struct{}
+
+func (silent) Raise(string, string) {}
+
+// csiSetup is the CSI API over a fake LIO tree. The LUNs and the snapshots
+// of Drive are served next to it, over the same LIO store.
 type csiSetup struct {
-	writeSetup
-	csi *httptest.Server
+	lio       *testkit.Changer
+	journal   *testkit.Journal
+	lunDir    string
+	volume    *testkit.Volume
+	space     *space.Service
+	snapshots *snapshot.Service
+	store     *lio.Store
+	csi       *httptest.Server
+	h         http.Handler
 }
 
 // newCSISetup starts the CSI API with a known token.
 func newCSISetup(t *testing.T) csiSetup {
 	t.Helper()
-	s := csiSetup{writeSetup: newWriteSetup(t)}
-	s.csi = httptest.NewServer(newCSIServer("127.0.0.1:0", csiAPI{wr: s.wr, base: csiBase, token: []byte(csiToken)}).Handler)
+	root := testkit.FakeLIO(t)
+	s := csiSetup{lio: &testkit.Changer{T: t, Root: root}, journal: testkit.CaptureJournal(t), lunDir: t.TempDir(), volume: testkit.NewVolume()}
+	s.store = lio.NewStore(lio.Reader{Root: root}, s.lio)
+	s.space = &space.Service{Volume: s.volume, Notify: silent{}, LunDir: s.lunDir}
+	luns := &lun.Service{LIO: s.store, PoolID: testkit.Pool, Dir: s.lunDir, Volume: s.volume}
+	s.snapshots = &snapshot.Service{LIO: s.store, Dir: s.lunDir, Volume: s.volume, Space: s.space, LUNs: luns, Notify: silent{}, Now: testkit.FixedNow, Extents: storage.FileExtents}
+	luns.Snapshots = s.snapshots
+	gate := web.Changes{Roles: []string{"owner"}, Lock: s.store}
+	mux := http.NewServeMux()
+	lun.Handler{LUNs: luns, Changes: gate}.WriteRoutes(mux)
+	snapshot.Handler{Snapshots: s.snapshots, Changes: gate}.ReadRoutes(mux)
+	snapshot.Handler{Snapshots: s.snapshots, Changes: gate}.WriteRoutes(mux)
+	s.h = testkit.OverHTTP(t, mux)
+	api := API{LIO: s.store, Dir: s.lunDir, Volume: s.volume, Snapshots: s.snapshots, LUNs: luns, Base: csiBase, Token: []byte(csiToken)}
+	s.csi = httptest.NewServer(NewServer("127.0.0.1:0", api).Handler)
 	t.Cleanup(s.csi.Close)
 	return s
+}
+
+// send sends a call of Drive as the owner with a valid CSRF token, unless headers say otherwise.
+func (s csiSetup) send(t *testing.T, method, path, body string, headers map[string]string) (int, string) {
+	t.Helper()
+	return testkit.Call(t, s.h, method, web.APIPrefix+path, body, headers)
+}
+
+// images lists the files left in the LUN directory.
+func (s csiSetup) images(t *testing.T) []string {
+	t.Helper()
+	entries, err := os.ReadDir(s.lunDir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	names := []string{}
+	for _, e := range entries {
+		names = append(names, e.Name())
+	}
+	return names
+}
+
+// reserve gives the service the default reserve, on a volume that has the
+// given share of its space free.
+func (s csiSetup) reserve(freePercent int64) {
+	const volumeBytes = int64(100) << 30
+	s.space.Reserve = space.Reserve{WarnPercent: 15, BlockPercent: 10}
+	s.volume.Total = func(string) (int64, error) { return volumeBytes, nil }
+	s.volume.Free = func(string) (int64, error) { return volumeBytes / 100 * freePercent, nil }
 }
 
 // call sends one CSI call with the given Authorization header and returns status and body.
@@ -156,7 +211,7 @@ func TestCSIPutVolumeRefusals(t *testing.T) {
 // TestCSIPutVolumeFailures checks that a failure leaves nothing half-made that a repeat cannot complete.
 func TestCSIPutVolumeFailures(t *testing.T) {
 	s := newCSISetup(t)
-	vol(s.wr).checkDir = func(string) error { return os.ErrNotExist }
+	s.volume.CheckDir = func(string) error { return os.ErrNotExist }
 	if status, body := s.as(t, http.MethodPut, "volumes/"+csiVolume, volumeBody); status != http.StatusServiceUnavailable || testkit.ErrCode(t, body) != "ErrUnavailable" {
 		t.Errorf("unusable directory: got %d %s, want 503", status, body)
 	}
@@ -327,7 +382,7 @@ func TestLoadToken(t *testing.T) {
 		}
 		return path
 	}
-	if token, err := loadToken(write("good", csiToken+"\n", 0o600)); err != nil || string(token) != csiToken {
+	if token, err := LoadToken(write("good", csiToken+"\n", 0o600)); err != nil || string(token) != csiToken {
 		t.Errorf("good file: %q %v", token, err)
 	}
 	for name, path := range map[string]string{
@@ -337,97 +392,8 @@ func TestLoadToken(t *testing.T) {
 		"with a space":     write("space", strings.Repeat("a b", 12), 0o600),
 		"unreadable (dir)": dir,
 	} {
-		if _, err := loadToken(path); err == nil {
-			t.Errorf("%s: loadToken returned no error", name)
+		if _, err := LoadToken(path); err == nil {
+			t.Errorf("%s: LoadToken returned no error", name)
 		}
-	}
-}
-
-// csiSettings returns settings with the CSI API on a free port and no Drive write role.
-func csiSettings(t *testing.T) config.Config {
-	t.Helper()
-	s := validSettings(t)
-	s.Helper = filepath.Join(t.TempDir(), "lio_apply.py")
-	testkit.Put(t, s.Helper, "")
-	s.CSIToken = filepath.Join(t.TempDir(), "token")
-	if err := os.WriteFile(s.CSIToken, []byte(csiToken), 0o600); err != nil {
-		t.Fatal(err)
-	}
-	listener, err := net.Listen("tcp", "127.0.0.1:0")
-	if err != nil {
-		t.Fatal(err)
-	}
-	s.CSIAddr, s.LunDir, s.CSIIQNBase = listener.Addr().String(), t.TempDir(), csiBase
-	listener.Close()
-	return s
-}
-
-// TestRunWithCSIChecksItsSettings checks every CSI setting the service refuses to start with.
-func TestRunWithCSIChecksItsSettings(t *testing.T) {
-	for name, breakSettings := range map[string]func(s *config.Config){
-		"not loopback":     func(s *config.Config) { s.CSIAddr = "0.0.0.0:16091" },
-		"no token file":    func(s *config.Config) { s.CSIToken = "" },
-		"bad IQN base":     func(s *config.Config) { s.CSIIQNBase = "unas" },
-		"no LUN directory": func(s *config.Config) { s.LunDir = s.Helper },
-		"no helper":        func(s *config.Config) { s.Helper = s.LunDir },
-	} {
-		s := csiSettings(t)
-		breakSettings(&s)
-		if err := Run(context.Background(), s); err == nil {
-			t.Errorf("%s: run returned no error", name)
-		}
-	}
-}
-
-// TestRunServesCSIWithoutDriveWrites checks that the CSI API works while Drive stays read-only, then stops on cancel.
-func TestRunServesCSIWithoutDriveWrites(t *testing.T) {
-	s := csiSettings(t)
-	ctx, cancel := context.WithCancel(context.Background())
-	done := make(chan error, 1)
-	go func() { done <- Run(ctx, s) }()
-	var status int
-	for deadline := time.Now().Add(5 * time.Second); time.Now().Before(deadline); time.Sleep(20 * time.Millisecond) {
-		req, _ := http.NewRequest(http.MethodGet, "http://"+s.CSIAddr+csiPrefix+"volumes/"+csiVolume, nil)
-		req.Header.Set("Authorization", "Bearer "+csiToken)
-		if resp, err := http.DefaultClient.Do(req); err == nil {
-			status = resp.StatusCode
-			resp.Body.Close()
-			break
-		}
-	}
-	if status != http.StatusNotFound {
-		t.Errorf("CSI API: got %d, want 404 for a missing volume", status)
-	}
-	cancel()
-	select {
-	case err := <-done:
-		if err != nil {
-			t.Errorf("run: %v", err)
-		}
-	case <-time.After(10 * time.Second):
-		t.Fatal("run did not stop after cancel")
-	}
-}
-
-// TestDriveStaysReadOnlyWhenOnlyCSIWrites checks that a writer built for CSI opens no Drive change.
-func TestDriveStaysReadOnlyWhenOnlyCSIWrites(t *testing.T) {
-	s := newWriteSetup(t)
-	s.wr.roles = config.Roles("")
-	srv := httptest.NewServer(newServer("127.0.0.1:0", serviceOf(s.wr.read, s.wr)).Handler)
-	defer srv.Close()
-	req, err := http.NewRequest(http.MethodPost, srv.URL+web.APIPrefix+"luns", strings.NewReader(lunBody))
-	if err != nil {
-		t.Fatal(err)
-	}
-	for key, value := range map[string]string{"X-UserId": testkit.User, "X-UserRole": "owner", "X-Expected-Csrf-Token": csrfToken, "X-Provided-Csrf-Token": csrfToken} {
-		req.Header.Set(key, value)
-	}
-	resp, err := http.DefaultClient.Do(req)
-	if err != nil {
-		t.Fatal(err)
-	}
-	resp.Body.Close()
-	if resp.StatusCode != http.StatusNotImplemented || len(s.lio.Ops) != 0 {
-		t.Errorf("got %d, sent %v, want 501 and nothing sent", resp.StatusCode, s.lio.Ops)
 	}
 }

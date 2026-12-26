@@ -85,20 +85,6 @@ func (s writeSetup) send(t *testing.T, method, path, body string, headers map[st
 	return resp.StatusCode, strings.TrimSpace(string(raw))
 }
 
-// images lists the files left in the LUN directory.
-func (s writeSetup) images(t *testing.T) []string {
-	t.Helper()
-	entries, err := os.ReadDir(s.lunDir)
-	if err != nil {
-		t.Fatal(err)
-	}
-	names := []string{}
-	for _, e := range entries {
-		names = append(names, e.Name())
-	}
-	return names
-}
-
 // TestFailuresAreNotHidden checks the 500 answers of each change when LIO or the body fails.
 func TestFailuresAreNotHidden(t *testing.T) {
 	cases := []struct{ name, method, path, body, fail string }{

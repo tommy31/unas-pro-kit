@@ -1,4 +1,4 @@
-package iscsi
+package csi
 
 import (
 	"net/http"
@@ -40,7 +40,7 @@ func (s csiSetup) snapshotFiles(t *testing.T, volume string) []string {
 // serial returns the identifier the Drive API gives to a volume.
 func (s csiSetup) serial(t *testing.T, volume string) string {
 	t.Helper()
-	stores, err := s.wr.lio.Backstores()
+	stores, err := s.store.Backstores()
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -62,7 +62,7 @@ func TestCSISnapshot(t *testing.T) {
 	if status != http.StatusOK || body != want {
 		t.Fatalf("got %d %s\nwant 200 %s", status, body, want)
 	}
-	s.wr.now = func() time.Time { return testkit.FixedNow().Add(time.Hour) }
+	s.snapshots.Now = func() time.Time { return testkit.FixedNow().Add(time.Hour) }
 	if status, body = s.as(t, http.MethodPut, csiSnapshotPath, ""); status != http.StatusOK || body != want {
 		t.Errorf("repeat: got %d %s, want the snapshot already taken", status, body)
 	}
@@ -98,7 +98,7 @@ func TestCSISnapshotInDrive(t *testing.T) {
 	s := newCSISetup(t)
 	s.as(t, http.MethodPut, "volumes/"+csiVolume, volumeBody)
 	s.as(t, http.MethodPut, csiSnapshotPath, "")
-	s.wr.now = func() time.Time { return testkit.FixedNow().Add(time.Minute) }
+	s.snapshots.Now = func() time.Time { return testkit.FixedNow().Add(time.Minute) }
 	snapshots := "ext/luns/" + s.serial(t, csiVolume) + "/snapshots"
 	if status, body := s.send(t, http.MethodPost, snapshots, "", nil); status != http.StatusOK {
 		t.Fatalf("snapshot by hand: got %d %s", status, body)
@@ -142,7 +142,7 @@ func TestCSISnapshotRefusals(t *testing.T) {
 			t.Errorf("%s: got %d %s, want %d", name, status, body, c.want)
 		}
 	}
-	reserve(s.wr, 9)
+	s.reserve(9)
 	status, body := s.as(t, http.MethodPut, csiSnapshotPath, "")
 	if status != http.StatusConflict || !strings.Contains(body, "not enough free space") || len(s.snapshotFiles(t, csiVolume)) != 0 {
 		t.Errorf("under the reserve: got %d %s, want 409 and no snapshot", status, body)
@@ -169,7 +169,7 @@ func TestCSIVolumeFromSnapshot(t *testing.T) {
 	if got := testkit.ReadStart(t, filepath.Join(s.lunDir, csiCopy+".img"), 6); got != "before" {
 		t.Errorf("the new volume starts with %q, want the data of the snapshot", got)
 	}
-	s.wr.now = func() time.Time { return testkit.FixedNow().Add(time.Minute) }
+	s.snapshots.Now = func() time.Time { return testkit.FixedNow().Add(time.Minute) }
 	if status, body = s.send(t, http.MethodPost, "ext/luns/"+s.serial(t, csiVolume)+"/snapshots", "", nil); status != http.StatusOK {
 		t.Fatalf("snapshot by hand: got %d %s", status, body)
 	}
@@ -203,7 +203,7 @@ func TestCSIVolumeFromSnapshotRefusals(t *testing.T) {
 			t.Errorf("%s: got %d %s, want %d", name, status, answer, c.want)
 		}
 	}
-	reserve(s.wr, 9)
+	s.reserve(9)
 	body := `{"sizeBytes":1048576,"source":{"volume":"` + csiVolume + `","snapshot":"` + csiSnapshot + `"}}`
 	if status, answer := s.as(t, http.MethodPut, "volumes/"+csiCopy, body); status != http.StatusConflict {
 		t.Errorf("under the reserve: got %d %s, want 409", status, answer)
