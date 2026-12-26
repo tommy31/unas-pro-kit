@@ -46,18 +46,24 @@ const texts = (row) => Array.from(row.querySelectorAll("td"), (td) => td.textCon
 
 test("the Updates page gets a row for the kit, with its release and the newer one", async () => {
   const { document, file, errors } = open("/drive/settings/updates", {
-    "ext/kit/version": { status: 200, body: { installed: "v0.2.0", latest: "v0.3.0", url: "https://github.com/tommy31/unas-pro-kit/releases/tag/v0.3.0", updateAvailable: true } },
+    "ext/kit/version": { status: 200, body: { installed: "v0.2.0-3-gfc1d1e6", latest: "v0.3.0", url: "https://github.com/tommy31/unas-pro-kit/releases/tag/v0.3.0", updateAvailable: true } },
   });
   await settle();
   const rows = document.querySelectorAll("tbody tr");
   assert.equal(rows.length, 2);
   const row = document.querySelector(MARK);
   assert.equal(row, rows[1]);
-  assert.deepEqual(texts(row), ["unas-pro-kit", "Update Available: v0.3.0", "", "v0.2.0", "", "", ""]);
+  assert.deepEqual(texts(row), ["unas-pro-kit", "Update Available: 0.3.0", "Official", "0.2.0", "", "", ""]);
+  assert.equal(row.querySelector('td[data-column-id="currentVersion"] [title]').title, "v0.2.0-3-gfc1d1e6");
+  assert.equal(row.querySelector('td[data-column-id="releaseChannel"] button'), null);
   const link = row.querySelector("a");
   assert.equal(link.href, "https://github.com/tommy31/unas-pro-kit/releases/tag/v0.3.0");
   assert.equal(link.rel, "noopener noreferrer");
-  assert.equal(row.querySelector("svg"), null);
+  const logo = row.querySelector('td[data-column-id="id"] svg');
+  assert.equal(logo.getAttribute("class"), "Logo-module_logo__2wFoO");
+  assert.equal(logo.children.length, 1);
+  assert.equal(logo.firstChild.namespaceURI, "http://www.w3.org/2000/svg");
+  assert.equal(logo.nextSibling.textContent, "unas-pro-kit");
   assert.equal(row.querySelectorAll("[id]").length, 0);
   assert.equal(row.className, "row__BQp2qLHx row-dark__BQp2qLHx");
   assert.deepEqual(texts(rows[0]).slice(0, 2), ["Drive", "Up to Date"]);
@@ -66,16 +72,16 @@ test("the Updates page gets a row for the kit, with its release and the newer on
   assert.deepEqual(errors, []);
 });
 
-test("a kit that runs the latest release is up to date, and the row is put back when the page drops it", async () => {
+test("a kit that runs the latest release is up to date in plain text, and the row is put back when the page drops it", async () => {
   const { document, file } = open("/drive/settings/updates", {
-    "ext/kit/version": { status: 200, body: { installed: "v0.3.0", latest: "v0.3.0", url: "https://example.com/elsewhere", updateAvailable: false } },
+    "ext/kit/version": { status: 200, body: { installed: "v0.3.0", latest: "v0.3.0", url: "https://github.com/tommy31/unas-pro-kit/releases/tag/v0.3.0", updateAvailable: false } },
   });
   await settle();
-  assert.deepEqual(texts(document.querySelector(MARK)).slice(0, 4), ["unas-pro-kit", "Up to Date", "", "v0.3.0"]);
+  assert.deepEqual(texts(document.querySelector(MARK)).slice(0, 4), ["unas-pro-kit", "Up to Date", "Official", "0.3.0"]);
   assert.equal(document.querySelector(MARK + " a"), null);
   document.querySelector(MARK).remove();
   await settle();
-  assert.deepEqual(texts(document.querySelector(MARK)).slice(0, 4), ["unas-pro-kit", "Up to Date", "", "v0.3.0"]);
+  assert.deepEqual(texts(document.querySelector(MARK)).slice(0, 4), ["unas-pro-kit", "Up to Date", "Official", "0.3.0"]);
   assert.equal(document.querySelectorAll(MARK).length, 1);
   assert.equal(file.hits, 2);
 });
@@ -83,10 +89,11 @@ test("a kit that runs the latest release is up to date, and the row is put back 
 test("a NAS that cannot tell the latest release shows the one installed, or nothing", async () => {
   const unknown = open("/drive/settings/updates", { "ext/kit/version": { status: 200, body: { installed: "dev", error: "the server answered 403" } } });
   await settle();
-  assert.deepEqual(texts(unknown.document.querySelector(MARK)).slice(0, 4), ["unas-pro-kit", "Unknown", "", "dev"]);
+  assert.deepEqual(texts(unknown.document.querySelector(MARK)).slice(0, 4), ["unas-pro-kit", "Unknown", "Official", "dev"]);
   const off = open("/drive/settings/updates", { "ext/kit/version": { status: 501, body: { err: { msg: "not implemented" } } } });
   await settle();
-  assert.deepEqual(texts(off.document.querySelector(MARK)).slice(0, 4), ["unas-pro-kit", "Unknown", "", ""]);
+  assert.deepEqual(texts(off.document.querySelector(MARK)).slice(0, 4), ["unas-pro-kit", "Unknown", "Official", ""]);
+  assert.equal(off.document.querySelector(MARK + " [title]"), null);
   assert.match(off.file.error, /release not read/);
 });
 
