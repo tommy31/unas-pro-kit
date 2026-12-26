@@ -21,7 +21,7 @@ import (
 
 	"github.com/tommy31/unas-pro-kit/platform/server/internal/config"
 	"github.com/tommy31/unas-pro-kit/platform/server/internal/health"
-	"github.com/tommy31/unas-pro-kit/platform/server/internal/iscsi"
+	"github.com/tommy31/unas-pro-kit/platform/server/internal/server"
 )
 
 // version is the release of the kit this binary was built from: the build sets it with -ldflags "-X main.version=...".
@@ -69,7 +69,7 @@ func run(cfg config.Config, m mode) error {
 	ctx, cancel := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer cancel()
 	slog.Info("starting", "version", version)
-	return iscsi.Run(ctx, cfg)
+	return server.Run(ctx, cfg)
 }
 
 // checkImages fails when a saved LUN has no image: LIO would create it empty at the restore of the targets.

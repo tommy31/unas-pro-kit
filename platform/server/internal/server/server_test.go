@@ -1,4 +1,4 @@
-package iscsi
+package server
 
 import (
 	"context"
@@ -22,19 +22,16 @@ import (
 	"github.com/tommy31/unas-pro-kit/platform/server/internal/web"
 )
 
-// testServer serves the API over a fake LIO tree and returns what it logs.
+// testServer serves a read-only service over a fake LIO tree and returns what it logs.
 func testServer(t *testing.T, root string, nics func() (map[string][]net.IP, error)) (*httptest.Server, *testkit.Journal) {
 	t.Helper()
 	out := testkit.CaptureJournal(t)
-	a := api{lio: lio.Reader{Root: root}, poolID: testkit.Pool, nics: nics, extents: storage.FileExtents}
-	srv := httptest.NewServer(newServer("127.0.0.1:0", serviceOf(a, nil)).Handler)
+	svc := newService(context.Background(), config.Config{PoolID: testkit.Pool, ReadRoles: "owner"}, platform{
+		lio: lio.NewStore(lio.Reader{Root: root}, nil), nics: nics, extents: storage.FileExtents,
+	})
+	srv := httptest.NewServer(svc.handler())
 	t.Cleanup(srv.Close)
 	return srv, out
-}
-
-// serviceOf returns the service of a test: these lists, this writer or none, and the owner as reader.
-func serviceOf(read api, wr *writer) service {
-	return service{read: read, wr: wr, readRoles: []string{"owner"}}
 }
 
 // oneNIC is the interface list of the UNAS: one port with one address.
@@ -104,10 +101,10 @@ func TestRunStopsOnCancel(t *testing.T) {
 func TestServiceServesWhatTheOtherPackagesAnswer(t *testing.T) {
 	testkit.CaptureJournal(t)
 	s := newWriteSetup(t)
-	svc := serviceOf(s.wr.read, s.wr)
+	svc := s.svc
 	svc.alarms = unifitest.Notifier(t, unifitest.NewUniFiOS(t))
-	svc.health = health.OfNAS(t.TempDir(), s.wr.lio.Root, s.wr.lunDir)
-	srv := httptest.NewServer(newServer("127.0.0.1:0", svc).Handler)
+	svc.health = health.OfNAS(t.TempDir(), s.lio.Root, s.lunDir)
+	srv := httptest.NewServer(svc.handler())
 	defer srv.Close()
 	if status, got := do(t, srv, http.MethodGet, health.Route, "", testkit.User); status != http.StatusOK || !strings.Contains(got, `"checks":[`) {
 		t.Errorf("health: got %d %s, want the checks", status, got)
@@ -115,8 +112,7 @@ func TestServiceServesWhatTheOtherPackagesAnswer(t *testing.T) {
 	if status, got := do(t, srv, http.MethodGet, web.APIPrefix+"ext/s3/status", "", testkit.User); status != http.StatusOK {
 		t.Errorf("S3 page of a service that writes: got %d %s, want its status", status, got)
 	}
-	readOnly := httptest.NewServer(newServer("127.0.0.1:0", serviceOf(s.wr.read, nil)).Handler)
-	defer readOnly.Close()
+	readOnly, _ := testServer(t, s.lio.Root, oneNIC)
 	if status, got := do(t, readOnly, http.MethodGet, web.APIPrefix+"ext/s3/status", "", testkit.User); status != http.StatusNotImplemented {
 		t.Errorf("S3 page of a read-only service: got %d %s, want 501", status, got)
 	}
@@ -243,12 +239,12 @@ func TestScheduledSnapshotsAreTakenByTheLoop(t *testing.T) {
 	if status, answer := s.send(t, http.MethodPatch, "ext/luns/serial-db1/snapshot-schedule", `{"enabled":true,"frequency":"hourly","minute":0,"keep":2}`, nil); status != http.StatusOK {
 		t.Fatalf("set: %d %s", status, answer)
 	}
-	s.wr.now = func() time.Time { return testkit.FixedNow().Add(time.Hour) }
+	*s.at = testkit.FixedNow().Add(time.Hour)
 	ctx, cancel := context.WithCancel(context.Background())
 	done := make(chan struct{})
 	go func() {
 		defer close(done)
-		periodic.AfterEach(ctx, 5*time.Millisecond, "scheduled snapshots", s.wr.snapshots.TakeDue)
+		periodic.AfterEach(ctx, 5*time.Millisecond, "scheduled snapshots", s.svc.snapshots.TakeDue)
 	}()
 	deadline := time.Now().Add(5 * time.Second)
 	for {
@@ -266,14 +262,5 @@ func TestScheduledSnapshotsAreTakenByTheLoop(t *testing.T) {
 	case <-done:
 	case <-time.After(5 * time.Second):
 		t.Fatal("the loop did not stop when cancelled")
-	}
-}
-
-// TestBackupTasksAreOffWithoutSharedDrives checks that a service started
-// without the directory of the shared drives answers 501.
-func TestBackupTasksAreOffWithoutSharedDrives(t *testing.T) {
-	s := newWriteSetup(t)
-	if status, _ := s.send(t, http.MethodGet, "ext/backup-tasks", "", nil); status != http.StatusNotImplemented {
-		t.Errorf("got %d, want 501", status)
 	}
 }

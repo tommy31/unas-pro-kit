@@ -1,6 +1,7 @@
-package iscsi
+package server
 
 import (
+	"context"
 	"io"
 	"net/http"
 	"net/http/httptest"
@@ -10,11 +11,9 @@ import (
 	"testing"
 	"time"
 
+	"github.com/tommy31/unas-pro-kit/platform/server/internal/config"
 	"github.com/tommy31/unas-pro-kit/platform/server/internal/hostgroup"
 	"github.com/tommy31/unas-pro-kit/platform/server/internal/lio"
-	"github.com/tommy31/unas-pro-kit/platform/server/internal/lun"
-	"github.com/tommy31/unas-pro-kit/platform/server/internal/snapshot"
-	"github.com/tommy31/unas-pro-kit/platform/server/internal/space"
 	"github.com/tommy31/unas-pro-kit/platform/server/internal/storage"
 	"github.com/tommy31/unas-pro-kit/platform/server/internal/testkit"
 	"github.com/tommy31/unas-pro-kit/platform/server/internal/web"
@@ -33,28 +32,36 @@ type writeSetup struct {
 	lio     *testkit.Changer
 	lunDir  string
 	journal *testkit.Journal
-	wr      *writer
+	svc     service
+	volume  *testkit.Volume
+	// at is the time of the service; a test moves it.
+	at *time.Time
+}
+
+// writeSettings returns the settings of a service that accepts changes
+// from the owner role, with its LUN images and shared drives in new directories.
+func writeSettings(t *testing.T) config.Config {
+	t.Helper()
+	return config.Config{PoolID: testkit.Pool, ReadRoles: "owner", WriteRoles: "owner", LunDir: t.TempDir(), SharesDir: t.TempDir()}
 }
 
 // newWriteSetup starts a service that accepts changes from the owner role.
 func newWriteSetup(t *testing.T) writeSetup {
 	t.Helper()
-	root := testkit.FakeLIO(t)
-	s := writeSetup{lio: &testkit.Changer{T: t, Root: root}, lunDir: t.TempDir(), journal: testkit.CaptureJournal(t)}
-	read := api{lio: lio.Reader{Root: root}, poolID: testkit.Pool, nics: oneNIC, extents: storage.FileExtents}
-	s.wr = &writer{
-		read: read, lio: lio.NewStore(read.lio, s.lio), now: testkit.FixedNow, lunDir: s.lunDir, roles: []string{"owner"},
-		volume: newFakeVolume(), notify: silent{},
-	}
-	s.wr.space = &space.Service{Volume: s.wr.volume, Notify: silent{}, LunDir: s.lunDir}
-	s.wr.luns = &lun.Service{LIO: s.wr.lio, PoolID: testkit.Pool, Dir: s.lunDir, Volume: s.wr.volume}
-	wr := s.wr
-	s.wr.snapshots = &snapshot.Service{
-		LIO: wr.lio, Dir: s.lunDir, Volume: wr.volume, Space: wr.space, LUNs: wr.luns, Notify: silent{},
-		Now: func() time.Time { return wr.now() }, Extents: read.extents,
-	}
-	s.wr.luns.Snapshots = s.wr.snapshots
-	s.srv = httptest.NewServer(newServer("127.0.0.1:0", serviceOf(read, s.wr)).Handler)
+	return setupOf(t, writeSettings(t))
+}
+
+// setupOf starts the service of these settings on a fake LIO tree, a fake
+// volume and a clock that stands still.
+func setupOf(t *testing.T, c config.Config) writeSetup {
+	t.Helper()
+	root, at := testkit.FakeLIO(t), testkit.FixedNow()
+	s := writeSetup{lio: &testkit.Changer{T: t, Root: root}, lunDir: c.LunDir, journal: testkit.CaptureJournal(t), volume: testkit.NewVolume(), at: &at}
+	s.svc = newService(context.Background(), c, platform{
+		lio: lio.NewStore(lio.Reader{Root: root}, s.lio), volume: s.volume, notify: silent{},
+		now: func() time.Time { return *s.at }, nics: oneNIC, extents: storage.FileExtents,
+	})
+	s.srv = httptest.NewServer(s.svc.handler())
 	t.Cleanup(s.srv.Close)
 	return s
 }
@@ -117,25 +124,3 @@ func TestFailuresAreNotHidden(t *testing.T) {
 		}
 	}
 }
-
-// fakeVolume stands for the volume of the LUN images: it copies files
-// whole and reads the real space, unless a test replaces one of its calls.
-type fakeVolume struct {
-	checkDir         func(dir string) error
-	clone, overwrite func(src, dst string) error
-	free, capacity   func(dir string) (int64, error)
-}
-
-// newFakeVolume returns a volume that accepts every directory.
-func newFakeVolume() *fakeVolume {
-	return &fakeVolume{checkDir: func(string) error { return nil }, clone: testkit.CopyStart, overwrite: testkit.CopyOver, free: storage.FreeBytes, capacity: storage.TotalBytes}
-}
-
-func (v *fakeVolume) Check(dir string) error               { return v.checkDir(dir) }
-func (v *fakeVolume) Clone(src, dst string) error          { return v.clone(src, dst) }
-func (v *fakeVolume) CloneOver(src, dst string) error      { return v.overwrite(src, dst) }
-func (v *fakeVolume) FreeBytes(dir string) (int64, error)  { return v.free(dir) }
-func (v *fakeVolume) TotalBytes(dir string) (int64, error) { return v.capacity(dir) }
-
-// vol returns the fake volume of a writer of the tests.
-func vol(wr *writer) *fakeVolume { return wr.volume.(*fakeVolume) }

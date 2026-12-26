@@ -1,10 +1,9 @@
-package iscsi
+package server
 
 import (
 	"context"
 	"net"
 	"net/http"
-	"net/http/httptest"
 	"os"
 	"path/filepath"
 	"strings"
@@ -92,10 +91,10 @@ func TestRunServesCSIWithoutDriveWrites(t *testing.T) {
 
 // TestDriveStaysReadOnlyWhenOnlyCSIWrites checks that a writer built for CSI opens no Drive change.
 func TestDriveStaysReadOnlyWhenOnlyCSIWrites(t *testing.T) {
-	s := newWriteSetup(t)
-	s.wr.roles = config.Roles("")
-	srv := httptest.NewServer(newServer("127.0.0.1:0", serviceOf(s.wr.read, s.wr)).Handler)
-	defer srv.Close()
+	c := writeSettings(t)
+	c.WriteRoles, c.CSIAddr = "", "127.0.0.1:16091"
+	s := setupOf(t, c)
+	srv := s.srv
 	req, err := http.NewRequest(http.MethodPost, srv.URL+web.APIPrefix+"luns", strings.NewReader(lunBody))
 	if err != nil {
 		t.Fatal(err)

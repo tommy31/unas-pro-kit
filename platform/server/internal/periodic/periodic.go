@@ -37,5 +37,9 @@ func Every(ctx context.Context, period time.Duration, what string, work func() e
 			return
 		case <-ticker.C:
 		}
+		// A tick that came with the stop does not start the work again.
+		if ctx.Err() != nil {
+			return
+		}
 	}
 }
