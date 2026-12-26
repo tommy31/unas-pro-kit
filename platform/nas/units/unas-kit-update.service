@@ -1,0 +1,17 @@
+[Unit]
+Description=Install the release of the kit asked from the Updates page, once its signature is verified
+ConditionPathExists=/persistent/unas-kit/release-key.pub
+
+[Service]
+Type=oneshot
+# Not unas-kitd.service: that one answers the pages and may change nothing of the kit. This unit
+# listens to nothing. It trusts the request for the name of a release only, verifies the signature
+# of what it downloads with /persistent/unas-kit/release-key.pub, runs install.sh, and puts the
+# release before back when the new one does not install or breaks the kit.
+# /run/unas-kit-update.state tells how far it is.
+ExecStart=/persistent/unas-kit/ui/unas-kitd -update
+# The update stops itself after ten minutes, and may take five more to put the release before back.
+TimeoutStartSec=20min
+NoNewPrivileges=yes
+ProtectHome=yes
+SyslogIdentifier=unas-kit

@@ -11,7 +11,7 @@ UUID=11111111-2222-3333-4444-555555555555
 IMAGE=/var/tmp/unas-iscsi-test-pool.img
 CHECK=/run/unas-iscsi-test-check
 PACKAGES="targetcli-fb python3-rtslib-fb python3-configshell-fb python3-pyparsing python3-pyudev python3-six"
-UNITS="unas-kit-nginx.service unas-kit-drive-watch.path unas-kit-stop-snapshot.service unas-kit-drive-watch.service unas-kitd.service unas-iscsi-backup.path unas-iscsi-backup.service unas-iscsi-modules.service mnt-iscsi.mount"
+UNITS="unas-kit-update.path unas-kit-update.service unas-kit-nginx.service unas-kit-drive-watch.path unas-kit-stop-snapshot.service unas-kit-drive-watch.service unas-kitd.service unas-iscsi-backup.path unas-iscsi-backup.service unas-iscsi-modules.service mnt-iscsi.mount"
 LOOP=
 failures=0
 
@@ -90,7 +90,7 @@ new_case() {
     for name in flag api csi; do
         touch "$NGINX_DIR/shared-runnable-iscsi-$name.conf"
     done
-    touch "$NGINX_DIR/shared-runnable-kit-override.conf" "$NGINX_DIR/unas-kit-override.js" "$ROOT/run/unas-kit-nginx.state"
+    touch "$NGINX_DIR/shared-runnable-kit-override.conf" "$NGINX_DIR/unas-kit-override.js" "$ROOT/run/unas-kit-nginx.state" "$ROOT/run/unas-kit-update.state"
     for name in target_core_mod target_core_file iscsi_target_mod; do
         mkdir "$ROOT/sys/module/$name"
     done
@@ -109,7 +109,7 @@ new_case() {
         ": > '$STATE/packages'" "mv '$BIN/targetctl' '$ROOT/targetctl.purged'"
     sed -e "s#/persistent/#$ROOT/persistent/#g" -e "s#/etc/#$ROOT/etc/#g" -e "s#/data/#$ROOT/data/#g" \
         -e "s#/sys/#$ROOT/sys/#g" -e "s#/mnt/iscsi#$ROOT/mnt/iscsi#g" -e "s#/root/#$ROOT/root/#g" \
-        -e "s#=/volume/#=$ROOT/volume/#g" -e "s#=/run/unas-kit-nginx#=$ROOT/run/unas-kit-nginx#" \
+        -e "s#=/volume/#=$ROOT/volume/#g" -e "s#=/run/unas-kit-#=$ROOT/run/unas-kit-#" \
         "$NAS/uninstall.sh" > "$ROOT/uninstall.sh"
 }
 
@@ -178,7 +178,7 @@ all_files_removed() {
     done
     [ ! -e "$UNITDIR/rtslib-fb-targetctl.service.d" ] && [ ! -e "$UNITDIR/unas-kitd.service.d" ] && [ ! -e "$ROOT/etc/rtslib-fb-target" ] && [ ! -e "$ROOT/root/.targetcli" ] \
         && [ ! -e "$LUN_MOUNT" ] && [ ! -e "$BASE" ] && [ -z "$(find "$NGINX_DIR" -name '*iscsi*' -o -name '*kit-override*')" ] \
-        && [ ! -e "$ROOT/run/unas-kit-nginx.state" ]
+        && [ ! -e "$ROOT/run/unas-kit-nginx.state" ] && [ ! -e "$ROOT/run/unas-kit-update.state" ]
 }
 
 # Tell whether the three LIO modules are unloaded and no other module was touched.

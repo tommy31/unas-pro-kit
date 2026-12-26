@@ -22,6 +22,7 @@ import (
 	"github.com/tommy31/unas-pro-kit/platform/server/internal/config"
 	"github.com/tommy31/unas-pro-kit/platform/server/internal/health"
 	"github.com/tommy31/unas-pro-kit/platform/server/internal/server"
+	"github.com/tommy31/unas-pro-kit/platform/server/internal/update"
 )
 
 // version is the release of the kit this binary was built from: the build sets it with -ldflags "-X main.version=...".
@@ -35,8 +36,9 @@ func main() {
 	images := flag.Bool("check-images", false, "exit with 1 when a saved LUN has no image: run before the targets are restored, because LIO creates a missing image empty")
 	validate := flag.Bool("validate", false, "check the options and exit: 1 when the service would refuse to start with them")
 	showVersion := flag.Bool("version", false, "print the release of the kit this binary was built from, then exit")
+	install := flag.Bool("update", false, "install the release the Updates page asked for, once its signature is verified, then exit: run by unas-kit-update.service, as root")
 	flag.Parse()
-	if err := run(*cfg, mode{check: *check, images: *images, validate: *validate, version: *showVersion}); err != nil {
+	if err := run(*cfg, mode{check: *check, images: *images, validate: *validate, version: *showVersion, update: *install}); err != nil {
 		slog.Error("unas-kitd stopped", "err", err)
 		os.Exit(1)
 	}
@@ -44,7 +46,7 @@ func main() {
 
 // mode is what the command was asked to do in place of serving.
 type mode struct {
-	check, images, validate, version bool
+	check, images, validate, version, update bool
 }
 
 // errBroken is the failure of -check when the kit is broken: what is broken is already printed.
@@ -69,8 +71,22 @@ func run(cfg config.Config, m mode) error {
 	}
 	ctx, cancel := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer cancel()
+	if m.update {
+		return installRelease(ctx, cfg)
+	}
 	slog.Info("starting", "version", version)
 	return server.Run(ctx, cfg)
+}
+
+// installRelease installs the release the Updates page asked for, within the time an update may take.
+func installRelease(ctx context.Context, s config.Config) error {
+	asked, err := update.TakeRequest(update.RequestFile)
+	if err != nil {
+		return err
+	}
+	ctx, cancel := context.WithTimeout(ctx, update.Timeout)
+	defer cancel()
+	return update.OfNAS(s.KitDir, version).Run(ctx, asked)
 }
 
 // checkImages fails when a saved LUN has no image: LIO would create it empty at the restore of the targets.

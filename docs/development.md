@@ -10,7 +10,7 @@ The sources are in [platform/server](../platform/server). It is one Go module, `
 
 | Path | Holds |
 |---|---|
-| `cmd/unas-kitd` | the flags, `-check`, `-validate`, `-version`, the signals |
+| `cmd/unas-kitd` | the flags, `-check`, `-validate`, `-version`, `-update`, the signals |
 | `internal/config` | the settings and their validation |
 | `internal/server` | the wiring: every subject built once, the two HTTP servers, the background work |
 | `internal/hostgroup`, `internal/lun`, `internal/snapshot`, `internal/backup`, `internal/space` | one subject each: its rules and its routes |
@@ -18,6 +18,8 @@ The sources are in [platform/server](../platform/server). It is one Go module, `
 | `internal/dashboard`, `internal/throughput` | the iSCSI figures of the dashboard of Drive |
 | `internal/s3` | the S3 page |
 | `internal/health` | the health check of the kit |
+| `internal/release` | the release installed and the latest one published |
+| `internal/update` | the update to a published release: download, signature, unpacking, installation and the way back. Run by `unas-kit-update.service`, not by the service |
 | `internal/unifi` | the alarms and push notifications of UniFi OS |
 | `internal/lio` | reads of LIO in configfs, changes through the rtslib helper, the lock every change takes |
 | `internal/storage` | btrfs: reflink, extents, free space, atomic writes |

@@ -57,6 +57,8 @@ check "the nginx rules are in nginx/" holds nginx/shared-runnable-iscsi-api.conf
 check "the service binary is in ui/" holds ui/unas-kitd
 check "the interface override and its mark are in ui/" holds ui/unas-kit-override.js.sha256
 check "the helper of LIO is in ui/" holds ui/lio_apply.py
+check "the key that verifies the next release is at the root" holds release-key.pub
+check "the units of the update are in units/" holds units/unas-kit-update.path
 check "the archive tells its release" test "$(tar -xzOf "$OUT/unas-pro-kit-v1.2.3.tar.gz" VERSION)" = v1.2.3
 check "the settings of one NAS are left out" holds_no 'settings\.env$'
 check "the kernel modules are left out" holds_no '^modules/|\.ko$'
