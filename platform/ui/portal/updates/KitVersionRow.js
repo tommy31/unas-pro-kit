@@ -3,6 +3,8 @@
 // a newer one is published. The row is a copy of the row of Drive, so it keeps the look of the table
 // whatever names UniFi OS gives its classes, and it reads like the rows of UniFi OS: a logo, a plain
 // status, a channel, and a version made of three numbers.
+// When a newer release is published, the status offers to install it: the NAS verifies its signature
+// before it installs anything, and the row tells how far the update is.
 kit.portal("portal/updates/KitVersionRow", function (portal) {
   var MARK = "portal/updates/KitVersionRow";
   var RELEASES = "https://github.com/";
@@ -13,6 +15,14 @@ kit.portal("portal/updates/KitVersionRow", function (portal) {
   var LOGO = "M48 32h160a16 16 0 0 1 16 16v160a16 16 0 0 1-16 16H48a16 16 0 0 1-16-16V48a16 16 0 0 1 16-16zm68 52v32H84v24h32v32h24v-32h32v-24h-32V84z";
   // The answer of ext/kit/version: undefined until it is asked for, null while it is awaited.
   var status;
+  // The update the row follows, as ext/kit/update tells it: undefined when there is none.
+  var update;
+  // When that update was asked. An answer told before is the end of an update before it.
+  var askedAt = 0;
+  // How often the row asks how far the update is, and for how long: an update stops itself before.
+  var POLL_MS = 2000;
+  var POLL_LIMIT_MS = 20 * 60 * 1000;
+  var following = false;
 
   // Returns the element that holds the text of a cell, as UniFi OS marks it.
   function textOf(cell) {
@@ -31,18 +41,42 @@ kit.portal("portal/updates/KitVersionRow", function (portal) {
     return found ? found[1] : String(release || "");
   }
 
-  // Says what the status column shows, and where it leads when a newer release is to be read.
-  function stateOf(answer) {
+  // Says what the status column shows: its text, the page of the release it leads to, and what the
+  // person can do from there.
+  function stateOf(answer, run) {
+    if (run && run.state === "running") return { text: "Updating to " + numbersOf(run.version) + "…" };
+    if (run && run.state === "done") return { text: "Updated to " + numbersOf(run.version), action: "Reload", act: reload };
     if (answer === null || answer === undefined) return { text: "Checking…" };
     if (!answer.latest) return { text: "Unknown" };
     if (!answer.updateAvailable) return { text: "Up to Date" };
     var link = String(answer.url || "").indexOf(RELEASES) === 0 ? answer.url : "";
-    return { text: "Update Available: " + numbersOf(answer.latest), link: link };
+    if (run && run.state === "failed") return { text: "Update Failed", title: run.error, action: "Retry", act: install };
+    return { text: "Update Available: " + numbersOf(answer.latest), link: link, action: "Install", act: install };
+  }
+
+  // Returns a link of the status column: to a page, or to something the row does.
+  function linkOf(document, text, target) {
+    var link = document.createElement("a");
+    link.textContent = text;
+    if (typeof target === "string") {
+      link.href = target;
+      link.target = "_blank";
+      link.rel = "noopener noreferrer";
+      return link;
+    }
+    link.href = "#";
+    link.setAttribute("role", "button");
+    link.addEventListener("click", function (event) {
+      event.preventDefault();
+      target(document);
+    });
+    return link;
   }
 
   // Writes the release and its state in the row of the kit.
   function fill(row) {
-    var state = stateOf(status);
+    var document = row.ownerDocument;
+    var state = stateOf(status, update);
     var version = textOf(cellOf(row, "currentVersion"));
     var installed = (status && status.installed) || "";
     if (version) {
@@ -53,30 +87,89 @@ kit.portal("portal/updates/KitVersionRow", function (portal) {
     var text = textOf(cellOf(row, "statusData"));
     if (!text) return;
     text.textContent = "";
-    if (!state.link) {
-      text.textContent = state.text;
-      return;
-    }
-    var link = row.ownerDocument.createElement("a");
-    link.href = state.link;
-    link.target = "_blank";
-    link.rel = "noopener noreferrer";
-    link.textContent = state.text;
-    text.appendChild(link);
+    // Why an update failed is one pointer away, as the NAS tells it.
+    if (state.title) text.setAttribute("title", state.title);
+    else text.removeAttribute("title");
+    text.appendChild(state.link ? linkOf(document, state.text, state.link) : document.createTextNode(state.text));
+    if (!state.act) return;
+    text.appendChild(document.createTextNode(" · "));
+    text.appendChild(linkOf(document, state.action, state.act));
   }
 
-  // Asks the NAS for the release once, then writes it in the row if the row is still there.
+  // Writes the row again, if the page still has it.
+  function refresh(document) {
+    var row = document.querySelector('tr[data-unas-kit="' + MARK + '"]');
+    if (row) fill(row);
+  }
+
+  // Loads the page again: after an update, the browser still runs the script of the release before.
+  function reload() {
+    window.location.reload();
+  }
+
+  // Asks the NAS how far the update is until it ends. The service of the kit restarts during an
+  // update: a call that fails then is asked again.
+  function follow(document) {
+    if (following) return;
+    following = true;
+    var until = Date.now() + POLL_LIMIT_MS;
+    var look = function () {
+      portal.api.read("ext/kit/update").then(function (answer) {
+        if (answer && answer.state && (answer.state === "running" || Date.parse(answer.at) >= askedAt)) update = answer;
+      }).catch(function () {}).then(function () {
+        if (update && update.state === "running" && Date.now() < until) {
+          refresh(document);
+          setTimeout(look, POLL_MS);
+          return;
+        }
+        following = false;
+        // The release that runs changed, or did not: the row reads it again.
+        ask(document);
+      });
+    };
+    setTimeout(look, POLL_MS);
+  }
+
+  // Asks the NAS to install the latest release, once the person agreed. The NAS refuses any other
+  // release, and one whose signature it cannot verify.
+  function install(document) {
+    var version = status && status.latest;
+    if (!version) return;
+    var question = "Install unas-pro-kit " + numbersOf(version) + "?\n\nThe NAS verifies the signature of the release first. " +
+      "The iSCSI targets keep serving. The pages of the kit stop answering for a few seconds.";
+    if (!window.confirm(question)) return;
+    update = { version: version, state: "running" };
+    refresh(document);
+    portal.api.send("POST", "ext/kit/update", { version: version }).then(function (answer) {
+      update = answer;
+      askedAt = Date.parse(answer.at) || 0;
+      follow(document);
+    }).catch(function (error) {
+      update = { version: version, state: "failed", error: error.message };
+    }).then(function () {
+      refresh(document);
+    });
+  }
+
+  // Asks the NAS for the release, and for an update that would be in progress, then writes them in
+  // the row if the row is still there.
   function ask(document) {
-    status = null;
+    if (status === undefined) status = null;
     portal.api.read("ext/kit/version").then(function (answer) {
       status = answer || {};
     }).catch(function (error) {
       status = {};
       portal.report("release not read", error);
     }).then(function () {
-      var row = document.querySelector('tr[data-unas-kit="' + MARK + '"]');
-      if (row) fill(row);
-    });
+      refresh(document);
+      // A NAS whose kit cannot update itself does not answer: the row then offers nothing more.
+      return portal.api.read("ext/kit/update");
+    }).then(function (answer) {
+      if (!answer || answer.state !== "running" || following) return;
+      update = answer;
+      refresh(document);
+      follow(document);
+    }).catch(function () {});
   }
 
   // Draws the logo of the kit in the place of the logo of Drive, which gives it its size.
