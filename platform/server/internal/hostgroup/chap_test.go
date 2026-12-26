@@ -1,4 +1,4 @@
-package iscsi
+package hostgroup
 
 import (
 	"net/http"
@@ -19,24 +19,24 @@ const (
 )
 
 // chapPath is the CHAP call of the host group of the fake tree.
-func chapPath() string { return "ext/host-groups/" + hostGroupID(testkit.Target) + "/chap" }
+func chapPath() string { return "ext/host-groups/" + ID(testkit.Target) + "/chap" }
 
 // TestGetCHAP checks the setting read from LIO, and the answer for an unknown group.
 func TestGetCHAP(t *testing.T) {
 	root := testkit.FakeLIO(t)
-	srv, _ := testServer(t, root, oneNIC)
-	status, body := do(t, srv, http.MethodGet, web.APIPrefix+chapPath(), "", testkit.User)
+	h := readOnly(t, root)
+	status, body := testkit.Call(t, h, http.MethodGet, web.APIPrefix+chapPath(), "", nil)
 	if status != http.StatusOK || body != `{"enabled":false,"username":""}` {
 		t.Errorf("CHAP off: got %d %s", status, body)
 	}
 	tpg := filepath.Join(root, "iscsi", testkit.Target, lio.PortalGroup)
 	testkit.Put(t, filepath.Join(tpg, "attrib", "authentication"), "1")
 	testkit.Put(t, filepath.Join(tpg, "auth", "userid"), "kube")
-	status, body = do(t, srv, http.MethodGet, web.APIPrefix+chapPath(), "", testkit.User)
+	status, body = testkit.Call(t, h, http.MethodGet, web.APIPrefix+chapPath(), "", nil)
 	if status != http.StatusOK || body != `{"enabled":true,"username":"kube"}` {
 		t.Errorf("CHAP on: got %d %s", status, body)
 	}
-	status, body = do(t, srv, http.MethodGet, web.APIPrefix+"ext/host-groups/0000000000000000/chap", "", testkit.User)
+	status, body = testkit.Call(t, h, http.MethodGet, web.APIPrefix+"ext/host-groups/0000000000000000/chap", "", nil)
 	if status != http.StatusNotFound || testkit.ErrCode(t, body) != "ErrNotFound" {
 		t.Errorf("unknown group: got %d %s", status, body)
 	}
@@ -49,8 +49,8 @@ func TestGetCHAPAnswers500WhenStateIsUnreadable(t *testing.T) {
 		if err := os.Remove(filepath.Join(root, "iscsi", testkit.Target, lio.PortalGroup, missing)); err != nil {
 			t.Fatal(err)
 		}
-		srv, _ := testServer(t, root, oneNIC)
-		if status, body := do(t, srv, http.MethodGet, web.APIPrefix+chapPath(), "", testkit.User); status != http.StatusInternalServerError {
+		h := readOnly(t, root)
+		if status, body := testkit.Call(t, h, http.MethodGet, web.APIPrefix+chapPath(), "", nil); status != http.StatusInternalServerError {
 			t.Errorf("%s missing: got %d %s, want 500", missing, status, body)
 		}
 	}
@@ -58,7 +58,7 @@ func TestGetCHAPAnswers500WhenStateIsUnreadable(t *testing.T) {
 
 // TestSetCHAP checks the change sent to LIO, the answer, and that the secret stays out of the journal.
 func TestSetCHAP(t *testing.T) {
-	s := newWriteSetup(t)
+	s := newSetup(t)
 	status, body := s.send(t, http.MethodPatch, chapPath(), chapOn, nil)
 	if status != http.StatusOK || body != `{"enabled":true,"username":"kube"}` {
 		t.Fatalf("enable: got %d %s", status, body)
@@ -98,7 +98,7 @@ func TestSetCHAPRefusals(t *testing.T) {
 		"unknown group":   {"ext/host-groups/0000000000000000/chap", chapOn, http.StatusNotFound},
 	}
 	for name, c := range cases {
-		s := newWriteSetup(t)
+		s := newSetup(t)
 		status, body := s.send(t, http.MethodPatch, c.path, c.body, nil)
 		if status != c.status || len(s.lio.Ops) != 0 {
 			t.Errorf("%s: got %d %s, sent %v, want %d and nothing sent", name, status, body, s.lio.Ops, c.status)
@@ -112,7 +112,7 @@ func TestSetCHAPRefusals(t *testing.T) {
 // TestSetCHAPNeedsRoleAndCSRFToken checks that the CHAP change is guarded like every other change.
 func TestSetCHAPNeedsRoleAndCSRFToken(t *testing.T) {
 	for name, headers := range map[string]map[string]string{"other role": {"X-UserRole": "viewer"}, "wrong CSRF": {"X-Provided-Csrf-Token": "guess"}} {
-		s := newWriteSetup(t)
+		s := newSetup(t)
 		status, body := s.send(t, http.MethodPatch, chapPath(), chapOn, headers)
 		if status != http.StatusForbidden || len(s.lio.Ops) != 0 || s.journal.Applied() != 0 {
 			t.Errorf("%s: got %d %s, sent %v, want 403 and nothing sent", name, status, body, s.lio.Ops)
@@ -122,7 +122,7 @@ func TestSetCHAPNeedsRoleAndCSRFToken(t *testing.T) {
 
 // TestSetCHAPFailuresAreNotHidden checks the 500 answer when LIO refuses the change.
 func TestSetCHAPFailuresAreNotHidden(t *testing.T) {
-	s := newWriteSetup(t)
+	s := newSetup(t)
 	s.lio.Fail = "set_chap"
 	if status, body := s.send(t, http.MethodPatch, chapPath(), chapOn, nil); status != http.StatusInternalServerError || strings.Contains(body, chapSecret) {
 		t.Errorf("got %d %s, want 500 without the secret", status, body)
@@ -131,8 +131,9 @@ func TestSetCHAPFailuresAreNotHidden(t *testing.T) {
 
 // TestReadOnlyServiceNeverLogsTheSecret checks that a read-only service refuses CHAP without logging its secret.
 func TestReadOnlyServiceNeverLogsTheSecret(t *testing.T) {
-	srv, logged := testServer(t, testkit.FakeLIO(t), oneNIC)
-	status, body := do(t, srv, http.MethodPatch, web.APIPrefix+chapPath(), chapOn, testkit.User)
+	h := readOnly(t, testkit.FakeLIO(t))
+	logged := testkit.CaptureJournal(t)
+	status, body := testkit.Call(t, h, http.MethodPatch, web.APIPrefix+chapPath(), chapOn, nil)
 	if status != http.StatusNotImplemented || testkit.ErrCode(t, body) != "ErrNotImplemented" || strings.Contains(logged.String(), chapSecret) {
 		t.Errorf("got %d %s, journal %q, want 501 and no secret logged", status, body, logged.String())
 	}

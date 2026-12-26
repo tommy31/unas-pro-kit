@@ -14,6 +14,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/tommy31/unas-pro-kit/platform/server/internal/hostgroup"
 	"github.com/tommy31/unas-pro-kit/platform/server/internal/lio"
 	"github.com/tommy31/unas-pro-kit/platform/server/internal/storage"
 	"github.com/tommy31/unas-pro-kit/platform/server/internal/web"
@@ -193,7 +194,7 @@ func (c csiAPI) volume(name string) (volumeJSON, error) {
 		for _, i := range t.Initiators {
 			v.Initiators = append(v.Initiators, i.IQN)
 		}
-		v.ActiveInitiators = activeHosts(*t)
+		v.ActiveInitiators = hostgroup.ActiveHosts(*t)
 	}
 	return v, nil
 }
@@ -324,7 +325,7 @@ func (c csiAPI) deleteVolume(ctx context.Context, req *http.Request, _ json.RawM
 		}
 	}
 	if t != nil {
-		if hosts := activeHosts(*t); len(hosts) > 0 {
+		if hosts := hostgroup.ActiveHosts(*t); len(hosts) > 0 {
 			return nil, web.Conflict("volume %q is in use by %s: disconnect it first", name, strings.Join(hosts, ", "))
 		}
 		if err := c.wr.lio.Apply(ctx, "delete_target", map[string]any{"iqn": t.IQN}); err != nil {
@@ -346,7 +347,7 @@ func (c csiAPI) changeInitiator(allow bool) volumeChange {
 		if !volumeNamePattern.MatchString(name) {
 			return nil, badVolumeName()
 		}
-		if !iqnPattern.MatchString(iqn) || len(iqn) > 223 || iqn == c.targetIQN(name) {
+		if !hostgroup.IQNPattern.MatchString(iqn) || len(iqn) > 223 || iqn == c.targetIQN(name) {
 			return nil, web.BadRequest("host IQN %.60q must look like iqn.2026-12.lan.host:name, in lower case", iqn)
 		}
 		state, err := c.wr.lio.State()

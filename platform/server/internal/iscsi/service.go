@@ -19,6 +19,7 @@ import (
 
 	"github.com/tommy31/unas-pro-kit/platform/server/internal/config"
 	"github.com/tommy31/unas-pro-kit/platform/server/internal/health"
+	"github.com/tommy31/unas-pro-kit/platform/server/internal/hostgroup"
 	"github.com/tommy31/unas-pro-kit/platform/server/internal/lio"
 	"github.com/tommy31/unas-pro-kit/platform/server/internal/s3"
 	"github.com/tommy31/unas-pro-kit/platform/server/internal/space"
@@ -51,8 +52,11 @@ func newServer(addr string, s service) *http.Server {
 	a, wr := s.read, s.wr
 	mux := http.NewServeMux()
 	mux.HandleFunc("GET "+web.APIPrefix+"luns", a.listLUNs)
-	mux.HandleFunc("GET "+web.APIPrefix+"host-groups", a.listHostGroups)
-	mux.HandleFunc("GET "+chapRoute, a.getCHAP)
+	groups := hostgroup.Handler{Groups: &hostgroup.Service{LIO: lio.NewStore(a.lio, nil), NICs: a.nics}}
+	if wr != nil {
+		groups.Groups.LIO, groups.Changes = wr.lio, wr.changes()
+	}
+	groups.ReadRoutes(mux)
 	mux.HandleFunc("GET "+snapshotsRoute, a.getSnapshots)
 	mux.HandleFunc("GET "+usageRoute, slow(a.getSnapshotUsage))
 	if s.metrics != nil {
@@ -62,9 +66,10 @@ func newServer(addr string, s service) *http.Server {
 		mux.HandleFunc("GET "+health.Route, s.health.Get)
 	}
 	if wr != nil && len(wr.roles) > 0 {
+		groups.WriteRoutes(mux)
 		wr.routes(mux)
 	} else {
-		mux.HandleFunc("PATCH "+chapRoute, refuseSecret)
+		mux.HandleFunc("PATCH "+hostgroup.CHAPRoute, hostgroup.RefuseSecret)
 	}
 	page := s3.API{Cfg: s.s3}
 	if wr != nil {
@@ -123,7 +128,7 @@ func Run(ctx context.Context, s config.Config) error {
 // newService builds what the servers serve. The background work of the writer
 // runs under work, which ends when the service stops.
 func newService(work context.Context, s config.Config) (service, error) {
-	read := api{lio: lio.Reader{Root: s.ConfigFS}, poolID: s.PoolID, nics: systemNICs, extents: storage.FileExtents}
+	read := api{lio: lio.Reader{Root: s.ConfigFS}, poolID: s.PoolID, nics: hostgroup.SystemNICs, extents: storage.FileExtents}
 	svc := service{read: read, readRoles: config.Roles(s.ReadRoles), s3: s3.Config{Settings: s.S3Settings, Dir: s.S3Dir}, metrics: newMetrics(read.lio, s.Throughput)}
 	if s.KitDir != "" {
 		svc.health = health.OfNAS(s.KitDir, s.ConfigFS, s.LunDir)

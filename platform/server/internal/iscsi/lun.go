@@ -13,6 +13,7 @@ import (
 	"slices"
 	"strings"
 
+	"github.com/tommy31/unas-pro-kit/platform/server/internal/hostgroup"
 	"github.com/tommy31/unas-pro-kit/platform/server/internal/lio"
 	"github.com/tommy31/unas-pro-kit/platform/server/internal/storage"
 	"github.com/tommy31/unas-pro-kit/platform/server/internal/web"
@@ -72,7 +73,7 @@ func toLUN(b lio.Backstore, targets []lio.Target, poolID string) lunJSON {
 		if !slices.Contains(t.Backstores, b.Name) {
 			continue
 		}
-		lun.HostGroupIDs = append(lun.HostGroupIDs, hostGroupID(t.IQN))
+		lun.HostGroupIDs = append(lun.HostGroupIDs, hostgroup.ID(t.IQN))
 		for _, i := range t.Initiators {
 			if i.Active {
 				lun.ActiveHostInitiators = append(lun.ActiveHostInitiators, i.IQN)
@@ -189,7 +190,7 @@ func targetIQNs(ids []string, targets []lio.Target) ([]string, error) {
 	for _, id := range ids {
 		found := false
 		for _, t := range targets {
-			if hostGroupID(t.IQN) != id {
+			if hostgroup.ID(t.IQN) != id {
 				continue
 			}
 			found = true
@@ -220,7 +221,7 @@ func (wr *writer) deleteLUN(ctx context.Context, id string, _ json.RawMessage) (
 		return nil, web.Conflict("the image of %q is outside %s: remove this LUN by hand", found.Name, wr.lunDir)
 	}
 	for _, t := range state.Targets {
-		if hosts := activeHosts(t); slices.Contains(t.Backstores, found.Name) && len(hosts) > 0 {
+		if hosts := hostgroup.ActiveHosts(t); slices.Contains(t.Backstores, found.Name) && len(hosts) > 0 {
 			return nil, web.Conflict("LUN %q is in use by %s: disconnect it first", found.Name, strings.Join(hosts, ", "))
 		}
 	}
@@ -320,7 +321,7 @@ func lunTargets(ids []string, name string, targets []lio.Target) ([]string, erro
 		return nil, err
 	}
 	for _, t := range targets {
-		hosts := activeHosts(t)
+		hosts := hostgroup.ActiveHosts(t)
 		if slices.Contains(t.Backstores, name) && !slices.Contains(iqns, t.IQN) && len(hosts) > 0 {
 			return nil, web.Conflict("LUN %q is in use by %s: disconnect it first", name, strings.Join(hosts, ", "))
 		}

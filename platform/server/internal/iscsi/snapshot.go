@@ -18,6 +18,7 @@ import (
 
 	"golang.org/x/sys/unix"
 
+	"github.com/tommy31/unas-pro-kit/platform/server/internal/hostgroup"
 	"github.com/tommy31/unas-pro-kit/platform/server/internal/lio"
 	"github.com/tommy31/unas-pro-kit/platform/server/internal/space"
 	"github.com/tommy31/unas-pro-kit/platform/server/internal/web"
@@ -489,7 +490,7 @@ func (wr *writer) checkNoHost(name string) error {
 		return err
 	}
 	for _, t := range targets {
-		if hosts := activeHosts(t); slices.Contains(t.Backstores, name) && len(hosts) > 0 {
+		if hosts := hostgroup.ActiveHosts(t); slices.Contains(t.Backstores, name) && len(hosts) > 0 {
 			return web.Conflict("LUN %q is in use by %s: unmount and disconnect it first", name, strings.Join(hosts, ", "))
 		}
 	}

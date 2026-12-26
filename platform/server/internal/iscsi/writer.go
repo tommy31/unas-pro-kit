@@ -63,19 +63,20 @@ func (wr *writer) routes(mux *http.ServeMux) {
 	mux.HandleFunc("POST "+web.APIPrefix+"luns", wr.handle(wr.createLUN))
 	mux.HandleFunc("PATCH "+web.APIPrefix+"luns/{id}", wr.handle(wr.updateLUN))
 	mux.HandleFunc("DELETE "+web.APIPrefix+"luns/{id}", wr.handle(wr.deleteLUN))
-	mux.HandleFunc("POST "+web.APIPrefix+"host-groups", wr.handle(wr.createHostGroup))
-	mux.HandleFunc("PATCH "+web.APIPrefix+"host-groups/{id}", wr.handle(wr.updateHostGroup))
-	mux.HandleFunc("DELETE "+web.APIPrefix+"host-groups/{id}", wr.handle(wr.deleteHostGroup))
-	mux.HandleFunc("PATCH "+chapRoute, wr.handle(wr.setCHAP))
 	wr.snapshotRoutes(mux)
 	if wr.backups != nil {
 		wr.backups.routes(mux)
 	}
 }
 
+// changes is the gate every change of the service goes through.
+func (wr *writer) changes() web.Changes {
+	return web.Changes{Roles: wr.roles, Lock: wr.lio}
+}
+
 // handle sends a change through the gate of the service.
 func (wr *writer) handle(do change) http.HandlerFunc {
-	return web.Changes{Roles: wr.roles, Lock: wr.lio}.Handle(web.Change(do))
+	return wr.changes().Handle(web.Change(do))
 }
 
 // authorize accepts a change only from an allowed role with the CSRF token of its session.

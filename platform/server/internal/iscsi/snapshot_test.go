@@ -11,6 +11,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/tommy31/unas-pro-kit/platform/server/internal/hostgroup"
 	"github.com/tommy31/unas-pro-kit/platform/server/internal/lio"
 	"github.com/tommy31/unas-pro-kit/platform/server/internal/storage"
 	"github.com/tommy31/unas-pro-kit/platform/server/internal/testkit"
@@ -244,7 +245,7 @@ func copyOver(src, dst string) error {
 func revertSetup(t *testing.T) writeSetup {
 	t.Helper()
 	s := newWriteSetup(t)
-	body := strings.Replace(lunBody, `"hostGroupIds":[]`, `"hostGroupIds":["`+hostGroupID(testkit.Target)+`"]`, 1)
+	body := strings.Replace(lunBody, `"hostGroupIds":[]`, `"hostGroupIds":["`+hostgroup.ID(testkit.Target)+`"]`, 1)
 	if status, answer := s.send(t, http.MethodPost, "luns", body, nil); status != http.StatusOK {
 		t.Fatalf("create: %d %s", status, answer)
 	}
@@ -276,7 +277,7 @@ func TestRevertPutsTheLUNBack(t *testing.T) {
 	if !reflect.DeepEqual(s.lio.Ops, []string{"create_lun"}) {
 		t.Errorf("sent %v, want no change to LIO", s.lio.Ops)
 	}
-	if status, answer := s.send(t, http.MethodGet, "luns", "", nil); !strings.Contains(answer, `"id":"serial-db1"`) || !strings.Contains(answer, hostGroupID(testkit.Target)) {
+	if status, answer := s.send(t, http.MethodGet, "luns", "", nil); !strings.Contains(answer, `"id":"serial-db1"`) || !strings.Contains(answer, hostgroup.ID(testkit.Target)) {
 		t.Errorf("LUN after the revert: got %d %s, want its identifier and its host group", status, answer)
 	}
 }

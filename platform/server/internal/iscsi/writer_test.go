@@ -9,6 +9,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/tommy31/unas-pro-kit/platform/server/internal/hostgroup"
 	"github.com/tommy31/unas-pro-kit/platform/server/internal/lio"
 	"github.com/tommy31/unas-pro-kit/platform/server/internal/space"
 	"github.com/tommy31/unas-pro-kit/platform/server/internal/storage"
@@ -92,8 +93,8 @@ func (s writeSetup) images(t *testing.T) []string {
 func TestFailuresAreNotHidden(t *testing.T) {
 	cases := []struct{ name, method, path, body, fail string }{
 		{"target refused", http.MethodPost, "host-groups", groupBody, "create_target"},
-		{"target removal refused", http.MethodDelete, "host-groups/" + hostGroupID(testkit.Target), "", "delete_target"},
-		{"target change refused", http.MethodPatch, "host-groups/" + hostGroupID(testkit.Target), `{"enabled":false}`, "update_target"},
+		{"target removal refused", http.MethodDelete, "host-groups/" + hostgroup.ID(testkit.Target), "", "delete_target"},
+		{"target change refused", http.MethodPatch, "host-groups/" + hostgroup.ID(testkit.Target), `{"enabled":false}`, "update_target"},
 		{"LUN change refused", http.MethodPatch, "luns/" + testkit.Serial, `{"hostGroupIds":[]}`, "update_lun"},
 	}
 	for _, c := range cases {
@@ -120,11 +121,6 @@ func TestFailuresAreNotHidden(t *testing.T) {
 		}
 	}
 }
-
-const (
-	secondHost = "iqn.2026-12.lan.lab:h2"
-	newSerial  = "serial-db1"
-)
 
 // fakeVolume stands for the volume of the LUN images: it copies files
 // whole and reads the real space, unless a test replaces one of its calls.

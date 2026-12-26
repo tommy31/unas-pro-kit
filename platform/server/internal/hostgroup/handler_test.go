@@ -1,20 +1,22 @@
-package iscsi
+package hostgroup
 
 import (
 	"net"
 	"net/http"
 	"reflect"
+	"slices"
 	"strings"
 	"testing"
 
+	"github.com/tommy31/unas-pro-kit/platform/server/internal/lio"
 	"github.com/tommy31/unas-pro-kit/platform/server/internal/testkit"
 )
 
 // TestListHostGroups checks the document the Drive UI receives for host groups.
 func TestListHostGroups(t *testing.T) {
-	srv, _ := testServer(t, testkit.FakeLIO(t), oneNIC)
-	status, body := do(t, srv, http.MethodGet, "/api/v2/iscsi/host-groups", "", testkit.User)
-	want := `{"hostGroups":[{"id":"` + hostGroupID(testkit.Target) + `","name":"VM hosts","targetIqn":"` + testkit.Target + `",` +
+	h := readOnly(t, testkit.FakeLIO(t))
+	status, body := testkit.Call(t, h, http.MethodGet, "/api/v2/iscsi/host-groups", "", nil)
+	want := `{"hostGroups":[{"id":"` + ID(testkit.Target) + `","name":"VM hosts","targetIqn":"` + testkit.Target + `",` +
 		`"enabled":true,"interfaces":[{"interfaceName":"enp0s2"}],"hostInitiators":[{"iqn":"` + testkit.Host + `","os":"linux"}]}]}`
 	if status != http.StatusOK || body != want {
 		t.Errorf("got %d\n%s\nwant 200\n%s", status, body, want)
@@ -42,24 +44,24 @@ func TestPortalInterfaces(t *testing.T) {
 
 // TestSystemNICs checks that the real interface list can be read.
 func TestSystemNICs(t *testing.T) {
-	if _, err := systemNICs(); err != nil {
-		t.Errorf("systemNICs: %v", err)
+	if _, err := SystemNICs(); err != nil {
+		t.Errorf("SystemNICs: %v", err)
 	}
 }
 
 // TestHostGroupIDIsStableAndURLSafe checks the identifier derived from an IQN.
 func TestHostGroupIDIsStableAndURLSafe(t *testing.T) {
-	id := hostGroupID(testkit.Target)
-	if id != hostGroupID(testkit.Target) || id == hostGroupID(testkit.Host) || len(id) != 16 || strings.ContainsAny(id, ":/.") {
+	id := ID(testkit.Target)
+	if id != ID(testkit.Target) || id == ID(testkit.Host) || len(id) != 16 || strings.ContainsAny(id, ":/.") {
 		t.Errorf("unexpected id %q", id)
 	}
 }
 
 // TestCreateHostGroup checks the change sent to LIO and the answer.
 func TestCreateHostGroup(t *testing.T) {
-	s := newWriteSetup(t)
+	s := newSetup(t)
 	status, answer := s.send(t, http.MethodPost, "host-groups", groupBody, nil)
-	if status != http.StatusOK || !strings.Contains(answer, `"id":"`+hostGroupID(groupTarget)+`","name":"Lab","targetIqn":"`+groupTarget+`"`) {
+	if status != http.StatusOK || !strings.Contains(answer, `"id":"`+ID(groupTarget)+`","name":"Lab","targetIqn":"`+groupTarget+`"`) {
 		t.Fatalf("got %d %s", status, answer)
 	}
 	want := map[string]any{
@@ -91,7 +93,7 @@ func TestCreateHostGroupRefusals(t *testing.T) {
 		{"unknown LUN", testkit.Serial, "nope", http.StatusBadRequest},
 	}
 	for _, c := range cases {
-		s := newWriteSetup(t)
+		s := newSetup(t)
 		status, answer := s.send(t, http.MethodPost, "host-groups", strings.Replace(groupBody, c.old, c.replacement, 1), nil)
 		if status != c.status || len(s.lio.Ops) != 0 {
 			t.Errorf("%s: got %d %s, sent %v, want %d and nothing sent", c.name, status, answer, s.lio.Ops, c.status)
@@ -101,12 +103,10 @@ func TestCreateHostGroupRefusals(t *testing.T) {
 
 // TestUpdateHostGroup checks a rename with a new host and a new LUN, as the editor sends them.
 func TestUpdateHostGroup(t *testing.T) {
-	s := newWriteSetup(t)
-	if status, answer := s.send(t, http.MethodPost, "luns", lunBody, nil); status != http.StatusOK {
-		t.Fatalf("create: %d %s", status, answer)
-	}
+	s := newSetup(t)
+	s.addLUN(t, "db1")
 	body := `{"name":"Lab 2","lunIds":["` + testkit.Serial + `","` + newSerial + `","` + newSerial + `"],"hostInitiators":[{"iqn":"` + testkit.Host + `","os":"linux"},{"iqn":"` + secondHost + `","os":"macos"}]}`
-	status, answer := s.send(t, http.MethodPatch, "host-groups/"+hostGroupID(testkit.Target), body, nil)
+	status, answer := s.send(t, http.MethodPatch, "host-groups/"+ID(testkit.Target), body, nil)
 	if status != http.StatusOK || !strings.Contains(answer, `"name":"Lab 2"`) || !strings.Contains(answer, `{"iqn":"`+secondHost+`","os":"macos"}`) {
 		t.Fatalf("got %d %s", status, answer)
 	}
@@ -117,9 +117,9 @@ func TestUpdateHostGroup(t *testing.T) {
 	if !reflect.DeepEqual(s.lio.Params, want) {
 		t.Errorf("sent %v\nwant %v", s.lio.Params, want)
 	}
-	_, luns := s.send(t, http.MethodGet, "luns", "", nil)
-	if strings.Count(luns, `"hostGroupIds":["`+hostGroupID(testkit.Target)+`"]`) != 2 {
-		t.Errorf("both LUNs should be exported by the group: %s", luns)
+	targets, err := lio.Reader{Root: s.lio.Root}.Targets()
+	if err != nil || len(targets) != 1 || !slices.Contains(targets[0].Backstores, "vm1") || !slices.Contains(targets[0].Backstores, "db1") {
+		t.Errorf("both LUNs should be exported by the group: %+v, %v", targets, err)
 	}
 	if !strings.Contains(s.journal.String(), "level=INFO msg=applied method=PATCH ") {
 		t.Errorf("the change is missing from the journal: %s", s.journal.String())
@@ -128,8 +128,8 @@ func TestUpdateHostGroup(t *testing.T) {
 
 // TestUpdateHostGroupSwitch checks that only the asked field reaches LIO.
 func TestUpdateHostGroupSwitch(t *testing.T) {
-	s := newWriteSetup(t)
-	status, answer := s.send(t, http.MethodPatch, "host-groups/"+hostGroupID(testkit.Target), `{"enabled":false}`, nil)
+	s := newSetup(t)
+	status, answer := s.send(t, http.MethodPatch, "host-groups/"+ID(testkit.Target), `{"enabled":false}`, nil)
 	if status != http.StatusOK || !strings.Contains(answer, `"enabled":false`) {
 		t.Fatalf("got %d %s", status, answer)
 	}
@@ -140,15 +140,10 @@ func TestUpdateHostGroupSwitch(t *testing.T) {
 
 // TestUpdateWithNothingToChange checks that an unchanged or ignored field does not reach LIO.
 func TestUpdateWithNothingToChange(t *testing.T) {
-	s := newWriteSetup(t)
-	calls := map[string]string{
-		"host-groups/" + hostGroupID(testkit.Target): `{"name":"VM hosts","targetIqn":"` + testkit.Target + `","interfaces":[{"interfaceName":"enp0s2"}],"enabled":true}`,
-		"luns/" + testkit.Serial:                     `{"compressionLevel":"default","recordSize":"64K","name":"vm1","provisionType":"thin","dataSync":"standard"}`,
-	}
-	for path, body := range calls {
-		if status, answer := s.send(t, http.MethodPatch, path, body, nil); status != http.StatusOK {
-			t.Errorf("%s: got %d %s, want 200", path, status, answer)
-		}
+	s := newSetup(t)
+	body := `{"name":"VM hosts","targetIqn":"` + testkit.Target + `","interfaces":[{"interfaceName":"enp0s2"}],"enabled":true}`
+	if status, answer := s.send(t, http.MethodPatch, "host-groups/"+ID(testkit.Target), body, nil); status != http.StatusOK {
+		t.Errorf("got %d %s, want 200", status, answer)
 	}
 	if len(s.lio.Ops) != 0 {
 		t.Errorf("nothing had to change, sent %v", s.lio.Ops)
@@ -157,11 +152,11 @@ func TestUpdateWithNothingToChange(t *testing.T) {
 
 // TestUpdateHostGroupRefusals checks that a bad patch reaches LIO in no case.
 func TestUpdateHostGroupRefusals(t *testing.T) {
-	s := newWriteSetup(t)
+	s := newSetup(t)
 	if status, answer := s.send(t, http.MethodPost, "host-groups", groupBody, nil); status != http.StatusOK {
 		t.Fatalf("create: %d %s", status, answer)
 	}
-	group := "host-groups/" + hostGroupID(testkit.Target)
+	group := "host-groups/" + ID(testkit.Target)
 	cases := []struct {
 		name, path, body string
 		want             int
@@ -187,14 +182,13 @@ func TestUpdateHostGroupRefusals(t *testing.T) {
 
 // TestUpdateRefusedWhileInUse checks that no patch cuts off a connected host, and that additions still pass.
 func TestUpdateRefusedWhileInUse(t *testing.T) {
-	s := newWriteSetup(t)
+	s := newSetup(t)
 	s.lio.Connect()
-	group := "host-groups/" + hostGroupID(testkit.Target)
+	group := "host-groups/" + ID(testkit.Target)
 	cuts := map[string]string{
 		`{"hostInitiators":[]}`: group,
 		`{"lunIds":[]}`:         group,
 		`{"enabled":false}`:     group,
-		`{"hostGroupIds":[]}`:   "luns/" + testkit.Serial,
 	}
 	for body, path := range cuts {
 		status, answer := s.send(t, http.MethodPatch, path, body, nil)
@@ -213,11 +207,11 @@ func TestUpdateRefusedWhileInUse(t *testing.T) {
 
 // TestDeleteHostGroup checks removal of a target and the unknown identifier.
 func TestDeleteHostGroup(t *testing.T) {
-	s := newWriteSetup(t)
+	s := newSetup(t)
 	if status, _ := s.send(t, http.MethodDelete, "host-groups/unknown", "", nil); status != http.StatusNotFound {
 		t.Errorf("unknown host group: got %d, want 404", status)
 	}
-	status, answer := s.send(t, http.MethodDelete, "host-groups/"+hostGroupID(testkit.Target), "", nil)
+	status, answer := s.send(t, http.MethodDelete, "host-groups/"+ID(testkit.Target), "", nil)
 	if status != http.StatusOK || answer != "{}" {
 		t.Errorf("got %d %s, want 200 {}", status, answer)
 	}

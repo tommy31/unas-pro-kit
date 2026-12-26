@@ -11,6 +11,7 @@ import (
 	"syscall"
 	"testing"
 
+	"github.com/tommy31/unas-pro-kit/platform/server/internal/hostgroup"
 	"github.com/tommy31/unas-pro-kit/platform/server/internal/lio"
 	"github.com/tommy31/unas-pro-kit/platform/server/internal/testkit"
 )
@@ -21,7 +22,7 @@ func TestListLUNs(t *testing.T) {
 	status, body := do(t, srv, http.MethodGet, "/api/v2/iscsi/luns", "", testkit.User)
 	want := `{"luns":[{"id":"` + testkit.Serial + `","name":"vm1","storagePoolId":"` + testkit.Pool + `",` +
 		`"quota":0.001048576,"backstoreUsage":0,"provisionType":"thin","dataSync":"standard",` +
-		`"compressionLevel":"disabled","hostGroupIds":["` + hostGroupID(testkit.Target) + `"],"activeHostInitiators":[]}]}`
+		`"compressionLevel":"disabled","hostGroupIds":["` + hostgroup.ID(testkit.Target) + `"],"activeHostInitiators":[]}]}`
 	if status != http.StatusOK || body != want {
 		t.Errorf("got %d\n%s\nwant 200\n%s", status, body, want)
 	}
@@ -46,7 +47,7 @@ func TestToLUNReportsThickCachedAndInUse(t *testing.T) {
 // TestCreateLUN checks the image, the change sent to LIO, the answer and the line of the journal.
 func TestCreateLUN(t *testing.T) {
 	s := newWriteSetup(t)
-	body := strings.Replace(lunBody, `"hostGroupIds":[]`, `"hostGroupIds":["`+hostGroupID(testkit.Target)+`"]`, 1)
+	body := strings.Replace(lunBody, `"hostGroupIds":[]`, `"hostGroupIds":["`+hostgroup.ID(testkit.Target)+`"]`, 1)
 	status, answer := s.send(t, http.MethodPost, "luns", body, nil)
 	if status != http.StatusOK {
 		t.Fatalf("got %d %s, want 200", status, answer)
@@ -58,7 +59,7 @@ func TestCreateLUN(t *testing.T) {
 	if lun.ID != "serial-db1" || lun.Name != "db1" || lun.Quota != 1 || lun.ProvisionType != "thin" || lun.DataSync != "disabled" {
 		t.Errorf("unexpected answer %s", answer)
 	}
-	if !reflect.DeepEqual(lun.HostGroupIDs, []string{hostGroupID(testkit.Target)}) {
+	if !reflect.DeepEqual(lun.HostGroupIDs, []string{hostgroup.ID(testkit.Target)}) {
 		t.Errorf("LUN not mapped: %s", answer)
 	}
 	file := filepath.Join(s.lunDir, "db1.img")
@@ -154,7 +155,7 @@ func TestUpdateLUN(t *testing.T) {
 	if status, answer := s.send(t, http.MethodPost, "host-groups", groupBody, nil); status != http.StatusOK {
 		t.Fatalf("create: %d %s", status, answer)
 	}
-	lab := hostGroupID(groupTarget)
+	lab := hostgroup.ID(groupTarget)
 	status, answer := s.send(t, http.MethodPatch, "luns/"+testkit.Serial, `{"hostGroupIds":["`+lab+`","`+lab+`"]}`, nil)
 	if status != http.StatusOK || !strings.Contains(answer, `"hostGroupIds":["`+lab+`"]`) {
 		t.Fatalf("got %d %s", status, answer)
@@ -213,12 +214,12 @@ func TestDeleteLUN(t *testing.T) {
 // TestDeleteRefusedWhileInUse checks that nothing with an open session is removed.
 func TestDeleteRefusedWhileInUse(t *testing.T) {
 	s := newWriteSetup(t)
-	body := strings.Replace(lunBody, `"hostGroupIds":[]`, `"hostGroupIds":["`+hostGroupID(testkit.Target)+`"]`, 1)
+	body := strings.Replace(lunBody, `"hostGroupIds":[]`, `"hostGroupIds":["`+hostgroup.ID(testkit.Target)+`"]`, 1)
 	if status, answer := s.send(t, http.MethodPost, "luns", body, nil); status != http.StatusOK {
 		t.Fatalf("create: %d %s", status, answer)
 	}
 	testkit.Put(t, filepath.Join(s.lio.Root, "iscsi", testkit.Target, lio.PortalGroup, "acls", testkit.Host, "info"), "InitiatorName: "+testkit.Host)
-	for _, path := range []string{"luns/serial-db1", "host-groups/" + hostGroupID(testkit.Target)} {
+	for _, path := range []string{"luns/serial-db1", "host-groups/" + hostgroup.ID(testkit.Target)} {
 		status, answer := s.send(t, http.MethodDelete, path, "", nil)
 		if status != http.StatusConflict || !strings.Contains(answer, testkit.Host) {
 			t.Errorf("%s: got %d %s, want 409 naming the host", path, status, answer)
@@ -226,5 +227,27 @@ func TestDeleteRefusedWhileInUse(t *testing.T) {
 	}
 	if len(s.lio.Ops) != 1 || len(s.images(t)) != 1 {
 		t.Errorf("something in use was removed: %v %v", s.lio.Ops, s.images(t))
+	}
+}
+
+// TestUpdateLUNWithNothingToChange checks that unchanged or ignored fields do not reach LIO.
+func TestUpdateLUNWithNothingToChange(t *testing.T) {
+	s := newWriteSetup(t)
+	body := `{"compressionLevel":"default","recordSize":"64K","name":"vm1","provisionType":"thin","dataSync":"standard"}`
+	if status, answer := s.send(t, http.MethodPatch, "luns/"+testkit.Serial, body, nil); status != http.StatusOK {
+		t.Errorf("got %d %s, want 200", status, answer)
+	}
+	if len(s.lio.Ops) != 0 {
+		t.Errorf("nothing had to change, sent %v", s.lio.Ops)
+	}
+}
+
+// TestUpdateLUNRefusedWhileInUse checks that a LUN is not taken from a host group whose host is connected.
+func TestUpdateLUNRefusedWhileInUse(t *testing.T) {
+	s := newWriteSetup(t)
+	s.lio.Connect()
+	status, answer := s.send(t, http.MethodPatch, "luns/"+testkit.Serial, `{"hostGroupIds":[]}`, nil)
+	if status != http.StatusConflict || !strings.Contains(answer, testkit.Host) || len(s.lio.Ops) != 0 {
+		t.Errorf("got %d %s, sent %v, want 409 naming the host and no change", status, answer, s.lio.Ops)
 	}
 }
