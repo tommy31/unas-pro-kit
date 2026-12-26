@@ -1,11 +1,13 @@
-package iscsi
+// Package dashboard keeps the iSCSI figures of the dashboard of Drive: the
+// hosts connected, the throughput of the last week and the space of the
+// LUNs and of their snapshots.
+package dashboard
 
 import (
 	"context"
 	"errors"
 	"fmt"
 	"log/slog"
-	"net/http"
 	"os"
 	"path/filepath"
 	"slices"
@@ -13,19 +15,18 @@ import (
 	"time"
 
 	"github.com/tommy31/unas-pro-kit/platform/server/internal/lio"
+	"github.com/tommy31/unas-pro-kit/platform/server/internal/periodic"
 	"github.com/tommy31/unas-pro-kit/platform/server/internal/snapshot"
 	"github.com/tommy31/unas-pro-kit/platform/server/internal/storage"
 	"github.com/tommy31/unas-pro-kit/platform/server/internal/throughput"
-	"github.com/tommy31/unas-pro-kit/platform/server/internal/web"
 )
 
 const (
-	metricsRoute = web.APIPrefix + "ext/metrics"
-	// sampleEvery is the time between two readings of the throughput.
-	sampleEvery = 5 * time.Second
-	// spaceEvery is the time between two measures of the snapshot space,
+	// SampleEvery is the time between two readings of the throughput.
+	SampleEvery = 5 * time.Second
+	// SpaceEvery is the time between two measures of the snapshot space,
 	// which reads every extent of every image.
-	spaceEvery = 5 * time.Minute
+	SpaceEvery = 5 * time.Minute
 )
 
 // throughputJSON is the iSCSI throughput over one range, oldest point first.
@@ -74,11 +75,11 @@ type metricsJSON struct {
 	Space      spaceJSON      `json:"space"`
 }
 
-// metrics keeps what the dashboard cannot read at each request: the
+// Service keeps what the dashboard cannot read at each request: the
 // throughput of the last week, sampled from the session counters, and the
 // snapshot space. historyFile is where the throughput is kept across a
 // restart; without it the throughput is kept in memory only.
-type metrics struct {
+type Service struct {
 	lio         lio.Reader
 	extents     func(ctx context.Context, path string) ([]storage.Extent, error)
 	volume      func(dir string) (total, free uint64, err error)
@@ -103,12 +104,12 @@ func grown(before, after uint64) uint64 {
 	return after - before
 }
 
-// newMetrics returns the metrics of the LUNs that lio reads. The throughput
+// New returns the figures of the LUNs that lio reads. The throughput
 // kept in historyFile is loaded. A history that cannot be read is logged
 // and left aside, and the service starts with an empty one: a week of
 // throughput figures is not worth keeping the iSCSI API down.
-func newMetrics(lio lio.Reader, historyFile string) *metrics {
-	m := &metrics{lio: lio, extents: storage.FileExtents, volume: storage.VolumeSpace, now: time.Now, historyFile: historyFile, history: throughput.NewHistory()}
+func New(lio lio.Reader, historyFile string) *Service {
+	m := &Service{lio: lio, extents: storage.FileExtents, volume: storage.VolumeSpace, now: time.Now, historyFile: historyFile, history: throughput.NewHistory()}
 	if historyFile == "" {
 		return m
 	}
@@ -124,7 +125,7 @@ func newMetrics(lio lio.Reader, historyFile string) *metrics {
 // count reads the session counters and adds what they grew by to every
 // range of the throughput. The first reading only gives the counters the
 // next one is compared with. It tells whether the history is worth writing.
-func (m *metrics) count() (bool, error) {
+func (m *Service) count() (bool, error) {
 	found, err := m.lio.SessionCounters()
 	if err != nil {
 		return false, err
@@ -148,7 +149,7 @@ func (m *metrics) count() (bool, error) {
 }
 
 // save writes the throughput to the history file, when there is one.
-func (m *metrics) save() error {
+func (m *Service) save() error {
 	if m.historyFile == "" {
 		return nil
 	}
@@ -160,7 +161,7 @@ func (m *metrics) save() error {
 
 // sample adds one reading to the throughput, and writes the history each
 // time a ten-minute point is finished.
-func (m *metrics) sample() error {
+func (m *Service) sample() error {
 	due, err := m.count()
 	if err != nil || !due {
 		return err
@@ -170,7 +171,7 @@ func (m *metrics) sample() error {
 
 // snapshotSpace measures what the snapshots of each LUN take, by LUN serial.
 // Every image and every snapshot next to the LUNs is read once.
-func (m *metrics) snapshotSpace(ctx context.Context) (map[string]uint64, error) {
+func (m *Service) snapshotSpace(ctx context.Context) (map[string]uint64, error) {
 	stores, err := m.lio.Backstores()
 	if err != nil {
 		return nil, fmt.Errorf("read backstores: %w", err)
@@ -218,7 +219,7 @@ func (m *metrics) snapshotSpace(ctx context.Context) (map[string]uint64, error) 
 
 // measureSpace measures the snapshot space within snapshot.UsageTimeout and keeps
 // the result, or the reason of the failure next to the last result.
-func (m *metrics) measureSpace(ctx context.Context) error {
+func (m *Service) measureSpace(ctx context.Context) error {
 	ctx, cancel := context.WithTimeout(ctx, snapshot.UsageTimeout)
 	defer cancel()
 	space, err := m.snapshotSpace(ctx)
@@ -232,19 +233,19 @@ func (m *metrics) measureSpace(ctx context.Context) error {
 	return nil
 }
 
-// run samples the throughput and measures the snapshot space until ctx is
+// Run samples the throughput and measures the snapshot space until ctx is
 // cancelled, then writes the throughput history a last time. The two do not
 // wait for each other: a measure can take long.
-func (m *metrics) run(ctx context.Context, samples, measures time.Duration) {
+func (m *Service) Run(ctx context.Context, samples, measures time.Duration) {
 	var running sync.WaitGroup
 	running.Add(2)
 	go func() {
 		defer running.Done()
-		every(ctx, samples, "sample the iSCSI throughput", m.sample)
+		periodic.Every(ctx, samples, "sample the iSCSI throughput", m.sample)
 	}()
 	go func() {
 		defer running.Done()
-		every(ctx, measures, "measure the snapshots of the LUNs", func() error { return m.measureSpace(ctx) })
+		periodic.Every(ctx, measures, "measure the snapshots of the LUNs", func() error { return m.measureSpace(ctx) })
 	}()
 	running.Wait()
 	if err := m.save(); err != nil {
@@ -253,7 +254,7 @@ func (m *metrics) run(ctx context.Context, samples, measures time.Duration) {
 }
 
 // hosts counts the hosts of the host groups, each one once.
-func (m *metrics) hosts() (hostsJSON, error) {
+func (m *Service) hosts() (hostsJSON, error) {
 	targets, err := m.lio.Targets()
 	if err != nil {
 		return hostsJSON{}, err
@@ -272,7 +273,7 @@ func (m *metrics) hosts() (hostsJSON, error) {
 
 // space reads the size of the LUNs and of their volume, and joins the last
 // measure of their snapshots.
-func (m *metrics) space() (spaceJSON, error) {
+func (m *Service) space() (spaceJSON, error) {
 	stores, err := m.lio.Backstores()
 	if err != nil {
 		return spaceJSON{}, err
@@ -305,32 +306,4 @@ func (m *metrics) space() (spaceJSON, error) {
 		space.VolumeBytes, space.FreeBytes = &size, &free
 	}
 	return space, nil
-}
-
-// get answers GET /ext/metrics?range=1h|1d|1w. The range only chooses the
-// throughput; without it the answer gives the last hour.
-func (m *metrics) get(w http.ResponseWriter, req *http.Request) {
-	span, err := throughput.RangeNamed(req.URL.Query().Get("range"))
-	if err != nil {
-		web.RespondError(w, req, err)
-		return
-	}
-	hosts, err := m.hosts()
-	if err != nil {
-		web.InternalError(w, "read targets", err)
-		return
-	}
-	space, err := m.space()
-	if err != nil {
-		web.InternalError(w, "read the space of the LUNs", err)
-		return
-	}
-	m.mu.Lock()
-	points := m.history[span.Name].Recent(m.now())
-	m.mu.Unlock()
-	web.WriteJSON(w, http.StatusOK, metricsJSON{
-		Hosts:      hosts,
-		Throughput: throughputJSON{Range: span.Name, IntervalSeconds: int(span.Bucket / time.Second), Points: points},
-		Space:      space,
-	})
 }

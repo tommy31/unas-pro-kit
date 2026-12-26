@@ -1,4 +1,4 @@
-package iscsi
+package dashboard
 
 import (
 	"context"
@@ -6,7 +6,6 @@ import (
 	"errors"
 	"io/fs"
 	"net/http"
-	"net/http/httptest"
 	"os"
 	"path/filepath"
 	"reflect"
@@ -25,7 +24,7 @@ import (
 // the test moves.
 type metricsSetup struct {
 	root, dir string
-	m         *metrics
+	m         *Service
 	at        time.Time
 }
 
@@ -39,7 +38,7 @@ func newMetricsSetup(t *testing.T) *metricsSetup {
 		t.Fatal(err)
 	}
 	s.dir = filepath.Dir(image)
-	s.m = &metrics{
+	s.m = &Service{
 		lio:     lio.Reader{Root: s.root},
 		extents: func(context.Context, string) ([]storage.Extent, error) { return nil, nil },
 		volume:  func(string) (uint64, uint64, error) { return 1000, 400, nil },
@@ -77,10 +76,9 @@ func (s *metricsSetup) read(t *testing.T) (int, metricsJSON) {
 // returns the answer as it came.
 func (s *metricsSetup) readRange(t *testing.T, query string) (int, metricsJSON, string) {
 	t.Helper()
-	a := api{lio: s.m.lio, poolID: testkit.Pool, nics: oneNIC}
-	srv := httptest.NewServer(newServer("127.0.0.1:0", service{read: a, readRoles: []string{"owner"}, metrics: s.m}).Handler)
-	defer srv.Close()
-	status, body := do(t, srv, http.MethodGet, metricsRoute+query, "", testkit.User)
+	mux := http.NewServeMux()
+	Handler{Dashboard: s.m}.Routes(mux)
+	status, body := testkit.Call(t, mux, http.MethodGet, Route+query, "", nil)
 	var got metricsJSON
 	if status == http.StatusOK {
 		if err := json.Unmarshal([]byte(body), &got); err != nil {
@@ -96,19 +94,19 @@ func (s *metricsSetup) readRange(t *testing.T, query string) (int, metricsJSON, 
 func TestThroughputSamples(t *testing.T) {
 	s := newMetricsSetup(t)
 	s.session(t, testkit.Host, "", "")
-	s.step(t, sampleEvery)
+	s.step(t, SampleEvery)
 	if got := s.m.history["1h"].Recent(s.at); len(got) != 0 {
 		t.Fatalf("first reading: got %v, want no point", got)
 	}
 	s.session(t, testkit.Host, "1000", "500")
-	s.step(t, sampleEvery) // session just opened: nothing to compare with
+	s.step(t, SampleEvery) // session just opened: nothing to compare with
 	s.session(t, testkit.Host, "6000", "1500")
 	s.session(t, "iqn.2026-12.lan.example:other", "70000", "70000")
-	s.step(t, sampleEvery)                    // 1000 B/s read, 200 B/s written
+	s.step(t, SampleEvery)                    // 1000 B/s read, 200 B/s written
 	s.session(t, testkit.Host, "100", "2500") // reconnected: the read counter restarted
 	s.step(t, 10*time.Second)                 // 100 B/s written
 	s.session(t, testkit.Host, "", "")
-	s.step(t, sampleEvery)
+	s.step(t, SampleEvery)
 	// The mean of the readings of :10, :15 and :25, then the point in progress.
 	want := []throughput.Point{{At: "2026-12-24T12:00:00Z", ReadBytesPerSecond: 333, WriteBytesPerSecond: 100}, {At: "2026-12-24T12:00:30Z", ReadBytesPerSecond: 0, WriteBytesPerSecond: 0}}
 	if got := s.m.history["1h"].Recent(s.at); !reflect.DeepEqual(got, want) {
@@ -174,9 +172,9 @@ func TestThroughputHistoryKept(t *testing.T) {
 	dir := t.TempDir()
 	s.m.historyFile = filepath.Join(dir, "throughput.json")
 	s.session(t, testkit.Host, "0", "0")
-	s.step(t, sampleEvery)
+	s.step(t, SampleEvery)
 	s.session(t, testkit.Host, "5000", "2500")
-	s.step(t, sampleEvery)
+	s.step(t, SampleEvery)
 	if _, err := os.Stat(s.m.historyFile); !errors.Is(err, fs.ErrNotExist) {
 		t.Fatalf("before a ten-minute point is finished: got %v, want no file", err)
 	}
@@ -202,7 +200,7 @@ func TestThroughputHistoryKept(t *testing.T) {
 		}
 	}
 	// The real clock is later than the points: the service keeps them.
-	if m := newMetrics(s.m.lio, s.m.historyFile); len(m.history["1d"].Points) != 1 {
+	if m := New(s.m.lio, s.m.historyFile); len(m.history["1d"].Points) != 1 {
 		t.Errorf("a service that starts: got %v", m.history["1d"].Points)
 	}
 }
@@ -212,13 +210,13 @@ func TestThroughputHistoryKept(t *testing.T) {
 func TestThroughputHistoryRefused(t *testing.T) {
 	path := filepath.Join(t.TempDir(), "throughput.json")
 	testkit.Put(t, path, "{")
-	if m := newMetrics(lio.Reader{}, path); len(m.history) != len(throughput.Ranges) || len(m.history["1h"].Points) != 0 {
+	if m := New(lio.Reader{}, path); len(m.history) != len(throughput.Ranges) || len(m.history["1h"].Points) != 0 {
 		t.Errorf("a service that starts on a refused file: got %v", m.history)
 	}
-	if m := newMetrics(lio.Reader{}, filepath.Join(filepath.Dir(path), "none.json")); len(m.history["1h"].Points) != 0 {
+	if m := New(lio.Reader{}, filepath.Join(filepath.Dir(path), "none.json")); len(m.history["1h"].Points) != 0 {
 		t.Errorf("a service that starts without a file: got %v", m.history)
 	}
-	if m := newMetrics(lio.Reader{}, ""); m.save() != nil || len(m.history) != len(throughput.Ranges) {
+	if m := New(lio.Reader{}, ""); m.save() != nil || len(m.history) != len(throughput.Ranges) {
 		t.Error("a service without a history file: want an empty history and nothing written")
 	}
 }
@@ -229,8 +227,8 @@ func TestThroughputHistoryNotWritten(t *testing.T) {
 	s := newMetricsSetup(t)
 	dir := t.TempDir()
 	s.m.historyFile = filepath.Join(dir, "missing", "throughput.json")
-	s.step(t, sampleEvery)
-	s.step(t, sampleEvery)
+	s.step(t, SampleEvery)
+	s.step(t, SampleEvery)
 	s.at = s.at.Add(10 * time.Minute)
 	if err := s.m.sample(); err == nil || !strings.Contains(err.Error(), "write the throughput history") {
 		t.Errorf("no directory: got %v", err)
@@ -380,16 +378,9 @@ func TestMetricsSpaceFailures(t *testing.T) {
 	}
 }
 
-// TestMetricsWithoutLIO checks the answers when configfs cannot be read,
-// and that the route asks for a user.
+// TestMetricsWithoutLIO checks the answers when configfs cannot be read.
 func TestMetricsWithoutLIO(t *testing.T) {
 	s := newMetricsSetup(t)
-	a := api{lio: s.m.lio, poolID: testkit.Pool, nics: oneNIC}
-	srv := httptest.NewServer(newServer("127.0.0.1:0", service{read: a, readRoles: []string{"owner"}, metrics: s.m}).Handler)
-	defer srv.Close()
-	if status, _ := do(t, srv, http.MethodGet, metricsRoute, "", ""); status != http.StatusForbidden {
-		t.Errorf("no user: got %d, want 403", status)
-	}
 	// A file in place of the storage objects stops the space, then the measure.
 	core := filepath.Join(s.root, "core", "fileio_0", "vm1", "udev_path")
 	if err := os.Remove(core); err != nil {
@@ -420,7 +411,7 @@ func TestMetricsRunStops(t *testing.T) {
 	done := make(chan struct{})
 	go func() {
 		defer close(done)
-		s.m.run(ctx, time.Millisecond, time.Millisecond)
+		s.m.Run(ctx, time.Millisecond, time.Millisecond)
 	}()
 	deadline := time.Now().Add(10 * time.Second)
 	for measured := false; !measured; {
@@ -445,5 +436,5 @@ func TestMetricsRunStops(t *testing.T) {
 	s.m.historyFile = filepath.Join(t.TempDir(), "missing", "throughput.json")
 	stopped, stop := context.WithCancel(context.Background())
 	stop()
-	s.m.run(stopped, time.Hour, time.Hour)
+	s.m.Run(stopped, time.Hour, time.Hour)
 }

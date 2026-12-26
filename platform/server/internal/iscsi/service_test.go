@@ -2,7 +2,6 @@ package iscsi
 
 import (
 	"context"
-	"errors"
 	"io"
 	"net"
 	"net/http"
@@ -15,6 +14,7 @@ import (
 	"github.com/tommy31/unas-pro-kit/platform/server/internal/config"
 	"github.com/tommy31/unas-pro-kit/platform/server/internal/health"
 	"github.com/tommy31/unas-pro-kit/platform/server/internal/lio"
+	"github.com/tommy31/unas-pro-kit/platform/server/internal/periodic"
 	"github.com/tommy31/unas-pro-kit/platform/server/internal/storage"
 	"github.com/tommy31/unas-pro-kit/platform/server/internal/testkit"
 	"github.com/tommy31/unas-pro-kit/platform/server/internal/unifi"
@@ -94,30 +94,6 @@ func TestRunStopsOnCancel(t *testing.T) {
 		}
 	case <-time.After(10 * time.Second):
 		t.Fatal("run did not stop after cancel")
-	}
-}
-
-// TestAfterEachWaitsBeforeTheFirstRun checks that the work is not done at
-// once, that it then repeats, and that a failure that repeats is logged once.
-func TestAfterEachWaitsBeforeTheFirstRun(t *testing.T) {
-	logs := testkit.CaptureJournal(t)
-	stopped, cancelStopped := context.WithCancel(context.Background())
-	cancelStopped()
-	afterEach(stopped, time.Hour, "never", func() error { t.Error("work done after the stop"); return nil })
-
-	ctx, cancel := context.WithCancel(context.Background())
-	runs := 0
-	afterEach(ctx, time.Millisecond, "failing work", func() error {
-		if runs++; runs == 3 {
-			cancel()
-		}
-		return errors.New("still broken")
-	})
-	if runs != 3 {
-		t.Errorf("%d runs, want 3", runs)
-	}
-	if got := strings.Count(logs.String(), `level=ERROR msg="background work failed" work="failing work" err="still broken"`); got != 1 {
-		t.Errorf("the failure is logged %d times, want once: %s", got, logs.String())
 	}
 }
 
@@ -272,7 +248,7 @@ func TestScheduledSnapshotsAreTakenByTheLoop(t *testing.T) {
 	done := make(chan struct{})
 	go func() {
 		defer close(done)
-		afterEach(ctx, 5*time.Millisecond, "scheduled snapshots", s.wr.snapshots.TakeDue)
+		periodic.AfterEach(ctx, 5*time.Millisecond, "scheduled snapshots", s.wr.snapshots.TakeDue)
 	}()
 	deadline := time.Now().Add(5 * time.Second)
 	for {

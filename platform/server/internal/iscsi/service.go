@@ -20,10 +20,12 @@ import (
 	"github.com/tommy31/unas-pro-kit/platform/server/internal/backup"
 	"github.com/tommy31/unas-pro-kit/platform/server/internal/config"
 	"github.com/tommy31/unas-pro-kit/platform/server/internal/csi"
+	"github.com/tommy31/unas-pro-kit/platform/server/internal/dashboard"
 	"github.com/tommy31/unas-pro-kit/platform/server/internal/health"
 	"github.com/tommy31/unas-pro-kit/platform/server/internal/hostgroup"
 	"github.com/tommy31/unas-pro-kit/platform/server/internal/lio"
 	"github.com/tommy31/unas-pro-kit/platform/server/internal/lun"
+	"github.com/tommy31/unas-pro-kit/platform/server/internal/periodic"
 	"github.com/tommy31/unas-pro-kit/platform/server/internal/s3"
 	"github.com/tommy31/unas-pro-kit/platform/server/internal/snapshot"
 	"github.com/tommy31/unas-pro-kit/platform/server/internal/space"
@@ -43,7 +45,7 @@ type service struct {
 	// s3 is the setup of the S3 page.
 	s3 s3.Config
 	// metrics serves the dashboard figures when it is set.
-	metrics *metrics
+	metrics *dashboard.Service
 	// health tells what an update of UniFi OS or of Drive broke, when it is set.
 	health *health.Checker
 	// alarms sends the notifications to UniFi OS, and takes its callback, when it is set.
@@ -71,7 +73,7 @@ func newServer(addr string, s service) *http.Server {
 	}
 	snapshots.ReadRoutes(mux)
 	if s.metrics != nil {
-		mux.HandleFunc("GET "+metricsRoute, s.metrics.get)
+		dashboard.Handler{Dashboard: s.metrics}.Routes(mux)
 	}
 	if s.health != nil {
 		mux.HandleFunc("GET "+health.Route, s.health.Get)
@@ -142,7 +144,7 @@ func Run(ctx context.Context, s config.Config) error {
 // runs under work, which ends when the service stops.
 func newService(work context.Context, s config.Config) (service, error) {
 	read := api{lio: lio.Reader{Root: s.ConfigFS}, poolID: s.PoolID, nics: hostgroup.SystemNICs, extents: storage.FileExtents}
-	svc := service{read: read, readRoles: config.Roles(s.ReadRoles), s3: s3.Config{Settings: s.S3Settings, Dir: s.S3Dir}, metrics: newMetrics(read.lio, s.Throughput)}
+	svc := service{read: read, readRoles: config.Roles(s.ReadRoles), s3: s3.Config{Settings: s.S3Settings, Dir: s.S3Dir}, metrics: dashboard.New(read.lio, s.Throughput)}
 	if s.KitDir != "" {
 		svc.health = health.OfNAS(s.KitDir, s.ConfigFS, s.LunDir)
 		svc.health.NoteChanges()
@@ -194,7 +196,7 @@ func newServers(s config.Config, svc service) ([]*http.Server, error) {
 // dashboard, the health told once, the alarms declared, and the snapshots
 // and backups that are due. tasks ends when what must finish cleanly has.
 func (s service) start(ctx context.Context, tasks *sync.WaitGroup) {
-	tasks.Go(func() { s.metrics.run(ctx, sampleEvery, spaceEvery) })
+	tasks.Go(func() { s.metrics.Run(ctx, dashboard.SampleEvery, dashboard.SpaceEvery) })
 	wr := s.wr
 	if s.health != nil {
 		tell := func(string) {}
@@ -209,9 +211,9 @@ func (s service) start(ctx context.Context, tasks *sync.WaitGroup) {
 	if s.alarms != nil {
 		go s.alarms.Run(ctx)
 	}
-	tasks.Go(func() { afterEach(ctx, snapshot.ScheduleTick, "scheduled snapshots", wr.snapshots.TakeDue) })
+	tasks.Go(func() { periodic.AfterEach(ctx, snapshot.ScheduleTick, "scheduled snapshots", wr.snapshots.TakeDue) })
 	tasks.Go(func() {
-		afterEach(ctx, snapshot.ScheduleTick, "scheduled backups", wr.backups.StartDue)
+		periodic.AfterEach(ctx, snapshot.ScheduleTick, "scheduled backups", wr.backups.StartDue)
 		wr.backups.Wait()
 	})
 }
@@ -241,36 +243,4 @@ func serve(ctx context.Context, servers []*http.Server) error {
 		return failed
 	})
 	return group.Wait()
-}
-
-// afterEach runs work after each period until ctx is cancelled, and not at
-// once: what it does needs the rest of the service started. A failure that
-// repeats is logged once.
-func afterEach(ctx context.Context, period time.Duration, what string, work func() error) {
-	select {
-	case <-ctx.Done():
-	case <-time.After(period):
-		every(ctx, period, what, work)
-	}
-}
-
-// every runs work now, then at each period until ctx is cancelled. A
-// failure that repeats is logged once.
-func every(ctx context.Context, period time.Duration, what string, work func() error) {
-	ticker := time.NewTicker(period)
-	defer ticker.Stop()
-	logged := ""
-	for {
-		if err := work(); err == nil {
-			logged = ""
-		} else if ctx.Err() == nil && err.Error() != logged {
-			logged = err.Error()
-			slog.Error("background work failed", "work", what, "err", err)
-		}
-		select {
-		case <-ctx.Done():
-			return
-		case <-ticker.C:
-		}
-	}
 }
