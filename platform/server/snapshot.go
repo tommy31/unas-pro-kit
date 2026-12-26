@@ -15,6 +15,7 @@ import (
 	"strings"
 	"syscall"
 	"time"
+	"unas-kitd/internal/lio"
 	"unas-kitd/internal/web"
 )
 
@@ -84,13 +85,13 @@ type restoreRequest struct {
 }
 
 // snapshotsOf returns the directory that holds the snapshots of a LUN.
-func snapshotsOf(b backstore) string {
+func snapshotsOf(b lio.Backstore) string {
 	return filepath.Join(filepath.Dir(b.File), snapshotDir, b.Name)
 }
 
 // listSnapshots returns the snapshots of a LUN, oldest first. A LUN that was
 // never snapshotted has no directory and no snapshot.
-func listSnapshots(b backstore) ([]snapshotJSON, error) {
+func listSnapshots(b lio.Backstore) ([]snapshotJSON, error) {
 	entries, err := os.ReadDir(snapshotsOf(b))
 	if errors.Is(err, os.ErrNotExist) {
 		return []snapshotJSON{}, nil
@@ -118,7 +119,7 @@ func listSnapshots(b backstore) ([]snapshotJSON, error) {
 
 // getSnapshots answers GET /ext/luns/{id}/snapshots.
 func (a api) getSnapshots(w http.ResponseWriter, req *http.Request) {
-	stores, err := a.lio.backstores()
+	stores, err := a.lio.Backstores()
 	if err != nil {
 		web.InternalError(w, "read backstores", err)
 		return
@@ -169,17 +170,17 @@ func (wr *writer) snapshotRoutes(mux *http.ServeMux) {
 // lunInDir returns the LUN with the given identifier. Snapshots are only
 // taken of images kept in the LUN directory: elsewhere, the copy could land on
 // another volume, or outside what this service may write.
-func (wr *writer) lunInDir(id string) (backstore, error) {
-	stores, err := wr.read.lio.backstores()
+func (wr *writer) lunInDir(id string) (lio.Backstore, error) {
+	stores, err := wr.read.lio.Backstores()
 	if err != nil {
-		return backstore{}, err
+		return lio.Backstore{}, err
 	}
 	b := findSerial(stores, id)
 	if b == nil {
-		return backstore{}, web.NotFound("LUN")
+		return lio.Backstore{}, web.NotFound("LUN")
 	}
 	if filepath.Dir(b.File) != filepath.Clean(wr.lunDir) {
-		return backstore{}, web.Conflict("the image of %q is outside %s: it cannot be snapshotted", b.Name, wr.lunDir)
+		return lio.Backstore{}, web.Conflict("the image of %q is outside %s: it cannot be snapshotted", b.Name, wr.lunDir)
 	}
 	return *b, nil
 }
@@ -218,7 +219,7 @@ func (wr *writer) createSnapshot(_ context.Context, id string, _ json.RawMessage
 // snapshot copies the image of a LUN as it is now, by hand or for a schedule.
 // The copy is what a host would find after a power cut at that instant: file
 // systems recover from it, an application that keeps data in memory may not.
-func (wr *writer) snapshot(b backstore, scheduled bool) (snapshotJSON, error) {
+func (wr *writer) snapshot(b lio.Backstore, scheduled bool) (snapshotJSON, error) {
 	if scheduled {
 		return wr.snapshotAs(b, scheduledSuffix)
 	}
@@ -227,7 +228,7 @@ func (wr *writer) snapshot(b backstore, scheduled bool) (snapshotJSON, error) {
 
 // snapshotAs takes a snapshot whose identifier ends with suffix, which tells
 // what took it.
-func (wr *writer) snapshotAs(b backstore, suffix string) (snapshotJSON, error) {
+func (wr *writer) snapshotAs(b lio.Backstore, suffix string) (snapshotJSON, error) {
 	if err := wr.checkRoom(b.Name, b.UsedBytes); err != nil {
 		return snapshotJSON{}, err
 	}
@@ -252,7 +253,7 @@ func (wr *writer) snapshotAs(b backstore, suffix string) (snapshotJSON, error) {
 // heldByKubernetes returns the names of the snapshots of a LUN that a
 // cluster took. Only that cluster deletes them: it would otherwise go on
 // offering a snapshot that is gone.
-func heldByKubernetes(b backstore) ([]string, error) {
+func heldByKubernetes(b lio.Backstore) ([]string, error) {
 	all, err := listSnapshots(b)
 	if err != nil {
 		return nil, err
@@ -267,7 +268,7 @@ func heldByKubernetes(b backstore) ([]string, error) {
 }
 
 // checkNotHeld refuses to delete a LUN whose snapshots a cluster still holds.
-func checkNotHeld(b backstore) error {
+func checkNotHeld(b lio.Backstore) error {
 	held, err := heldByKubernetes(b)
 	if err != nil {
 		return err
@@ -279,7 +280,7 @@ func checkNotHeld(b backstore) error {
 }
 
 // snapshotFile returns the image of one snapshot of a LUN, which must exist.
-func snapshotFile(b backstore, snap string) (snapshotImage, error) {
+func snapshotFile(b lio.Backstore, snap string) (snapshotImage, error) {
 	if !snapshotIDPattern.MatchString(snap) {
 		return snapshotImage{}, web.BadRequest("snapshot identifier must look like 20261224T143501Z")
 	}
@@ -337,7 +338,7 @@ func (wr *writer) deleteSnapshots(_ context.Context, id string, _ json.RawMessag
 
 // removeSnapshots deletes every snapshot of a LUN but those a cluster took,
 // then their directory, and returns how many it deleted.
-func removeSnapshots(b backstore) (int, error) {
+func removeSnapshots(b lio.Backstore) (int, error) {
 	all, err := listSnapshots(b)
 	if err != nil {
 		return 0, err
@@ -395,7 +396,7 @@ func (wr *writer) restoreSnapshot(snap string) change {
 			return nil, err
 		}
 		params := map[string]any{"name": in.Name, "file": file, "size": source.SizeBytes, "write_back": b.WriteCache, "targets": iqns}
-		if err := wr.lio.apply(ctx, "create_lun", params); err != nil {
+		if err := wr.lio.Apply(ctx, "create_lun", params); err != nil {
 			wr.discardImage(file)
 			return nil, err
 		}
@@ -456,7 +457,7 @@ func (wr *writer) revertSnapshot(snap string) change {
 // keepBeforeRevert takes the snapshot that lets a revert be undone. Under the
 // blocking threshold of the reserve it takes none: a revert is how a volume
 // that is filling up gets its space back, so it is not refused.
-func (wr *writer) keepBeforeRevert(b backstore, source snapshotImage) (*snapshotJSON, error) {
+func (wr *writer) keepBeforeRevert(b lio.Backstore, source snapshotImage) (*snapshotJSON, error) {
 	space, err := wr.space(wr.lunDir)
 	if err != nil {
 		return nil, err
@@ -479,7 +480,7 @@ func (wr *writer) keepBeforeRevert(b backstore, source snapshotImage) (*snapshot
 // LUN. LIO tells the sessions of a target, not the LUNs they use: a host
 // connected for another LUN of the target is refused too.
 func (wr *writer) checkNoHost(name string) error {
-	targets, err := wr.read.lio.targets()
+	targets, err := wr.read.lio.Targets()
 	if err != nil {
 		return err
 	}
@@ -503,7 +504,7 @@ const (
 // leaves, for every LUN, the data it held just before. A LUN whose snapshot
 // fails does not stop the others.
 func (wr *writer) snapshotBeforeStop(_ context.Context, _ string, _ json.RawMessage) (any, error) {
-	stores, err := wr.read.lio.backstores()
+	stores, err := wr.read.lio.Backstores()
 	if err != nil {
 		return nil, err
 	}
@@ -524,7 +525,7 @@ func (wr *writer) snapshotBeforeStop(_ context.Context, _ string, _ json.RawMess
 
 // keepBeforeStop takes the snapshot of one LUN at a stop of the NAS, then
 // deletes those of earlier stops beyond the ones to keep.
-func (wr *writer) keepBeforeStop(b backstore) error {
+func (wr *writer) keepBeforeStop(b lio.Backstore) error {
 	if _, err := wr.snapshotAs(b, beforeStopSuffix); err != nil {
 		return err
 	}

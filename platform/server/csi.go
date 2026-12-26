@@ -13,6 +13,7 @@ import (
 	"regexp"
 	"strings"
 	"time"
+	"unas-kitd/internal/lio"
 	"unas-kitd/internal/web"
 )
 
@@ -23,7 +24,7 @@ const (
 	// volumeLUN is the number of the only LUN of a volume target.
 	volumeLUN = 0
 	// csiWriteTimeout covers the two helper runs of a volume creation.
-	csiWriteTimeout = 2*helperTimeout + 30*time.Second
+	csiWriteTimeout = 2*lio.HelperTimeout + 30*time.Second
 )
 
 var (
@@ -143,7 +144,7 @@ func (c csiAPI) handle(do volumeChange) http.HandlerFunc {
 func (c csiAPI) targetIQN(name string) string { return c.base + ":" + name }
 
 // findStore returns the storage object with the given name, if LIO holds it.
-func findStore(stores []backstore, name string) *backstore {
+func findStore(stores []lio.Backstore, name string) *lio.Backstore {
 	for i := range stores {
 		if stores[i].Name == name {
 			return &stores[i]
@@ -154,7 +155,7 @@ func findStore(stores []backstore, name string) *backstore {
 
 // findSerial returns the storage object with the given identifier, the one
 // the Drive API names a LUN by, if LIO holds it.
-func findSerial(stores []backstore, id string) *backstore {
+func findSerial(stores []lio.Backstore, id string) *lio.Backstore {
 	for i := range stores {
 		if stores[i].Serial == id {
 			return &stores[i]
@@ -164,7 +165,7 @@ func findSerial(stores []backstore, id string) *backstore {
 }
 
 // findTarget returns the target with the given IQN, if LIO holds it.
-func findTarget(targets []target, iqn string) *target {
+func findTarget(targets []lio.Target, iqn string) *lio.Target {
 	for i := range targets {
 		if targets[i].IQN == iqn {
 			return &targets[i]
@@ -256,7 +257,7 @@ func (c csiAPI) putVolume(ctx context.Context, req *http.Request, body json.RawM
 			"iqn": c.targetIQN(name), "alias": name, "enabled": true,
 			"backstores": []string{name}, "initiators": []map[string]string{},
 		}
-		if err := c.wr.lio.apply(ctx, "create_target", params); err != nil {
+		if err := c.wr.lio.Apply(ctx, "create_target", params); err != nil {
 			return nil, err
 		}
 	}
@@ -281,7 +282,7 @@ func (c csiAPI) createStore(ctx context.Context, name string, in volumeRequest) 
 		return err
 	}
 	params := map[string]any{"name": name, "file": file, "size": in.SizeBytes, "write_back": in.WriteCache, "targets": []string{}}
-	if err := c.wr.lio.apply(ctx, "create_lun", params); err != nil {
+	if err := c.wr.lio.Apply(ctx, "create_lun", params); err != nil {
 		c.wr.discardImage(file)
 		return err
 	}
@@ -325,7 +326,7 @@ func (c csiAPI) deleteVolume(ctx context.Context, req *http.Request, _ json.RawM
 		if hosts := activeHosts(*t); len(hosts) > 0 {
 			return nil, web.Conflict("volume %q is in use by %s: disconnect it first", name, strings.Join(hosts, ", "))
 		}
-		if err := c.wr.lio.apply(ctx, "delete_target", map[string]any{"iqn": t.IQN}); err != nil {
+		if err := c.wr.lio.Apply(ctx, "delete_target", map[string]any{"iqn": t.IQN}); err != nil {
 			return nil, err
 		}
 	}
@@ -362,7 +363,7 @@ func (c csiAPI) changeInitiator(allow bool) volumeChange {
 		if allow {
 			hosts = append(hosts, map[string]string{"iqn": iqn, "tag": "linux"})
 		}
-		if err := c.wr.lio.apply(ctx, "update_target", map[string]any{"iqn": t.IQN, "initiators": hosts}); err != nil {
+		if err := c.wr.lio.Apply(ctx, "update_target", map[string]any{"iqn": t.IQN, "initiators": hosts}); err != nil {
 			return nil, err
 		}
 		return c.volume(name)
@@ -371,7 +372,7 @@ func (c csiAPI) changeInitiator(allow bool) volumeChange {
 
 // hostsWithout returns the hosts of a target for the helper, leaving one out,
 // and tells whether that one was among them.
-func hostsWithout(initiators []initiator, iqn string) ([]map[string]string, bool) {
+func hostsWithout(initiators []lio.Initiator, iqn string) ([]map[string]string, bool) {
 	hosts, found := []map[string]string{}, false
 	for _, i := range initiators {
 		if i.IQN == iqn {

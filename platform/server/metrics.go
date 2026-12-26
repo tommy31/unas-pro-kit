@@ -10,9 +10,9 @@ import (
 	"path/filepath"
 	"slices"
 	"sort"
-	"strconv"
 	"sync"
 	"time"
+	"unas-kitd/internal/lio"
 	"unas-kitd/internal/web"
 )
 
@@ -24,13 +24,6 @@ const (
 	// which reads every extent of every image.
 	spaceEvery = 5 * time.Minute
 )
-
-// sessionStats is where LIO keeps the counters of the session of a host.
-const sessionStats = "fabric_statistics/iscsi_sess_stats"
-
-// counters are the bytes one iSCSI session has carried since it opened:
-// read by the host, and written by it.
-type counters struct{ read, write uint64 }
 
 // throughputPointJSON is the mean iSCSI throughput of all the hosts over the
 // time one point of its range covers, which starts at At.
@@ -91,70 +84,19 @@ type metricsJSON struct {
 // snapshot space. historyFile is where the throughput is kept across a
 // restart; without it the throughput is kept in memory only.
 type metrics struct {
-	lio         lioReader
+	lio         lio.Reader
 	extents     func(ctx context.Context, path string) ([]extent, error)
 	volume      func(dir string) (total, free uint64, err error)
 	now         func() time.Time
 	historyFile string
 
 	mu         sync.Mutex
-	last       map[string]counters
+	last       map[string]lio.Counters
 	lastAt     time.Time
 	history    history
 	snapshots  map[string]uint64 // by LUN serial
 	measuredAt time.Time
 	spaceError string
-}
-
-// sessionCounters returns the counters of every open session, by the
-// directory of its host on its target. A host without a session has empty
-// counters and is left out.
-func (l lioReader) sessionCounters() (map[string]counters, error) {
-	sent, err := filepath.Glob(filepath.Join(l.root, "iscsi", "*", portalGroup, "acls", "*", sessionStats, "txdata_octs"))
-	if err != nil {
-		return nil, fmt.Errorf("list the session counters: %w", err)
-	}
-	found := map[string]counters{}
-	for _, path := range sent {
-		host := filepath.Dir(path)
-		// The target sends what the host reads, and receives what it writes.
-		read, open, err := readCounter(path)
-		if err != nil {
-			return nil, err
-		}
-		if !open {
-			continue
-		}
-		write, open, err := readCounter(filepath.Join(host, "rxdata_octs"))
-		if err != nil {
-			return nil, err
-		}
-		if !open {
-			continue // the session closed between the two reads
-		}
-		found[host] = counters{read: read, write: write}
-	}
-	return found, nil
-}
-
-// readCounter reads one session counter. It tells whether the session is
-// open: LIO gives an empty counter for a host without a session.
-func readCounter(path string) (value uint64, open bool, err error) {
-	text, err := readTrimmed(path)
-	if errors.Is(err, os.ErrNotExist) {
-		return 0, false, nil // the host was removed since it was listed
-	}
-	if err != nil {
-		return 0, false, fmt.Errorf("read the session counter: %w", err)
-	}
-	if text == "" {
-		return 0, false, nil
-	}
-	value, err = strconv.ParseUint(text, 10, 64)
-	if err != nil {
-		return 0, false, fmt.Errorf("session counter %s holds %q, not a number of bytes", path, text)
-	}
-	return value, true, nil
 }
 
 // grown returns how much a counter grew. A counter that went down belongs
@@ -170,7 +112,7 @@ func grown(before, after uint64) uint64 {
 // kept in historyFile is loaded. A history that cannot be read is logged
 // and left aside, and the service starts with an empty one: a week of
 // throughput figures is not worth keeping the iSCSI API down.
-func newMetrics(lio lioReader, historyFile string) *metrics {
+func newMetrics(lio lio.Reader, historyFile string) *metrics {
 	m := &metrics{lio: lio, extents: fileExtents, volume: volumeSpace, now: time.Now, historyFile: historyFile, history: newHistory()}
 	if historyFile == "" {
 		return m
@@ -188,7 +130,7 @@ func newMetrics(lio lioReader, historyFile string) *metrics {
 // range of the throughput. The first reading only gives the counters the
 // next one is compared with. It tells whether the history is worth writing.
 func (m *metrics) count() (bool, error) {
-	found, err := m.lio.sessionCounters()
+	found, err := m.lio.SessionCounters()
 	if err != nil {
 		return false, err
 	}
@@ -200,8 +142,8 @@ func (m *metrics) count() (bool, error) {
 		var read, write uint64
 		for host, after := range found {
 			if before, known := m.last[host]; known {
-				read += grown(before.read, after.read)
-				write += grown(before.write, after.write)
+				read += grown(before.Read, after.Read)
+				write += grown(before.Write, after.Write)
 			}
 		}
 		due = m.history.add(at, float64(read)/elapsed, float64(write)/elapsed)
@@ -253,7 +195,7 @@ func measureGroups(held []holding, groups int) []uint64 {
 // snapshotSpace measures what the snapshots of each LUN take, by LUN serial.
 // Every image and every snapshot next to the LUNs is read once.
 func (m *metrics) snapshotSpace(ctx context.Context) (map[string]uint64, error) {
-	stores, err := m.lio.backstores()
+	stores, err := m.lio.Backstores()
 	if err != nil {
 		return nil, fmt.Errorf("read backstores: %w", err)
 	}
@@ -336,7 +278,7 @@ func (m *metrics) run(ctx context.Context, samples, measures time.Duration) {
 
 // hosts counts the hosts of the host groups, each one once.
 func (m *metrics) hosts() (hostsJSON, error) {
-	targets, err := m.lio.targets()
+	targets, err := m.lio.Targets()
 	if err != nil {
 		return hostsJSON{}, err
 	}
@@ -355,7 +297,7 @@ func (m *metrics) hosts() (hostsJSON, error) {
 // space reads the size of the LUNs and of their volume, and joins the last
 // measure of their snapshots.
 func (m *metrics) space() (spaceJSON, error) {
-	stores, err := m.lio.backstores()
+	stores, err := m.lio.Backstores()
 	if err != nil {
 		return spaceJSON{}, err
 	}

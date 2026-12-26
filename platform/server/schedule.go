@@ -10,6 +10,7 @@ import (
 	"os"
 	"path/filepath"
 	"time"
+	"unas-kitd/internal/lio"
 	"unas-kitd/internal/web"
 )
 
@@ -227,7 +228,7 @@ func (wr *writer) currentPlans() (map[string]plan, error) {
 	if err != nil {
 		return nil, err
 	}
-	stores, err := wr.read.lio.backstores()
+	stores, err := wr.read.lio.Backstores()
 	if err != nil {
 		return nil, err
 	}
@@ -251,7 +252,7 @@ func (wr *writer) takeDue() error {
 	if err != nil || len(plans) == 0 {
 		return err
 	}
-	stores, err := wr.read.lio.backstores()
+	stores, err := wr.read.lio.Backstores()
 	if err != nil {
 		return err
 	}
@@ -281,7 +282,7 @@ func (wr *writer) takeDue() error {
 // followPlan takes the snapshot an instant of the schedule asks for, unless
 // one was taken since, then deletes the scheduled snapshots beyond those to
 // keep. A snapshot taken by hand is never deleted.
-func (wr *writer) followPlan(b backstore, p plan, slot time.Time) error {
+func (wr *writer) followPlan(b lio.Backstore, p plan, slot time.Time) error {
 	all, err := listSnapshots(b)
 	if err != nil {
 		return err

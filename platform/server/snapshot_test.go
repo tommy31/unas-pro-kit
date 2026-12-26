@@ -10,6 +10,7 @@ import (
 	"strings"
 	"testing"
 	"time"
+	"unas-kitd/internal/lio"
 	"unas-kitd/internal/web"
 )
 
@@ -217,7 +218,7 @@ func TestRestoreLeavesNoImageOnFailure(t *testing.T) {
 // applies no change, and that it shows snapshot images only.
 func TestSnapshotsAreListedWithoutWrites(t *testing.T) {
 	root := fakeLIO(t)
-	image, err := readTrimmed(filepath.Join(root, "core", "fileio_0", "vm1", "udev_path"))
+	image, err := lio.ReadTrimmed(filepath.Join(root, "core", "fileio_0", "vm1", "udev_path"))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -312,7 +313,7 @@ func TestRevertPutsTheLUNBack(t *testing.T) {
 func TestRevertRefusals(t *testing.T) {
 	revert := snapshotsPath + "/" + testSnapshot + "/revert"
 	session := func(t *testing.T, s writeSetup) {
-		put(t, filepath.Join(s.lio.root, "iscsi", testTarget, portalGroup, "acls", testHost, "info"), "InitiatorName: "+testHost)
+		put(t, filepath.Join(s.lio.root, "iscsi", testTarget, lio.PortalGroup, "acls", testHost, "info"), "InitiatorName: "+testHost)
 	}
 	cases := []struct {
 		name, path string

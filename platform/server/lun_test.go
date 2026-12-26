@@ -10,6 +10,7 @@ import (
 	"strings"
 	"syscall"
 	"testing"
+	"unas-kitd/internal/lio"
 )
 
 // TestListLUNs checks the document the Drive UI receives for the LUN table.
@@ -26,10 +27,10 @@ func TestListLUNs(t *testing.T) {
 
 // TestToLUNReportsThickCachedAndInUse checks the derived fields of a LUN.
 func TestToLUNReportsThickCachedAndInUse(t *testing.T) {
-	b := backstore{Name: "vm1", Serial: testSerial, SizeBytes: 10, UsedBytes: 10, WriteCache: true}
-	targets := []target{
-		{IQN: testTarget, Backstores: []string{"vm1"}, Initiators: []initiator{{IQN: testHost, Active: true}}},
-		{IQN: "iqn.other:x", Backstores: []string{"vm2"}, Initiators: []initiator{{IQN: "iqn.other:host", Active: true}}},
+	b := lio.Backstore{Name: "vm1", Serial: testSerial, SizeBytes: 10, UsedBytes: 10, WriteCache: true}
+	targets := []lio.Target{
+		{IQN: testTarget, Backstores: []string{"vm1"}, Initiators: []lio.Initiator{{IQN: testHost, Active: true}}},
+		{IQN: "iqn.other:x", Backstores: []string{"vm2"}, Initiators: []lio.Initiator{{IQN: "iqn.other:host", Active: true}}},
 	}
 	lun := toLUN(b, targets, testPool)
 	if lun.ProvisionType != "thick" || lun.DataSync != "disabled" {
@@ -214,7 +215,7 @@ func TestDeleteRefusedWhileInUse(t *testing.T) {
 	if status, answer := s.send(t, http.MethodPost, "luns", body, nil); status != http.StatusOK {
 		t.Fatalf("create: %d %s", status, answer)
 	}
-	put(t, filepath.Join(s.lio.root, "iscsi", testTarget, portalGroup, "acls", testHost, "info"), "InitiatorName: "+testHost)
+	put(t, filepath.Join(s.lio.root, "iscsi", testTarget, lio.PortalGroup, "acls", testHost, "info"), "InitiatorName: "+testHost)
 	for _, path := range []string{"luns/serial-db1", "host-groups/" + hostGroupID(testTarget)} {
 		status, answer := s.send(t, http.MethodDelete, path, "", nil)
 		if status != http.StatusConflict || !strings.Contains(answer, testHost) {

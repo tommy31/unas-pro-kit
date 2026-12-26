@@ -10,19 +10,20 @@ import (
 	"slices"
 	"sync"
 	"time"
+	"unas-kitd/internal/lio"
 	"unas-kitd/internal/web"
 )
 
 // lioState is what LIO holds when a change is checked.
 type lioState struct {
-	stores  []backstore
-	targets []target
+	stores  []lio.Backstore
+	targets []lio.Target
 }
 
 // writer applies the changes asked by the Drive UI, one at a time.
 type writer struct {
 	read      api
-	lio       changer
+	lio       lio.Changer
 	now       func() time.Time
 	lunDir    string
 	roles     []string
@@ -101,10 +102,10 @@ func (wr *writer) authorize(req *http.Request) error {
 
 // state reads the storage objects and targets of LIO.
 func (wr *writer) state() (lioState, error) {
-	stores, err := wr.read.lio.backstores()
+	stores, err := wr.read.lio.Backstores()
 	if err != nil {
 		return lioState{}, err
 	}
-	targets, err := wr.read.lio.targets()
+	targets, err := wr.read.lio.Targets()
 	return lioState{stores: stores, targets: targets}, err
 }

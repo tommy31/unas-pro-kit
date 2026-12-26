@@ -14,6 +14,7 @@ import (
 	"sync/atomic"
 	"syscall"
 	"time"
+	"unas-kitd/internal/lio"
 	"unas-kitd/internal/web"
 )
 
@@ -27,7 +28,7 @@ const (
 // backupPlace is where one run of a task writes: the image of the LUN as it
 // is frozen for the run, and the folder of the shared drive that receives it.
 type backupPlace struct {
-	lun    backstore
+	lun    lio.Backstore
 	frozen string
 	dir    string
 	stamp  time.Time
@@ -77,7 +78,7 @@ func (b *backups) start(t backupTask, slot time.Time) error {
 
 // checkRoomIn refuses a copy the shared drive could not hold, or that would
 // be written under its reserve.
-func (b *backups) checkRoomIn(data string, lun backstore) error {
+func (b *backups) checkRoomIn(data string, lun lio.Backstore) error {
 	if err := b.wr.checkReserve(data); err != nil {
 		return err
 	}

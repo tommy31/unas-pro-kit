@@ -16,6 +16,7 @@ import (
 	"sync"
 	"testing"
 	"time"
+	"unas-kitd/internal/lio"
 	"unas-kitd/internal/web"
 )
 
@@ -89,18 +90,18 @@ func fakeLIO(t *testing.T) string {
 	store := filepath.Join(root, "core", "fileio_0", "vm1")
 	put(t, filepath.Join(root, "core", "fileio_0", "hba_info"), "HBA Index: 1")
 	put(t, filepath.Join(store, "udev_path"), image)
-	put(t, filepath.Join(store, "wwn", "vpd_unit_serial"), serialPrefix+testSerial)
+	put(t, filepath.Join(store, "wwn", "vpd_unit_serial"), lio.SerialPrefix+testSerial)
 	put(t, filepath.Join(store, "attrib", "emulate_write_cache"), "0")
 
-	tpg := filepath.Join(root, "iscsi", testTarget, portalGroup)
+	tpg := filepath.Join(root, "iscsi", testTarget, lio.PortalGroup)
 	put(t, filepath.Join(root, "iscsi", "discovery_auth", "enforce_discovery_auth"), "0")
 	put(t, filepath.Join(tpg, "enable"), "1")
 	put(t, filepath.Join(tpg, "param", "TargetAlias"), "VM hosts")
 	put(t, filepath.Join(tpg, "attrib", "authentication"), "0")
-	put(t, filepath.Join(tpg, "auth", "userid"), unsetAuth)
+	put(t, filepath.Join(tpg, "auth", "userid"), lio.UnsetAuth)
 	put(t, filepath.Join(tpg, "lun", "lun_0", "alua_tg_pt_gp"), "")
 	put(t, filepath.Join(tpg, "acls", testHost, "tag"), "linux")
-	put(t, filepath.Join(tpg, "acls", testHost, "info"), noSessionPrefix+" for Initiator Endpoint: "+testHost)
+	put(t, filepath.Join(tpg, "acls", testHost, "info"), lio.NoSessionPrefix+" for Initiator Endpoint: "+testHost)
 	if err := os.MkdirAll(filepath.Join(tpg, "np", "0.0.0.0:3260"), 0o755); err != nil {
 		t.Fatal(err)
 	}
@@ -115,7 +116,7 @@ func fakeLIO(t *testing.T) string {
 func testServer(t *testing.T, root string, nics func() (map[string][]net.IP, error)) (*httptest.Server, *journal) {
 	t.Helper()
 	out := captureJournal(t)
-	a := api{readRoles: []string{"owner"}, lio: lioReader{root: root}, poolID: testPool, nics: nics, extents: fileExtents}
+	a := api{readRoles: []string{"owner"}, lio: lio.Reader{Root: root}, poolID: testPool, nics: nics, extents: fileExtents}
 	srv := httptest.NewServer(newServer("127.0.0.1:0", a, nil).Handler)
 	t.Cleanup(srv.Close)
 	return srv, out
@@ -227,7 +228,7 @@ func TestDecodeBodyAndFindSerial(t *testing.T) {
 	if _, err := web.DecodeBody[lunPatch](json.RawMessage(`{"name":`)); !errors.As(err, &refused) || refused.Status != http.StatusBadRequest {
 		t.Errorf("broken JSON: got %v, want a 400", err)
 	}
-	stores := []backstore{{Name: "a", Serial: "1"}, {Name: "b", Serial: "2"}}
+	stores := []lio.Backstore{{Name: "a", Serial: "1"}, {Name: "b", Serial: "2"}}
 	if b := findSerial(stores, "2"); b == nil || b.Name != "b" {
 		t.Errorf("findSerial: %+v, want b", b)
 	}

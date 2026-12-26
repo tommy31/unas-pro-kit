@@ -12,6 +12,7 @@ import (
 	"sort"
 	"syscall"
 	"time"
+	"unas-kitd/internal/lio"
 	"unas-kitd/internal/web"
 	"unsafe"
 )
@@ -207,7 +208,7 @@ func imageFiles(dir string) ([]string, error) {
 // snapshotUsage measures the space the snapshots of one LUN take. Only the
 // files under the directory of its image are looked at: nothing else on the
 // volume is expected to share data with a LUN.
-func (a api) snapshotUsage(ctx context.Context, b backstore) (usageJSON, error) {
+func (a api) snapshotUsage(ctx context.Context, b lio.Backstore) (usageJSON, error) {
 	list, err := listSnapshots(b)
 	if err != nil {
 		return usageJSON{}, err
@@ -257,7 +258,7 @@ func (a api) snapshotUsage(ctx context.Context, b backstore) (usageJSON, error) 
 
 // getSnapshotUsage answers GET /ext/luns/{id}/snapshot-usage.
 func (a api) getSnapshotUsage(w http.ResponseWriter, req *http.Request) {
-	stores, err := a.lio.backstores()
+	stores, err := a.lio.Backstores()
 	if err != nil {
 		web.InternalError(w, "read backstores", err)
 		return

@@ -12,6 +12,7 @@ import (
 	"regexp"
 	"slices"
 	"strings"
+	"unas-kitd/internal/lio"
 	"unas-kitd/internal/web"
 )
 
@@ -34,12 +35,12 @@ type lunJSON struct {
 
 // listLUNs answers GET /api/v2/iscsi/luns.
 func (a api) listLUNs(w http.ResponseWriter, _ *http.Request) {
-	stores, err := a.lio.backstores()
+	stores, err := a.lio.Backstores()
 	if err != nil {
 		web.InternalError(w, "read backstores", err)
 		return
 	}
-	targets, err := a.lio.targets()
+	targets, err := a.lio.Targets()
 	if err != nil {
 		web.InternalError(w, "read targets", err)
 		return
@@ -52,7 +53,7 @@ func (a api) listLUNs(w http.ResponseWriter, _ *http.Request) {
 }
 
 // toLUN describes one storage object, with the host groups that export it.
-func toLUN(b backstore, targets []target, poolID string) lunJSON {
+func toLUN(b lio.Backstore, targets []lio.Target, poolID string) lunJSON {
 	lun := lunJSON{
 		ID: b.Serial, Name: b.Name, StoragePoolID: poolID,
 		Quota: float64(b.SizeBytes) / bytesPerGB, BackstoreUsage: b.UsedBytes,
@@ -126,7 +127,7 @@ func (wr *writer) createLUN(ctx context.Context, _ string, body json.RawMessage)
 		return nil, err
 	}
 	params := map[string]any{"name": in.Name, "file": file, "size": size, "write_back": in.DataSync == "disabled", "targets": iqns}
-	if err := wr.lio.apply(ctx, "create_lun", params); err != nil {
+	if err := wr.lio.Apply(ctx, "create_lun", params); err != nil {
 		wr.discardImage(file)
 		return nil, err
 	}
@@ -136,7 +137,7 @@ func (wr *writer) createLUN(ctx context.Context, _ string, body json.RawMessage)
 // discardImage removes the image of a LUN whose creation failed, unless LIO
 // still holds a storage object on it: removing the file would then break LIO.
 func (wr *writer) discardImage(file string) {
-	stores, err := wr.read.lio.backstores()
+	stores, err := wr.read.lio.Backstores()
 	if err != nil {
 		log.Printf("ERROR image %s kept: LIO state unreadable: %v", file, err)
 		return
@@ -181,7 +182,7 @@ func (wr *writer) lunSize(in lunRequest) (int64, error) {
 }
 
 // targetIQNs resolves host group identifiers to the IQN of their target, each once.
-func targetIQNs(ids []string, targets []target) ([]string, error) {
+func targetIQNs(ids []string, targets []lio.Target) ([]string, error) {
 	iqns := []string{}
 	for _, id := range ids {
 		found := false
@@ -224,7 +225,7 @@ func (wr *writer) deleteLUN(ctx context.Context, id string, _ json.RawMessage) (
 	if err := checkNotHeld(*found); err != nil {
 		return nil, err
 	}
-	if err := wr.lio.apply(ctx, "delete_lun", map[string]any{"name": found.Name}); err != nil {
+	if err := wr.lio.Apply(ctx, "delete_lun", map[string]any{"name": found.Name}); err != nil {
 		return nil, err
 	}
 	if _, err := removeSnapshots(*found); err != nil {
@@ -286,7 +287,7 @@ func (wr *writer) updateLUN(ctx context.Context, id string, body json.RawMessage
 		if err != nil {
 			return nil, err
 		}
-		if err := wr.lio.apply(ctx, "update_lun", map[string]any{"name": b.Name, "targets": iqns}); err != nil {
+		if err := wr.lio.Apply(ctx, "update_lun", map[string]any{"name": b.Name, "targets": iqns}); err != nil {
 			return nil, err
 		}
 	}
@@ -311,7 +312,7 @@ func checkFixedLUNFields(in lunPatch, current lunJSON) error {
 
 // lunTargets resolves the host groups that must export a LUN, and refuses to
 // withdraw it from a group whose hosts are connected.
-func lunTargets(ids []string, name string, targets []target) ([]string, error) {
+func lunTargets(ids []string, name string, targets []lio.Target) ([]string, error) {
 	iqns, err := targetIQNs(ids, targets)
 	if err != nil {
 		return nil, err
