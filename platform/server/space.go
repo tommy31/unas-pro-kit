@@ -4,6 +4,7 @@ import (
 	"fmt"
 	"log"
 	"net/http"
+	"unas-kitd/internal/unifi"
 	"unas-kitd/internal/web"
 )
 
@@ -112,8 +113,8 @@ func (wr *writer) watchSpace() {
 	}
 	free := fmt.Sprintf("%.1f GB free of %.1f GB", float64(space.FreeBytes)/bytesPerGB, float64(space.TotalBytes)/bytesPerGB)
 	if space.State == spaceBlocked {
-		wr.alarms.raise(alarmVolumeFull, fmt.Sprintf("%s: snapshots and backups are refused under %d%% free.", free, space.BlockPercent))
+		wr.alarms.Raise(unifi.VolumeFull, fmt.Sprintf("%s: snapshots and backups are refused under %d%% free.", free, space.BlockPercent))
 		return
 	}
-	wr.alarms.raise(alarmVolumeLow, fmt.Sprintf("%s: snapshots and backups stop under %d%% free.", free, space.BlockPercent))
+	wr.alarms.Raise(unifi.VolumeLow, fmt.Sprintf("%s: snapshots and backups stop under %d%% free.", free, space.BlockPercent))
 }

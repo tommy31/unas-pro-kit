@@ -15,6 +15,7 @@ import (
 	"syscall"
 	"time"
 	"unas-kitd/internal/lio"
+	"unas-kitd/internal/unifi"
 	"unas-kitd/internal/web"
 )
 
@@ -125,7 +126,7 @@ func (b *backups) finish(ctx context.Context, job *backupJob, t backupTask, plac
 		run.State, run.Error, run.Copy = backupCancelled, "cancelled", ""
 	default:
 		run.State, run.Error, run.Copy = backupFailed, err.Error(), ""
-		b.wr.alarms.raise(alarmBackupFailed, fmt.Sprintf("The backup task %s of %s failed: %v", t.Name, place.lun.Name, err))
+		b.wr.alarms.Raise(unifi.BackupFailed, fmt.Sprintf("The backup task %s of %s failed: %v", t.Name, place.lun.Name, err))
 	}
 	log.Printf("ERROR backup task %q of %s: %v", t.Name, place.lun.Name, err)
 	return run

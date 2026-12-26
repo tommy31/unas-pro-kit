@@ -22,6 +22,7 @@ import (
 	"time"
 	"unas-kitd/internal/lio"
 	"unas-kitd/internal/storage"
+	"unas-kitd/internal/unifi"
 	"unas-kitd/internal/web"
 )
 
@@ -45,14 +46,18 @@ func newServer(addr string, a api, wr *writer) *http.Server {
 	} else {
 		mux.HandleFunc("PATCH "+chapRoute, refuseSecret)
 	}
-	s3API{cfg: a.s3, wr: wr}.routes(mux)
+	page := s3API{cfg: a.s3}
+	if wr != nil {
+		page.roles, page.authorize = wr.roles, wr.authorize
+	}
+	page.routes(mux)
 	mux.HandleFunc(web.APIPrefix, web.NotImplemented)
 	// The Alarm Manager calls back on the loopback, outside the path the
 	// UniFi OS proxy serves, with the token the kit gave it: it has no user.
 	var handler http.Handler = web.RequireUser(web.RequireRole(a.readRoles, mux))
 	if wr != nil && wr.alarms != nil {
 		outer := http.NewServeMux()
-		outer.HandleFunc(alarmNotifyPath, wr.alarms.notify)
+		outer.HandleFunc(unifi.NotifyPath, wr.alarms.Notify)
 		outer.Handle("/", handler)
 		handler = outer
 	}
@@ -92,14 +97,14 @@ func run(ctx context.Context, s settings) error {
 		wr.backups = &backups{wr: wr, sharesDir: s.sharedDrives(), ctx: work, copy: sparseCopy}
 	}
 	if wr != nil && s.alarmAgent != "" {
-		alarms, err := newNotifier(s.alarmAgent, s.unifiCore, s.addr, filepath.Join(s.lunDir, snapshotDir, alarmsMarker))
+		alarms, err := unifi.NewNotifier(s.alarmAgent, s.unifiCore, s.addr, filepath.Join(s.lunDir, snapshotDir, unifi.MarkerFile))
 		if err != nil {
 			stopWork()
 			return err
 		}
 		wr.alarms = alarms
-		go alarms.run(work)
-		defer alarms.pending.Wait()
+		go alarms.Run(work)
+		defer alarms.Pending.Wait()
 	}
 	go func() {
 		defer close(scheduler)
@@ -115,7 +120,7 @@ func run(ctx context.Context, s settings) error {
 		}
 	}()
 	if read.health != nil {
-		var alarms *notifier
+		var alarms *unifi.Notifier
 		if wr != nil {
 			alarms = wr.alarms
 		}
