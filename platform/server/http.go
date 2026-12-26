@@ -7,6 +7,7 @@ import (
 	"io"
 	"log"
 	"net/http"
+	"slices"
 )
 
 const (
@@ -29,7 +30,7 @@ func requireUser(next http.Handler) http.Handler {
 // the LUNs, the hosts and the figures are not for every user of Drive.
 func requireRole(roles []string, next http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, req *http.Request) {
-		if role := req.Header.Get("X-UserRole"); !contains(roles, role) {
+		if role := req.Header.Get("X-UserRole"); !slices.Contains(roles, role) {
 			log.Printf("INFO refused %s %.80q: role %.40q may not read", req.Method, req.URL.Path, role)
 			writeError(w, http.StatusForbidden, "ErrForbidden", fmt.Sprintf("role %.40q may not use the iSCSI and S3 screens", role))
 			return
@@ -126,6 +127,15 @@ func conflict(format string, args ...any) *refusal {
 // notFound refuses a call on an object that does not exist.
 func notFound(what string) *refusal {
 	return &refusal{http.StatusNotFound, "ErrNotFound", "no " + what + " with this identifier"}
+}
+
+// decodeBody reads the JSON body of a change as a value of type T.
+func decodeBody[T any](body json.RawMessage) (T, error) {
+	var in T
+	if err := json.Unmarshal(body, &in); err != nil {
+		return in, badRequest("body: %v", err)
+	}
+	return in, nil
 }
 
 // respondError answers a refusal as it is, and any other failure as a 500.

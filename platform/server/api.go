@@ -19,13 +19,3 @@ type api struct {
 	// health tells what an update of UniFi OS or of Drive broke, when it is set.
 	health *health
 }
-
-// contains reports whether list holds value.
-func contains(list []string, value string) bool {
-	for _, item := range list {
-		if item == value {
-			return true
-		}
-	}
-	return false
-}

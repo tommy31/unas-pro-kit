@@ -11,6 +11,7 @@ import (
 	"net"
 	"net/http"
 	"regexp"
+	"slices"
 	"strconv"
 	"strings"
 	"time"
@@ -146,7 +147,7 @@ func (a s3API) allow(req *http.Request, change bool) error {
 	if change {
 		return a.wr.authorize(req)
 	}
-	if role := req.Header.Get("X-UserRole"); !contains(a.wr.roles, role) {
+	if role := req.Header.Get("X-UserRole"); !slices.Contains(a.wr.roles, role) {
 		return &refusal{http.StatusForbidden, "ErrForbidden", fmt.Sprintf("role %.40q may not use the S3 page", role)}
 	}
 	return nil

@@ -270,7 +270,7 @@ func TestRunSchedulesUntilCancelled(t *testing.T) {
 	done := make(chan struct{})
 	go func() {
 		defer close(done)
-		s.wr.runSchedules(ctx, 5*time.Millisecond)
+		afterEach(ctx, 5*time.Millisecond, "scheduled snapshots", s.wr.takeDue)
 	}()
 	deadline := time.Now().Add(5 * time.Second)
 	for {

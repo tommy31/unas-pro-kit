@@ -41,11 +41,8 @@ func createImage(path string, size int64, thick bool) error {
 
 // freeBytes returns the space an unprivileged write can still use in dir.
 func freeBytes(dir string) (int64, error) {
-	var stat syscall.Statfs_t
-	if err := syscall.Statfs(dir, &stat); err != nil {
-		return 0, fmt.Errorf("free space of %s: %w", dir, err)
-	}
-	return int64(stat.Bavail) * int64(stat.Bsize), nil
+	_, free, err := volumeSpace(dir)
+	return int64(free), err
 }
 
 // checkLUNDir verifies that dir is a mounted volume whose new files skip
@@ -138,8 +135,44 @@ func volumeSpace(dir string) (total, free uint64, err error) {
 // totalBytes returns the size of the volume that holds dir.
 func totalBytes(dir string) (int64, error) {
 	total, _, err := volumeSpace(dir)
+	return int64(total), err
+}
+
+// replaceFile gives path the content data in one step, readable by the
+// service only: a crash or a power cut leaves the old file or the new one,
+// never half of one, and never an empty one.
+func replaceFile(path string, data []byte) error {
+	dir := filepath.Dir(path)
+	draft, err := os.CreateTemp(dir, filepath.Base(path)+".*")
 	if err != nil {
-		return 0, fmt.Errorf("size of the volume of %s: %w", dir, err)
+		return err
 	}
-	return int64(total), nil
+	_, err = draft.Write(data)
+	if err == nil {
+		err = draft.Chmod(0o600)
+	}
+	if err == nil {
+		err = draft.Sync()
+	}
+	if closed := draft.Close(); err == nil {
+		err = closed
+	}
+	if err == nil {
+		err = os.Rename(draft.Name(), path)
+	}
+	if err != nil {
+		return errors.Join(err, os.Remove(draft.Name()))
+	}
+	return syncDir(dir)
+}
+
+// syncDir puts on disk the names a directory holds, so that a renamed file
+// is still there after a power cut.
+func syncDir(dir string) error {
+	d, err := os.Open(dir)
+	if err != nil {
+		return err
+	}
+	defer d.Close()
+	return d.Sync()
 }

@@ -9,6 +9,7 @@ import (
 	"net/http"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"syscall"
 )
@@ -112,7 +113,7 @@ func (b *backups) folder(share, folder string) (string, error) {
 	if err != nil {
 		return "", err
 	}
-	if !contains(names, share) {
+	if !slices.Contains(names, share) {
 		return "", badRequest("share: no shared drive named %q", share)
 	}
 	return filepath.Join(b.sharesDir, share, shareDataDir, filepath.FromSlash(folder)), nil

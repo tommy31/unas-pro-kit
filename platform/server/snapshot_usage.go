@@ -250,12 +250,8 @@ func (a api) snapshotUsage(ctx context.Context, b backstore) (usageJSON, error) 
 	for i, bytes := range alone {
 		usage.Snapshots[i].OwnBytes = bytes
 	}
-	var volume syscall.Statfs_t
-	if err := syscall.Statfs(dir, &volume); err != nil {
-		return usage, fmt.Errorf("space of %s: %w", dir, err)
-	}
-	usage.VolumeBytes, usage.FreeBytes = volume.Blocks*uint64(volume.Bsize), volume.Bavail*uint64(volume.Bsize)
-	return usage, nil
+	usage.VolumeBytes, usage.FreeBytes, err = volumeSpace(dir)
+	return usage, err
 }
 
 // getSnapshotUsage answers GET /ext/luns/{id}/snapshot-usage.
@@ -265,22 +261,20 @@ func (a api) getSnapshotUsage(w http.ResponseWriter, req *http.Request) {
 		internalError(w, "read backstores", err)
 		return
 	}
-	for _, b := range stores {
-		if b.Serial != req.PathValue("id") {
-			continue
-		}
-		ctx, cancel := context.WithTimeout(req.Context(), usageTimeout)
-		defer cancel()
-		usage, err := a.snapshotUsage(ctx, b)
-		if errors.Is(err, context.DeadlineExceeded) {
-			err = &refusal{http.StatusServiceUnavailable, "ErrUnavailable", fmt.Sprintf("measuring the snapshots of %q took more than %s", b.Name, usageTimeout)}
-		}
-		if err != nil {
-			respondError(w, req, err)
-			return
-		}
-		writeJSON(w, http.StatusOK, usage)
+	b := findSerial(stores, req.PathValue("id"))
+	if b == nil {
+		respondError(w, req, notFound("LUN"))
 		return
 	}
-	writeError(w, http.StatusNotFound, "ErrNotFound", "no LUN with this identifier")
+	ctx, cancel := context.WithTimeout(req.Context(), usageTimeout)
+	defer cancel()
+	usage, err := a.snapshotUsage(ctx, *b)
+	if errors.Is(err, context.DeadlineExceeded) {
+		err = &refusal{http.StatusServiceUnavailable, "ErrUnavailable", fmt.Sprintf("measuring the snapshots of %q took more than %s", b.Name, usageTimeout)}
+	}
+	if err != nil {
+		respondError(w, req, err)
+		return
+	}
+	writeJSON(w, http.StatusOK, usage)
 }

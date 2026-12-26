@@ -13,6 +13,7 @@ import (
 	"log"
 	"net/http"
 	"os"
+	"slices"
 	"strings"
 	"sync"
 	"time"
@@ -189,7 +190,7 @@ func (n *notifier) declare(ctx context.Context) error {
 	created := strings.Fields(string(raw))
 	owner := ""
 	for _, t := range alarmTriggers {
-		if contains(created, t.id) {
+		if slices.Contains(created, t.id) {
 			continue
 		}
 		if owner == "" {
@@ -206,7 +207,7 @@ func (n *notifier) declare(ctx context.Context) error {
 			return err
 		}
 		created = append(created, t.id)
-		if err := os.WriteFile(n.marker, []byte(strings.Join(created, "\n")+"\n"), 0o600); err != nil {
+		if err := replaceFile(n.marker, []byte(strings.Join(created, "\n")+"\n")); err != nil {
 			return err
 		}
 	}
@@ -311,7 +312,7 @@ func (n *notifier) push(ctx context.Context, userIDs []string, event alarmEvent)
 	}
 	accounts := []string{}
 	for _, u := range users {
-		if contains(userIDs, u.ID) && u.SSOID != "" {
+		if slices.Contains(userIDs, u.ID) && u.SSOID != "" {
 			accounts = append(accounts, u.SSOID)
 		}
 	}

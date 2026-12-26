@@ -141,11 +141,8 @@ func saveSchedules(dir string, plans map[string]plan) error {
 	if err != nil {
 		return fmt.Errorf("encode the snapshot schedules: %w", err)
 	}
-	if err := os.WriteFile(path+".new", raw, 0o600); err != nil {
+	if err := replaceFile(path, raw); err != nil {
 		return fmt.Errorf("write the snapshot schedules: %w", err)
-	}
-	if err := os.Rename(path+".new", path); err != nil {
-		return fmt.Errorf("replace the snapshot schedules: %w", err)
 	}
 	return nil
 }
@@ -181,9 +178,9 @@ func (wr *writer) getSchedule(w http.ResponseWriter, req *http.Request) {
 // setSchedule answers PATCH /ext/luns/{id}/snapshot-schedule: it sets the
 // schedule of a LUN, or removes it. The snapshots already taken stay.
 func (wr *writer) setSchedule(_ context.Context, id string, body json.RawMessage) (any, error) {
-	var in scheduleJSON
-	if err := json.Unmarshal(body, &in); err != nil {
-		return nil, badRequest("body: %v", err)
+	in, err := decodeBody[scheduleJSON](body)
+	if err != nil {
+		return nil, err
 	}
 	if _, err := wr.lunInDir(id); err != nil {
 		return nil, err
@@ -240,29 +237,6 @@ func (wr *writer) currentPlans() (map[string]plan, error) {
 		}
 	}
 	return current, nil
-}
-
-// runSchedules takes the scheduled snapshots until ctx is cancelled. A
-// failure that repeats is logged once.
-func (wr *writer) runSchedules(ctx context.Context, every time.Duration) {
-	ticker := time.NewTicker(every)
-	defer ticker.Stop()
-	logged := ""
-	for {
-		select {
-		case <-ctx.Done():
-			return
-		case <-ticker.C:
-		}
-		failure := ""
-		if err := wr.takeDue(); err != nil {
-			failure = err.Error()
-		}
-		if failure != "" && failure != logged {
-			log.Printf("ERROR scheduled snapshots: %s", failure)
-		}
-		logged = failure
-	}
 }
 
 // takeDue takes the snapshot of every LUN whose schedule named an instant

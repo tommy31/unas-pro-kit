@@ -8,6 +8,7 @@ import (
 	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 )
@@ -238,7 +239,7 @@ func (f *fakeChanger) updateTarget(params map[string]any) {
 	}
 	if names, ok := params["backstores"].([]string); ok {
 		for name := range f.exports(iqn) {
-			f.setExport(iqn, name, contains(names, name))
+			f.setExport(iqn, name, slices.Contains(names, name))
 		}
 		for _, name := range names {
 			f.setExport(iqn, name, true)
@@ -276,7 +277,7 @@ func (f *fakeChanger) updateLUN(params map[string]any) {
 	}
 	for _, e := range entries {
 		if strings.HasPrefix(e.Name(), "iqn.") {
-			f.setExport(e.Name(), params["name"].(string), contains(params["targets"].([]string), e.Name()))
+			f.setExport(e.Name(), params["name"].(string), slices.Contains(params["targets"].([]string), e.Name()))
 		}
 	}
 }

@@ -101,13 +101,13 @@ func run(ctx context.Context, s settings) error {
 	go func() {
 		defer close(scheduler)
 		if wr != nil {
-			wr.runSchedules(work, scheduleTick)
+			afterEach(work, scheduleTick, "scheduled snapshots", wr.takeDue)
 		}
 	}()
 	go func() {
 		defer close(copier)
 		if wr != nil && wr.backups != nil {
-			wr.backups.runDue(work, scheduleTick)
+			afterEach(work, scheduleTick, "scheduled backups", wr.backups.startDue)
 			wr.backups.jobs.Wait()
 		}
 	}()
@@ -218,6 +218,17 @@ func main() {
 	defer cancel()
 	if err := run(ctx, s); err != nil {
 		log.Fatalf("ERROR %v", err)
+	}
+}
+
+// afterEach runs work after each period until ctx is cancelled, and not at
+// once: what it does needs the rest of the service started. A failure that
+// repeats is logged once.
+func afterEach(ctx context.Context, period time.Duration, what string, work func() error) {
+	select {
+	case <-ctx.Done():
+	case <-time.After(period):
+		every(ctx, period, what, work)
 	}
 }
 

@@ -7,6 +7,7 @@ import (
 	"os"
 	"path/filepath"
 	"regexp"
+	"slices"
 	"strings"
 )
 
@@ -84,7 +85,7 @@ func (s settings) validate() error {
 		return errors.New("-read-roles is required: without a role, nobody reads the service from Drive")
 	}
 	for _, role := range roleList(s.writeRoles) {
-		if !contains(readers, role) {
+		if !slices.Contains(readers, role) {
 			return fmt.Errorf("-write-roles names %q, which -read-roles does not: a role that changes must read", role)
 		}
 	}
