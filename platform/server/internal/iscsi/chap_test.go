@@ -47,7 +47,7 @@ func TestGetCHAP(t *testing.T) {
 		t.Errorf("CHAP on: got %d %s", status, body)
 	}
 	status, body = do(t, srv, http.MethodGet, web.APIPrefix+"ext/host-groups/0000000000000000/chap", "", testkit.User)
-	if status != http.StatusNotFound || errCode(t, body) != "ErrNotFound" {
+	if status != http.StatusNotFound || testkit.ErrCode(t, body) != "ErrNotFound" {
 		t.Errorf("unknown group: got %d %s", status, body)
 	}
 }
@@ -143,7 +143,7 @@ func TestSetCHAPFailuresAreNotHidden(t *testing.T) {
 func TestReadOnlyServiceNeverLogsTheSecret(t *testing.T) {
 	srv, logged := testServer(t, testkit.FakeLIO(t), oneNIC)
 	status, body := do(t, srv, http.MethodPatch, web.APIPrefix+chapPath(), chapOn, testkit.User)
-	if status != http.StatusNotImplemented || errCode(t, body) != "ErrNotImplemented" || strings.Contains(logged.String(), chapSecret) {
+	if status != http.StatusNotImplemented || testkit.ErrCode(t, body) != "ErrNotImplemented" || strings.Contains(logged.String(), chapSecret) {
 		t.Errorf("got %d %s, journal %q, want 501 and no secret logged", status, body, logged.String())
 	}
 }

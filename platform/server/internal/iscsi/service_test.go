@@ -59,18 +59,6 @@ func do(t *testing.T, srv *httptest.Server, method, path, body, user string) (in
 	return resp.StatusCode, strings.TrimSpace(string(raw))
 }
 
-// errCode extracts err.code from a body in the Drive error envelope.
-func errCode(t *testing.T, body string) string {
-	t.Helper()
-	var payload struct {
-		Err struct{ Msg, Code string } `json:"err"`
-	}
-	if err := json.Unmarshal([]byte(body), &payload); err != nil {
-		t.Fatalf("body is not the error envelope: %v: %s", err, body)
-	}
-	return payload.Err.Code
-}
-
 // TestRunReportsListenFailure checks that a busy port stops the service with an error.
 func TestRunReportsListenFailure(t *testing.T) {
 	busy, err := net.Listen("tcp", "127.0.0.1:0")
@@ -146,8 +134,9 @@ func TestDecodeBodyAndFindSerial(t *testing.T) {
 }
 
 // TestServiceServesWhatTheOtherPackagesAnswer checks the wiring: the health
-// of the kit is a route of Drive, and the callback of the Alarm Manager is
-// reached without a user of UniFi OS.
+// of the kit is a route of Drive, the S3 page exists only when the service
+// writes, and the callback of the Alarm Manager is reached without a user
+// of UniFi OS.
 func TestServiceServesWhatTheOtherPackagesAnswer(t *testing.T) {
 	testkit.CaptureJournal(t)
 	s := newWriteSetup(t)
@@ -157,6 +146,14 @@ func TestServiceServesWhatTheOtherPackagesAnswer(t *testing.T) {
 	defer srv.Close()
 	if status, got := do(t, srv, http.MethodGet, health.Route, "", testkit.User); status != http.StatusOK || !strings.Contains(got, `"checks":[`) {
 		t.Errorf("health: got %d %s, want the checks", status, got)
+	}
+	if status, got := do(t, srv, http.MethodGet, web.APIPrefix+"ext/s3/status", "", testkit.User); status != http.StatusOK {
+		t.Errorf("S3 page of a service that writes: got %d %s, want its status", status, got)
+	}
+	readOnly := httptest.NewServer(newServer("127.0.0.1:0", s.wr.read, nil).Handler)
+	defer readOnly.Close()
+	if status, got := do(t, readOnly, http.MethodGet, web.APIPrefix+"ext/s3/status", "", testkit.User); status != http.StatusNotImplemented {
+		t.Errorf("S3 page of a read-only service: got %d %s, want 501", status, got)
 	}
 	req, _ := http.NewRequest(http.MethodPost, srv.URL+unifi.NotifyPath, strings.NewReader("{}"))
 	req.Header.Set(unifi.TokenHeader, "wrong")

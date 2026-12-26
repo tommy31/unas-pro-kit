@@ -79,7 +79,7 @@ func TestCSISnapshot(t *testing.T) {
 	if status, body = s.as(t, http.MethodDelete, csiSnapshotPath, ""); status != http.StatusOK || body != "{}" || len(s.snapshotFiles(t, csiVolume)) != 0 {
 		t.Fatalf("delete: got %d %s, snapshots %v", status, body, s.snapshotFiles(t, csiVolume))
 	}
-	if status, body = s.as(t, http.MethodDelete, csiSnapshotPath, ""); status != http.StatusNotFound || errCode(t, body) != "ErrNotFound" {
+	if status, body = s.as(t, http.MethodDelete, csiSnapshotPath, ""); status != http.StatusNotFound || testkit.ErrCode(t, body) != "ErrNotFound" {
 		t.Errorf("repeat: got %d %s, want 404", status, body)
 	}
 	if status, body = s.as(t, http.MethodDelete, "volumes/"+csiVolume, ""); status != http.StatusOK {

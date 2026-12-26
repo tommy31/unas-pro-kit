@@ -1,4 +1,4 @@
-package iscsi
+package s3_test
 
 import (
 	"context"
@@ -19,7 +19,6 @@ import (
 	"sync"
 	"testing"
 	"time"
-	"unas-kitd/internal/lio"
 	"unas-kitd/internal/s3"
 	"unas-kitd/internal/testkit"
 	"unas-kitd/internal/web"
@@ -243,16 +242,22 @@ func writeFile(t *testing.T, path, content string) {
 	}
 }
 
-// startAPI starts the service with the S3 page for the given setup; without roles it is read-only.
+// csrfToken is the token of the session of the test user.
+const csrfToken = "csrf-abc"
+
+// startAPI serves the S3 page for the given setup behind the checks of the
+// service; without roles nothing authorizes a change and there is no page.
 func startAPI(t *testing.T, cfg s3.Config, roles []string) (*httptest.Server, *testkit.Journal) {
 	t.Helper()
 	logged := testkit.CaptureJournal(t)
-	read := api{readRoles: []string{"owner"}, lio: lio.Reader{Root: testkit.FakeLIO(t)}, poolID: testkit.Pool, nics: oneNIC, s3: cfg}
-	var wr *writer
+	page := s3.API{Cfg: cfg}
 	if roles != nil {
-		wr = &writer{read: read, lio: &fakeChanger{t: t}, now: testkit.FixedNow, lunDir: t.TempDir(), roles: roles, checkDir: func(string) error { return nil }}
+		page.Roles = roles
+		page.Authorize = func(req *http.Request) error { return web.AuthorizeChange(req, roles) }
 	}
-	srv := httptest.NewServer(newServer("127.0.0.1:0", read, wr).Handler)
+	mux := http.NewServeMux()
+	page.Routes(mux)
+	srv := httptest.NewServer(web.RequireUser(web.RequireRole([]string{"owner"}, mux)))
 	t.Cleanup(srv.Close)
 	return srv, logged
 }
@@ -376,11 +381,11 @@ func TestStatusSeesAStoppedServer(t *testing.T) {
 	b.expect(t, http.MethodGet, "status", "", http.StatusOK, `"state":"stopped"`, "not running")
 	b.expect(t, http.MethodGet, "buckets", "", http.StatusServiceUnavailable, "ErrS3Stopped")
 	resp, got := b.call(t, http.MethodGet, "buckets/photos/object?key=readme.txt", nil, nil)
-	if resp.StatusCode != http.StatusServiceUnavailable || errCode(t, got) != "ErrS3Stopped" {
+	if resp.StatusCode != http.StatusServiceUnavailable || testkit.ErrCode(t, got) != "ErrS3Stopped" {
 		t.Errorf("download: got %d %s", resp.StatusCode, got)
 	}
 	resp, got = b.call(t, http.MethodPut, "buckets/photos/object?key=new.txt", strings.NewReader("data"), nil)
-	if resp.StatusCode != http.StatusServiceUnavailable || errCode(t, got) != "ErrS3Stopped" {
+	if resp.StatusCode != http.StatusServiceUnavailable || testkit.ErrCode(t, got) != "ErrS3Stopped" {
 		t.Errorf("upload: got %d %s", resp.StatusCode, got)
 	}
 }
@@ -391,7 +396,7 @@ func TestOnlyAnAllowedRoleUsesThePage(t *testing.T) {
 	for _, path := range reads {
 		for _, role := range []string{"viewer", ""} {
 			resp, got := b.call(t, http.MethodGet, path, nil, map[string]string{"X-UserRole": role})
-			if resp.StatusCode != http.StatusForbidden || errCode(t, got) != "ErrForbidden" {
+			if resp.StatusCode != http.StatusForbidden || testkit.ErrCode(t, got) != "ErrForbidden" {
 				t.Errorf("GET %s as %q: got %d %s, want 403", path, role, resp.StatusCode, got)
 			}
 		}
@@ -409,7 +414,7 @@ func TestOnlyAnAllowedRoleUsesThePage(t *testing.T) {
 	for path, method := range changes {
 		for _, headers := range []map[string]string{{"X-UserRole": "viewer"}, {"X-Provided-Csrf-Token": "wrong"}, {"X-Expected-Csrf-Token": "", "X-Provided-Csrf-Token": ""}} {
 			resp, got := b.call(t, method, path, strings.NewReader(`{"name":"new-bucket"}`), headers)
-			if resp.StatusCode != http.StatusForbidden || errCode(t, got) != "ErrForbidden" {
+			if resp.StatusCode != http.StatusForbidden || testkit.ErrCode(t, got) != "ErrForbidden" {
 				t.Errorf("%s %s with %v: got %d %s, want 403", method, path, headers, resp.StatusCode, got)
 			}
 		}
@@ -421,11 +426,11 @@ func TestOnlyAnAllowedRoleUsesThePage(t *testing.T) {
 
 func TestAReadOnlyServiceHasNoS3Page(t *testing.T) {
 	b := newS3Bench(t)
-	srv, _ := startAPI(t, b.cfg, nil)
+	b.api, _ = startAPI(t, b.cfg, nil)
 	for _, path := range []string{"status", "buckets", "buckets/photos/object?key=readme.txt"} {
-		status, got := do(t, srv, http.MethodGet, web.APIPrefix+s3Path+path, "", testkit.User)
-		if status != http.StatusNotImplemented || errCode(t, got) != "ErrNotImplemented" {
-			t.Errorf("GET %s: got %d %s, want 501", path, status, got)
+		resp, got := b.call(t, http.MethodGet, path, nil, nil)
+		if resp.StatusCode != http.StatusNotImplemented || testkit.ErrCode(t, got) != "ErrNotImplemented" {
+			t.Errorf("GET %s: got %d %s, want 501", path, resp.StatusCode, got)
 		}
 	}
 }
@@ -437,12 +442,12 @@ func TestBucketsAreListedAndCreated(t *testing.T) {
 	if _, found := b.fake.buckets["new-bucket"]; !found {
 		t.Error("the bucket was not created")
 	}
-	if got := b.expect(t, http.MethodPost, "buckets", `{"name":"new-bucket"}`, http.StatusConflict); errCode(t, got) != "ErrConflict" {
+	if got := b.expect(t, http.MethodPost, "buckets", `{"name":"new-bucket"}`, http.StatusConflict); testkit.ErrCode(t, got) != "ErrConflict" {
 		t.Errorf("existing bucket: %s", got)
 	}
 	for _, body := range []string{`{"name":"ab"}`, `{"name":"Upper"}`, `{"name":"with.dot"}`, `{"name":"-start"}`, `{"name":"end-"}`, `{"name":"a/b"}`, `{"name":"../etc"}`,
 		`{"name":"` + strings.Repeat("a", 64) + `"}`, `{}`, `[]`, `{"name":7}`, `not json`} {
-		if got := b.expect(t, http.MethodPost, "buckets", body, http.StatusBadRequest); errCode(t, got) != "ErrBadRequest" {
+		if got := b.expect(t, http.MethodPost, "buckets", body, http.StatusBadRequest); testkit.ErrCode(t, got) != "ErrBadRequest" {
 			t.Errorf("%s: %s", body, got)
 		}
 	}
@@ -464,11 +469,11 @@ func TestObjectsAreListedByFolder(t *testing.T) {
 	b.expect(t, http.MethodGet, "buckets/photos/objects?prefix="+url.QueryEscape("2026/"), "", http.StatusOK,
 		`"folders":["2026/raw/"]`, `{"key":"2026/a.jpg","size":4,`, `{"key":"2026/b c+d.jpg","size":2,`)
 	b.expect(t, http.MethodGet, "buckets/backup/objects", "", http.StatusOK, `"folders":[],"objects":[],"next":""`)
-	if got := b.expect(t, http.MethodGet, "buckets/missing/objects", "", http.StatusNotFound); errCode(t, got) != "ErrNotFound" {
+	if got := b.expect(t, http.MethodGet, "buckets/missing/objects", "", http.StatusNotFound); testkit.ErrCode(t, got) != "ErrNotFound" {
 		t.Errorf("missing bucket: %s", got)
 	}
 	for _, prefix := range []string{"2026", "/2026/", "a//b/", "../", "a/../b/", "./", "a\x01/", `a\b/`, strings.Repeat("a", 1025) + "/"} {
-		if got := b.expect(t, http.MethodGet, "buckets/photos/objects?prefix="+url.QueryEscape(prefix), "", http.StatusBadRequest); errCode(t, got) != "ErrBadRequest" {
+		if got := b.expect(t, http.MethodGet, "buckets/photos/objects?prefix="+url.QueryEscape(prefix), "", http.StatusBadRequest); testkit.ErrCode(t, got) != "ErrBadRequest" {
 			t.Errorf("prefix %q: %s", prefix, got)
 		}
 	}

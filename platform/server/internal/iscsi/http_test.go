@@ -24,7 +24,7 @@ func TestCallsAreRefused(t *testing.T) {
 	for _, c := range cases {
 		srv, out := testServer(t, testkit.FakeLIO(t), oneNIC)
 		status, body := do(t, srv, c.method, c.path, c.body, c.user)
-		if status != c.status || errCode(t, body) != c.code {
+		if status != c.status || testkit.ErrCode(t, body) != c.code {
 			t.Errorf("%s: got %d %s, want %d %s", c.name, status, body, c.status, c.code)
 		}
 		if strings.Contains(out.String(), "unknown call") {
@@ -39,7 +39,7 @@ func TestUnknownCallsAnswer501AndKeepNoBody(t *testing.T) {
 	srv, out := testServer(t, testkit.FakeLIO(t), oneNIC)
 	for _, body := range []string{`{"name":"vm2","quota":10}`, `{"name":`} {
 		status, answer := do(t, srv, http.MethodPost, "/api/v2/iscsi/luns", body, testkit.User)
-		if status != http.StatusNotImplemented || errCode(t, answer) != "ErrNotImplemented" {
+		if status != http.StatusNotImplemented || testkit.ErrCode(t, answer) != "ErrNotImplemented" {
 			t.Fatalf("POST %s: got %d %s, want 501 ErrNotImplemented", body, status, answer)
 		}
 	}
@@ -76,7 +76,7 @@ func TestListsAnswer500WhenStateIsUnreadable(t *testing.T) {
 	for _, c := range cases {
 		srv, _ := testServer(t, c.root, c.nics)
 		status, body := do(t, srv, http.MethodGet, c.path, "", testkit.User)
-		if status != http.StatusInternalServerError || errCode(t, body) != "ErrInternal" {
+		if status != http.StatusInternalServerError || testkit.ErrCode(t, body) != "ErrInternal" {
 			t.Errorf("%s: got %d %s, want 500 ErrInternal", c.name, status, body)
 		}
 	}
