@@ -9,6 +9,7 @@ import (
 	"regexp"
 	"slices"
 	"strings"
+	"unas-kitd/internal/health"
 	"unas-kitd/internal/storage"
 )
 
@@ -50,8 +51,8 @@ type settings struct {
 }
 
 // health returns the check of a kit installed in the directory of the settings.
-func (s settings) health() *health {
-	return &health{paths: nasPaths(s.kitDir), configfs: s.configfs, lunDir: s.lunDir, checkDir: storage.CheckLUNDir}
+func (s settings) health() *health.Checker {
+	return &health.Checker{Paths: health.NASPaths(s.kitDir), Configfs: s.configfs, LunDir: s.lunDir, CheckDir: storage.CheckLUNDir}
 }
 
 // sharedDrives returns the directory that holds the Drive shared drives:

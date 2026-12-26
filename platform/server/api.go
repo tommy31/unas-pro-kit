@@ -3,6 +3,7 @@ package main
 import (
 	"context"
 	"net"
+	"unas-kitd/internal/health"
 	"unas-kitd/internal/lio"
 	"unas-kitd/internal/storage"
 )
@@ -19,5 +20,5 @@ type api struct {
 	// metrics serves the dashboard figures when it is set.
 	metrics *metrics
 	// health tells what an update of UniFi OS or of Drive broke, when it is set.
-	health *health
+	health *health.Checker
 }
