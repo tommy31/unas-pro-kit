@@ -69,7 +69,7 @@ func TestAnObjectIsUploadedAsItArrives(t *testing.T) {
 		}
 	}
 	logged := b.journal.String()
-	if !strings.Contains(logged, `"backup/dir/été 1+1.bin" (1000000 bytes) user="`+testkit.User+`"`) || strings.Contains(logged, "0123456789") {
+	if !strings.Contains(logged, `method=PUT path="backup/dir/été 1+1.bin" bytes=1000000 user=`+testkit.User) || strings.Contains(logged, "0123456789") {
 		t.Errorf("journal: %.600s", logged)
 	}
 }

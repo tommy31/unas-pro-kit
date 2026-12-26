@@ -5,7 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"log"
+	"log/slog"
 	"net/http"
 	"os"
 	"path/filepath"
@@ -211,7 +211,7 @@ func (b *backups) deleteCopy(_ context.Context, _ string, body json.RawMessage) 
 			return nil, fmt.Errorf("delete %s: %w", sidecar, err)
 		}
 	}
-	log.Printf("INFO copy %s deleted on request", image)
+	slog.Info("copy deleted on request", "image", image)
 	return map[string]string{"deleted": in.Copy}, nil
 }
 
@@ -277,7 +277,7 @@ func (b *backups) conclude(ctx context.Context, in copyRestoreRequest, file stri
 	doc := &b.restore.doc
 	doc.At, doc.CopiedBytes, doc.State = &now, job.copied.Load(), backupSuccessful
 	if err == nil {
-		log.Printf("INFO copy %s restored as LUN %s", doc.Copy, in.Name)
+		slog.Info("copy restored as a LUN", "copy", doc.Copy, "lun", in.Name)
 		return
 	}
 	b.wr.discardImage(file)
@@ -285,7 +285,7 @@ func (b *backups) conclude(ctx context.Context, in copyRestoreRequest, file stri
 	if errors.Is(err, context.Canceled) {
 		doc.State, doc.Error = backupCancelled, "cancelled"
 	}
-	log.Printf("ERROR restore of copy %s as LUN %s: %v", doc.Copy, in.Name, err)
+	slog.Error("restore of a copy failed", "copy", doc.Copy, "lun", in.Name, "err", err)
 }
 
 // attach creates the LUN on the restored image. The name and the host groups

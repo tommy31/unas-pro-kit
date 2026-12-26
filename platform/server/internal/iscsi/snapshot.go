@@ -5,7 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"log"
+	"log/slog"
 	"net/http"
 	"os"
 	"path/filepath"
@@ -466,7 +466,7 @@ func (wr *writer) keepBeforeRevert(b lio.Backstore, source snapshotImage) (*snap
 		return nil, err
 	}
 	if space.State == spaceBlocked {
-		log.Printf("WARNING revert of %s without a safety snapshot: the volume is under its reserve of %d%%", b.Name, space.BlockPercent)
+		slog.Warn("revert without a safety snapshot: the volume is under its reserve", "lun", b.Name, "reservePercent", space.BlockPercent)
 		return nil, nil
 	}
 	if err := wr.checkRoom(b.Name, source.UsedBytes); err != nil {
@@ -517,7 +517,7 @@ func (wr *writer) snapshotBeforeStop(_ context.Context, _ string, _ json.RawMess
 			continue
 		}
 		if err := wr.keepBeforeStop(b); err != nil {
-			log.Printf("ERROR snapshot of %s before the stop: %v", b.Name, err)
+			slog.Error("snapshot before the stop failed", "lun", b.Name, "err", err)
 			failed[b.Name] = err.Error()
 			continue
 		}

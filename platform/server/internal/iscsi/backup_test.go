@@ -178,7 +178,7 @@ func TestBackupTaskCopiesTheLUN(t *testing.T) {
 	if len(tasks) != 1 || tasks[0].Last == nil || tasks[0].Last.State != backupSuccessful || tasks[0].Last.Copy != stamp+".img" || tasks[0].LunName != "db1" || tasks[0].Running != nil || tasks[0].Next != nil {
 		t.Errorf("tasks after the run: %+v", tasks)
 	}
-	if !strings.Contains(s.journal.String(), `INFO backup task "Nightly db1"`) {
+	if !strings.Contains(s.journal.String(), `level=INFO msg="backup task done" task="Nightly db1"`) {
 		t.Errorf("run missing from the journal: %s", s.journal.String())
 	}
 }
@@ -318,7 +318,7 @@ func TestBackupThatFails(t *testing.T) {
 	if len(s.copies(t)) != 0 || len(s.frozen(t)) != 0 {
 		t.Errorf("a failed copy left %v and %v", s.copies(t), s.frozen(t))
 	}
-	if !strings.Contains(s.journal.String(), `ERROR backup task "Nightly db1"`) {
+	if !strings.Contains(s.journal.String(), `level=ERROR msg="backup task failed" task="Nightly db1"`) {
 		t.Errorf("failure missing from the journal: %s", s.journal.String())
 	}
 }

@@ -121,7 +121,7 @@ func TestCSIPutVolume(t *testing.T) {
 	if status != http.StatusConflict || testkit.ErrCode(t, body) != "ErrConflict" || len(s.lio.ops) != 2 {
 		t.Errorf("other size: got %d %s, want 409 and no change", status, body)
 	}
-	if !strings.Contains(s.journal.String(), "INFO applied PUT /csi/v1/volumes/"+csiVolume) {
+	if !strings.Contains(s.journal.String(), "level=INFO msg=applied method=PUT path=/csi/v1/volumes/"+csiVolume) {
 		t.Errorf("the change is missing from the journal: %s", s.journal.String())
 	}
 }

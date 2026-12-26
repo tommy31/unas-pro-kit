@@ -6,7 +6,7 @@ package storage
 import (
 	"errors"
 	"fmt"
-	"log"
+	"log/slog"
 	"os"
 	"path/filepath"
 
@@ -35,7 +35,7 @@ func CreateImage(path string, size int64, thick bool) error {
 	}
 	if err != nil {
 		if removeErr := os.Remove(path); removeErr != nil {
-			log.Printf("ERROR image %s left behind: %v", path, removeErr)
+			slog.Error("image left behind", "image", path, "err", removeErr)
 		}
 		return fmt.Errorf("size image %s: %w", path, err)
 	}
@@ -98,7 +98,7 @@ func ReflinkCopy(src, dst string) error {
 	}
 	if err != nil {
 		if removeErr := os.Remove(dst); removeErr != nil {
-			log.Printf("ERROR incomplete copy %s left behind: %v", dst, removeErr)
+			slog.Error("incomplete copy left behind", "copy", dst, "err", removeErr)
 		}
 	}
 	return err

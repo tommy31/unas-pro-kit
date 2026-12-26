@@ -78,7 +78,7 @@ func TestRaiseAlarm(t *testing.T) {
 	f.Answer(http.StatusInternalServerError)
 	n.Raise(unifi.VolumeFull, "full")
 	n.Pending.Wait()
-	if logged := journal.String(); !strings.Contains(logged, "WARNING alarm lun.volume.full not sent to UniFi OS") {
+	if logged := journal.String(); !strings.Contains(logged, `level=WARN msg="alarm not sent to UniFi OS" alarm=lun.volume.full`) {
 		t.Errorf("a refused event must be logged: %s", logged)
 	}
 }

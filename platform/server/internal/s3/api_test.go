@@ -458,7 +458,7 @@ func TestBucketsAreListedAndCreated(t *testing.T) {
 	}
 	// The journal names the one bucket creation that was applied, with its user, and never holds the secret.
 	logged := b.journal.String()
-	if b.journal.Applied() != 1 || !strings.Contains(logged, `buckets query="" user="`+testkit.User+`"`) || strings.Contains(logged, testSecret) {
+	if b.journal.Applied() != 1 || !strings.Contains(logged, `buckets query="" user=`+testkit.User) || strings.Contains(logged, testSecret) {
 		t.Errorf("journal: %s", logged)
 	}
 }
@@ -574,7 +574,7 @@ func TestAnObjectIsDeleted(t *testing.T) {
 	}
 	b.expect(t, http.MethodDelete, "buckets/missing/object?key=a", "", http.StatusNotFound, "ErrNotFound")
 	logged := b.journal.String()
-	if !strings.Contains(logged, `buckets/photos/object query="key=`+url.QueryEscape("2026/b c+d.jpg")+`" user="`+testkit.User+`"`) {
+	if !strings.Contains(logged, `buckets/photos/object query="key=`+url.QueryEscape("2026/b c+d.jpg")+`" user=`+testkit.User) {
 		t.Errorf("journal: %s", logged)
 	}
 }
@@ -615,7 +615,7 @@ func TestABucketIsDeletedWithItsObjects(t *testing.T) {
 	if _, found := b.fake.buckets["backup"]; !found {
 		t.Error("the bucket that could not be deleted is gone")
 	}
-	if !strings.Contains(b.journal.String(), `buckets/photos query="expect=4" user="`+testkit.User+`"`) {
+	if !strings.Contains(b.journal.String(), `buckets/photos query="expect=4" user=`+testkit.User) {
 		t.Errorf("journal: %s", b.journal.String())
 	}
 }

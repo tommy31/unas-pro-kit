@@ -90,7 +90,7 @@ func TestSnapshotThenRestore(t *testing.T) {
 	if s.lio.params["write_back"] != true || s.lio.params["size"] != int64(1000000000) {
 		t.Errorf("restored with %v, want the cache setting and the size of the original", s.lio.params)
 	}
-	if !strings.Contains(s.journal.String(), "INFO applied POST "+web.APIPrefix+snapshotsPath+" user=") {
+	if !strings.Contains(s.journal.String(), "level=INFO msg=applied method=POST path="+web.APIPrefix+snapshotsPath+" user=") {
 		t.Errorf("snapshot missing from the journal: %s", s.journal.String())
 	}
 }

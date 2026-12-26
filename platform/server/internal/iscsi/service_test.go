@@ -114,7 +114,7 @@ func TestAfterEachWaitsBeforeTheFirstRun(t *testing.T) {
 	if runs != 3 {
 		t.Errorf("%d runs, want 3", runs)
 	}
-	if got := strings.Count(logs.String(), "ERROR failing work: still broken"); got != 1 {
+	if got := strings.Count(logs.String(), `level=ERROR msg="background work failed" work="failing work" err="still broken"`); got != 1 {
 		t.Errorf("the failure is logged %d times, want once: %s", got, logs.String())
 	}
 }

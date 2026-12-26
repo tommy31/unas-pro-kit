@@ -4,7 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
-	"log"
+	"log/slog"
 	"math"
 	"net/http"
 	"os"
@@ -141,17 +141,17 @@ func (wr *writer) createLUN(ctx context.Context, _ string, body json.RawMessage)
 func (wr *writer) discardImage(file string) {
 	stores, err := wr.read.lio.Backstores()
 	if err != nil {
-		log.Printf("ERROR image %s kept: LIO state unreadable: %v", file, err)
+		slog.Error("image kept: LIO state unreadable", "image", file, "err", err)
 		return
 	}
 	for _, b := range stores {
 		if b.File == file {
-			log.Printf("ERROR image %s kept: storage object %s still uses it", file, b.Name)
+			slog.Error("image kept: a storage object still uses it", "image", file, "backstore", b.Name)
 			return
 		}
 	}
 	if err := os.Remove(file); err != nil {
-		log.Printf("ERROR image %s left behind: %v", file, err)
+		slog.Error("image left behind", "image", file, "err", err)
 	}
 }
 

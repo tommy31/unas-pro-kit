@@ -6,7 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
-	"log"
+	"log/slog"
 	"os"
 	"path/filepath"
 	"sort"
@@ -115,12 +115,12 @@ func (b *backups) finish(ctx context.Context, job *backupJob, t backupTask, plac
 		err = pruneCopies(place.dir, t.Keep)
 	}
 	if removeErr := os.Remove(place.frozen); removeErr != nil {
-		log.Printf("ERROR frozen image %s left behind: %v", place.frozen, removeErr)
+		slog.Error("frozen image left behind", "image", place.frozen, "err", removeErr)
 	}
 	run.At = b.wr.now()
 	switch {
 	case err == nil:
-		log.Printf("INFO backup task %q: %s of %s copied to %s", t.Name, run.Copy, place.lun.Name, place.dir)
+		slog.Info("backup task done", "task", t.Name, "copy", run.Copy, "lun", place.lun.Name, "dir", place.dir)
 		return run
 	case errors.Is(err, context.Canceled):
 		run.State, run.Error, run.Copy = backupCancelled, "cancelled", ""
@@ -128,7 +128,7 @@ func (b *backups) finish(ctx context.Context, job *backupJob, t backupTask, plac
 		run.State, run.Error, run.Copy = backupFailed, err.Error(), ""
 		b.wr.alarms.Raise(unifi.BackupFailed, fmt.Sprintf("The backup task %s of %s failed: %v", t.Name, place.lun.Name, err))
 	}
-	log.Printf("ERROR backup task %q of %s: %v", t.Name, place.lun.Name, err)
+	slog.Error("backup task failed", "task", t.Name, "lun", place.lun.Name, "err", err)
 	return run
 }
 
@@ -156,7 +156,7 @@ func (b *backups) deliver(ctx context.Context, job *backupJob, t backupTask, pla
 	}
 	if err != nil {
 		if removeErr := os.Remove(partial); removeErr != nil && !errors.Is(removeErr, os.ErrNotExist) {
-			log.Printf("ERROR incomplete copy %s left behind: %v", partial, removeErr)
+			slog.Error("incomplete copy left behind", "copy", partial, "err", removeErr)
 		}
 	}
 	return err
@@ -214,7 +214,7 @@ func pruneCopies(dir string, keep int) error {
 		if err := os.Remove(sidecar); err != nil && !errors.Is(err, os.ErrNotExist) {
 			return fmt.Errorf("delete %s: %w", sidecar, err)
 		}
-		log.Printf("INFO copy %s deleted: the last %d are kept", image, keep)
+		slog.Info("copy deleted by the retention", "image", image, "kept", keep)
 	}
 	return nil
 }

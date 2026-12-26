@@ -5,7 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
-	"log"
+	"log/slog"
 	"net/http"
 	"path"
 	"strconv"
@@ -68,9 +68,9 @@ func (a API) download(w http.ResponseWriter, req *http.Request) {
 	if resp.ContentLength >= 0 {
 		header.Set("Content-Length", strconv.FormatInt(resp.ContentLength, 10))
 	}
-	log.Printf("INFO S3 download of %q by user %.40q", resource, req.Header.Get("X-UserId"))
+	slog.Info("S3 download", "object", resource, "user", web.Clip(req.Header.Get("X-UserId"), 40))
 	if _, err := io.Copy(w, resp.Body); err != nil {
-		log.Printf("WARNING S3 download of %q interrupted: %v", resource, err)
+		slog.Warn("S3 download interrupted", "object", resource, "err", err)
 	}
 }
 
@@ -101,6 +101,6 @@ func (a API) upload(w http.ResponseWriter, req *http.Request) {
 		web.RespondError(w, req, RefusalOf(resp))
 		return
 	}
-	log.Printf("INFO applied %s %.200q (%d bytes) user=%.64q", req.Method, resource, size, req.Header.Get("X-UserId"))
+	slog.Info("applied", "method", req.Method, "path", web.Clip(resource, 200), "bytes", size, "user", web.Clip(req.Header.Get("X-UserId"), 64))
 	web.WriteJSON(w, http.StatusOK, map[string]any{"object": resource, "bytes": size})
 }

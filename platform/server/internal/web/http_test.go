@@ -48,10 +48,10 @@ func TestCallsNeedAUserAndARole(t *testing.T) {
 		}
 	}
 	logged := journal.String()
-	if strings.Count(logged, "INFO unknown call") != 1 || !strings.Contains(logged, `INFO unknown call POST "/api/v2/iscsi/luns"`) {
+	if strings.Count(logged, `msg="unknown call"`) != 1 || !strings.Contains(logged, `level=INFO msg="unknown call" method=POST path=/api/v2/iscsi/luns`) {
 		t.Errorf("the journal must name the unknown call alone: %s", logged)
 	}
-	if strings.Count(logged, "INFO refused") != 2 {
+	if strings.Count(logged, `level=INFO msg="refused: the role may not read"`) != 2 {
 		t.Errorf("the journal must name the two refused roles: %s", logged)
 	}
 	for _, private := range []string{"vm2", "secret-session-token", testkit.User} {
@@ -121,7 +121,7 @@ func TestRespondError(t *testing.T) {
 			t.Errorf("%s: the cause of a failure was answered: %s", name, body)
 		}
 	}
-	if logged := journal.String(); !strings.Contains(logged, "ERROR apply the change: disk /dev/sda is gone") || strings.Count(logged, "INFO refused POST") != 3 {
+	if logged := journal.String(); !strings.Contains(logged, `level=ERROR msg="request failed" what="apply the change" err="disk /dev/sda is gone"`) || strings.Count(logged, "level=INFO msg=refused method=POST") != 3 {
 		t.Errorf("journal: %s", logged)
 	}
 }
@@ -150,7 +150,16 @@ func TestAuthorizeChange(t *testing.T) {
 			t.Errorf("%s: got %v", c.name, err)
 		}
 	}
-	if logged := journal.String(); strings.Count(logged, "WARNING CSRF check failed") != 3 || strings.Contains(logged, "csrf-abc") || strings.Contains(logged, "guess") {
+	if logged := journal.String(); strings.Count(logged, `level=WARN msg="CSRF check failed"`) != 3 || strings.Contains(logged, "csrf-abc") || strings.Contains(logged, "guess") {
 		t.Errorf("the journal must name the three failed checks without a token: %s", logged)
+	}
+}
+
+// TestClip checks that a value a caller sent is cut by characters, never in the middle of one.
+func TestClip(t *testing.T) {
+	for value, want := range map[string]string{"": "", "abc": "abc", "abcdef": "abcd", "étés d'or": "étés"} {
+		if got := web.Clip(value, 4); got != want {
+			t.Errorf("%q: got %q, want %q", value, got, want)
+		}
 	}
 }

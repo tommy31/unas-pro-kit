@@ -8,7 +8,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
-	"log"
+	"log/slog"
 	"net/http"
 	"slices"
 )
@@ -34,7 +34,7 @@ func RequireUser(next http.Handler) http.Handler {
 func RequireRole(roles []string, next http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, req *http.Request) {
 		if role := req.Header.Get("X-UserRole"); !slices.Contains(roles, role) {
-			log.Printf("INFO refused %s %.80q: role %.40q may not read", req.Method, req.URL.Path, role)
+			slog.Info("refused: the role may not read", "method", req.Method, "path", Clip(req.URL.Path, 80), "role", Clip(role, 40))
 			WriteError(w, http.StatusForbidden, "ErrForbidden", fmt.Sprintf("role %.40q may not use the iSCSI and S3 screens", role))
 			return
 		}
@@ -49,7 +49,7 @@ func NotImplemented(w http.ResponseWriter, req *http.Request) {
 		WriteError(w, http.StatusMethodNotAllowed, "ErrMethodNotAllowed", "method not allowed")
 		return
 	}
-	log.Printf("INFO unknown call %s %.200q", req.Method, req.URL.Path)
+	slog.Info("unknown call", "method", req.Method, "path", Clip(req.URL.Path, 200))
 	WriteError(w, http.StatusNotImplemented, "ErrNotImplemented", "unas-kitd does not support this call")
 }
 
@@ -88,13 +88,13 @@ func WriteError(w http.ResponseWriter, status int, code, msg string) {
 	w.WriteHeader(status)
 	payload := map[string]map[string]string{"err": {"msg": msg, "code": code}}
 	if err := json.NewEncoder(w).Encode(payload); err != nil {
-		log.Printf("ERROR write response: %v", err)
+		slog.Error("write response", "err", err)
 	}
 }
 
 // InternalError logs the cause and answers 500 without exposing it.
 func InternalError(w http.ResponseWriter, what string, err error) {
-	log.Printf("ERROR %s: %v", what, err)
+	slog.Error("request failed", "what", what, "err", err)
 	WriteError(w, http.StatusInternalServerError, "ErrInternal", "cannot "+what+", see the service journal")
 }
 
@@ -103,7 +103,7 @@ func WriteJSON(w http.ResponseWriter, status int, value any) {
 	w.Header().Set("Content-Type", "application/json")
 	w.WriteHeader(status)
 	if err := json.NewEncoder(w).Encode(value); err != nil {
-		log.Printf("ERROR write response: %v", err)
+		slog.Error("write response", "err", err)
 	}
 }
 
@@ -151,7 +151,7 @@ func DecodeBody[T any](body json.RawMessage) (T, error) {
 func RespondError(w http.ResponseWriter, req *http.Request, err error) {
 	var refused *Refusal
 	if errors.As(err, &refused) {
-		log.Printf("INFO refused %s %s: %s", req.Method, req.URL.Path, refused.Msg)
+		slog.Info("refused", "method", req.Method, "path", req.URL.Path, "reason", refused.Msg)
 		WriteError(w, refused.Status, refused.Code, refused.Msg)
 		return
 	}
@@ -166,8 +166,18 @@ func AuthorizeChange(req *http.Request, roles []string) error {
 	}
 	expected, provided := req.Header.Get("X-Expected-Csrf-Token"), req.Header.Get("X-Provided-Csrf-Token")
 	if expected == "" || subtle.ConstantTimeCompare([]byte(expected), []byte(provided)) != 1 {
-		log.Printf("WARNING CSRF check failed on %s %s (expected set: %t, provided set: %t)", req.Method, req.URL.Path, expected != "", provided != "")
+		slog.Warn("CSRF check failed", "method", req.Method, "path", req.URL.Path, "expectedSet", expected != "", "providedSet", provided != "")
 		return Refuse(http.StatusForbidden, "ErrForbidden", "missing or wrong CSRF token: reload the page")
 	}
 	return nil
+}
+
+// Clip returns at most the first max characters of a value a caller sent,
+// so that it cannot fill the journal.
+func Clip(value string, max int) string {
+	runes := []rune(value)
+	if len(runes) <= max {
+		return value
+	}
+	return string(runes[:max])
 }

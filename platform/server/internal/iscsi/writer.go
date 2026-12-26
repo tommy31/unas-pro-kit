@@ -3,7 +3,7 @@ package iscsi
 import (
 	"context"
 	"encoding/json"
-	"log"
+	"log/slog"
 	"net/http"
 	"sync"
 	"time"
@@ -80,7 +80,7 @@ func (wr *writer) handle(do change) http.HandlerFunc {
 			web.RespondError(w, req, err)
 			return
 		}
-		log.Printf("INFO applied %s %s user=%.64q", req.Method, req.URL.Path, req.Header.Get("X-UserId"))
+		slog.Info("applied", "method", req.Method, "path", req.URL.Path, "user", web.Clip(req.Header.Get("X-UserId"), 64))
 		web.WriteJSON(w, http.StatusOK, result)
 	}
 }

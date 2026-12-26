@@ -5,7 +5,7 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
-	"log"
+	"log/slog"
 	"os/exec"
 	"strings"
 	"time"
@@ -34,7 +34,7 @@ func (h Helper) Apply(ctx context.Context, op string, params map[string]any) err
 	var stderr bytes.Buffer
 	cmd.Stderr = &stderr
 	if err := cmd.Run(); err != nil {
-		log.Printf("ERROR helper %s failed: %s", op, strings.TrimSpace(stderr.String()))
+		slog.Error("LIO helper failed", "op", op, "stderr", strings.TrimSpace(stderr.String()))
 		lines := strings.Split(strings.TrimSpace(stderr.String()), "\n")
 		return fmt.Errorf("%s: %w: %s", op, err, lines[len(lines)-1])
 	}
