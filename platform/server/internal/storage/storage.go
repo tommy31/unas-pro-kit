@@ -177,3 +177,22 @@ func syncDir(dir string) error {
 	defer d.Close()
 	return d.Sync()
 }
+
+// Btrfs is the volume of the NAS as the service uses it: where the LUN
+// images are, their copies that share data, and the space that is left.
+type Btrfs struct{}
+
+// Check verifies that dir is a mounted volume whose new files skip copy-on-write.
+func (Btrfs) Check(dir string) error { return CheckLUNDir(dir) }
+
+// Clone creates dst as a copy of src that shares its data on disk.
+func (Btrfs) Clone(src, dst string) error { return ReflinkCopy(src, dst) }
+
+// CloneOver gives the existing file dst the data of src, which it then shares on disk.
+func (Btrfs) CloneOver(src, dst string) error { return ReflinkOver(src, dst) }
+
+// FreeBytes returns the space an unprivileged write can still use in dir.
+func (Btrfs) FreeBytes(dir string) (int64, error) { return FreeBytes(dir) }
+
+// TotalBytes returns the size of the volume that holds dir.
+func (Btrfs) TotalBytes(dir string) (int64, error) { return TotalBytes(dir) }

@@ -269,7 +269,7 @@ func (c csiAPI) putVolume(ctx context.Context, req *http.Request, body json.RawM
 // its LIO storage object.
 func (c csiAPI) createStore(ctx context.Context, name string, in volumeRequest) error {
 	dir := c.wr.lunDir
-	if err := c.wr.checkDir(dir); err != nil {
+	if err := c.wr.volume.Check(dir); err != nil {
 		return web.Refuse(http.StatusServiceUnavailable, "ErrUnavailable", err.Error())
 	}
 	file := filepath.Join(dir, name+".img")

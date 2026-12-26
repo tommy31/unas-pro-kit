@@ -83,7 +83,7 @@ func (b *backups) checkRoomIn(data string, lun lio.Backstore) error {
 	if err := b.wr.checkReserve(data); err != nil {
 		return err
 	}
-	free, err := b.wr.free(data)
+	free, err := b.wr.volume.FreeBytes(data)
 	if err != nil {
 		return err
 	}
@@ -102,7 +102,7 @@ func (b *backups) freeze(place backupPlace) error {
 	if err := os.Remove(place.frozen); err != nil && !errors.Is(err, os.ErrNotExist) {
 		return fmt.Errorf("remove the copy left by an earlier backup of %s: %w", place.lun.Name, err)
 	}
-	return b.wr.clone(place.lun.File, place.frozen)
+	return b.wr.volume.Clone(place.lun.File, place.frozen)
 }
 
 // finish copies the frozen image to the shared drive, deletes the copies
@@ -126,7 +126,7 @@ func (b *backups) finish(ctx context.Context, job *backupJob, t backupTask, plac
 		run.State, run.Error, run.Copy = backupCancelled, "cancelled", ""
 	default:
 		run.State, run.Error, run.Copy = backupFailed, err.Error(), ""
-		b.wr.alarms.Raise(unifi.BackupFailed, fmt.Sprintf("The backup task %s of %s failed: %v", t.Name, place.lun.Name, err))
+		b.wr.notify.Raise(unifi.BackupFailed, fmt.Sprintf("The backup task %s of %s failed: %v", t.Name, place.lun.Name, err))
 	}
 	slog.Error("backup task failed", "task", t.Name, "lun", place.lun.Name, "err", err)
 	return run

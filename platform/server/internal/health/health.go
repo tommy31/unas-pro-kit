@@ -18,7 +18,6 @@ import (
 	"time"
 
 	"github.com/tommy31/unas-pro-kit/platform/server/internal/storage"
-	"github.com/tommy31/unas-pro-kit/platform/server/internal/unifi"
 	"github.com/tommy31/unas-pro-kit/platform/server/internal/web"
 )
 
@@ -310,8 +309,8 @@ func OfNAS(kitDir, configfs, lunDir string) *Checker {
 }
 
 // TellAfter waits for the kit to settle, then writes what is not ok in the
-// journal and tells the owner. It tells nothing when the service stops first.
-func (h Checker) TellAfter(ctx context.Context, grace time.Duration, alarms *unifi.Notifier) {
+// journal and gives it to tell, on one line. It tells nothing when the service stops first.
+func (h Checker) TellAfter(ctx context.Context, grace time.Duration, tell func(found string)) {
 	select {
 	case <-ctx.Done():
 		return
@@ -328,7 +327,7 @@ func (h Checker) TellAfter(ctx context.Context, grace time.Duration, alarms *uni
 		level = slog.LevelError
 	}
 	slog.Log(ctx, level, "health check after the start", "found", found)
-	alarms.Raise(unifi.KitBroken, strings.ReplaceAll(found, "\n", " | "))
+	tell(strings.ReplaceAll(found, "\n", " | "))
 }
 
 // Get answers GET /ext/health.

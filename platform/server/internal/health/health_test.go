@@ -13,6 +13,7 @@ import (
 
 	"github.com/tommy31/unas-pro-kit/platform/server/internal/health"
 	"github.com/tommy31/unas-pro-kit/platform/server/internal/testkit"
+	"github.com/tommy31/unas-pro-kit/platform/server/internal/unifi"
 	"github.com/tommy31/unas-pro-kit/platform/server/internal/unifi/unifitest"
 )
 
@@ -204,8 +205,9 @@ func TestHealthToldAfterTheStart(t *testing.T) {
 	journal := testkit.CaptureJournal(t)
 	f := unifitest.NewUniFiOS(t)
 	n := unifitest.Notifier(t, f)
+	tell := func(found string) { n.Raise(unifi.KitBroken, found) }
 	h := healthyNAS(t)
-	h.TellAfter(context.Background(), 0, n)
+	h.TellAfter(context.Background(), 0, tell)
 	n.Pending.Wait()
 	if got := f.Asked("/alarms/events"); len(got) != 0 || !strings.Contains(journal.String(), "every check is ok") {
 		t.Errorf("healthy: %v, want no alarm and a line in the journal", got)
@@ -216,8 +218,8 @@ func TestHealthToldAfterTheStart(t *testing.T) {
 	testkit.Put(t, h.Paths.Saved, `{"storage_objects":[]}`)
 	stopped, stop := context.WithCancel(context.Background())
 	stop()
-	h.TellAfter(stopped, time.Hour, n)
-	h.TellAfter(context.Background(), 0, n)
+	h.TellAfter(stopped, time.Hour, tell)
+	h.TellAfter(context.Background(), 0, tell)
 	n.Pending.Wait()
 	got := f.Asked("/alarms/events")
 	if len(got) != 1 || !strings.Contains(got[0], `"id":"kit.broken"`) || !strings.Contains(got[0], "lio-tools broken: the package targetcli-fb is gone") || !strings.Contains(got[0], " | targets warning") {
@@ -227,7 +229,7 @@ func TestHealthToldAfterTheStart(t *testing.T) {
 		t.Errorf("the journal must tell what is broken: %s", logged)
 	}
 	testkit.Put(t, h.Paths.Targetctl, "command")
-	h.TellAfter(context.Background(), 0, nil)
+	h.TellAfter(context.Background(), 0, func(string) {})
 	if logged := journal.String(); !strings.Contains(logged, `level=WARN msg="health check after the start"`) {
 		t.Errorf("a warning alone must be logged as one: %s", logged)
 	}

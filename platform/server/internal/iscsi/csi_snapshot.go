@@ -168,7 +168,7 @@ func (c csiAPI) imageFromSnapshot(file string, in volumeRequest) error {
 	if err := c.wr.checkRoom(strings.TrimSuffix(filepath.Base(file), ".img"), source.UsedBytes); err != nil {
 		return err
 	}
-	err = c.wr.clone(source.File, file)
+	err = c.wr.volume.Clone(source.File, file)
 	if errors.Is(err, os.ErrExist) {
 		return web.Conflict("an image named %s already exists", filepath.Base(file))
 	}

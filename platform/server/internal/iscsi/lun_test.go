@@ -109,7 +109,7 @@ func TestCreateLUNRefusals(t *testing.T) {
 // TestCreateLUNNeedsAUsableDirectory checks the refusal when the LUN volume is not ready.
 func TestCreateLUNNeedsAUsableDirectory(t *testing.T) {
 	s := newWriteSetup(t)
-	s.wr.checkDir = func(dir string) error { return errors.New("LUN directory is not mounted") }
+	vol(s.wr).checkDir = func(dir string) error { return errors.New("LUN directory is not mounted") }
 	status, answer := s.send(t, http.MethodPost, "luns", lunBody, nil)
 	if status != http.StatusServiceUnavailable || testkit.ErrCode(t, answer) != "ErrUnavailable" {
 		t.Errorf("got %d %s, want 503 ErrUnavailable", status, answer)

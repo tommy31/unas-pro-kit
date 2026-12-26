@@ -139,8 +139,8 @@ func TestFindSerial(t *testing.T) {
 func TestServiceServesWhatTheOtherPackagesAnswer(t *testing.T) {
 	testkit.CaptureJournal(t)
 	s := newWriteSetup(t)
-	s.wr.alarms = unifitest.Notifier(t, unifitest.NewUniFiOS(t))
 	svc := serviceOf(s.wr.read, s.wr)
+	svc.alarms = unifitest.Notifier(t, unifitest.NewUniFiOS(t))
 	svc.health = health.OfNAS(t.TempDir(), s.wr.read.lio.Root, s.wr.lunDir)
 	srv := httptest.NewServer(newServer("127.0.0.1:0", svc).Handler)
 	defer srv.Close()
