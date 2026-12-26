@@ -18,14 +18,17 @@ import (
 )
 
 const (
-	alarmSource      = "unas-kit"
+	alarmSource = "unas-kit"
+	// alarmHome is the source the alarms are created under: the Alarm Manager
+	// page of Drive lists the alarms of Drive only.
+	alarmHome        = "drive"
 	alarmNotifyPath  = "/alarms/notify"
 	alarmTokenHeader = "X-Unas-Kit-Alarm"
 	alarmCallTimeout = 10 * time.Second
 	alarmDeclareWait = 5 * time.Second
 	alarmDeclareTry  = 6
 	alarmPushApp     = "network"
-	alarmsMarker     = ".alarms-declared"
+	alarmsMarker     = ".alarms-in-drive"
 
 	alarmBackupFailed   = "lun.backup.failed"
 	alarmSnapshotFailed = "lun.snapshot.failed"
@@ -91,9 +94,22 @@ func newNotifier(agent, core, addr, marker string) (*notifier, error) {
 	}, nil
 }
 
-// call sends one request, with in as its JSON body when given, and decodes
-// the answer into out, when given. UniFi OS refuses a read that has a body.
+// call sends one request as the kit: see callAs.
 func (n *notifier) call(ctx context.Context, method, url string, in, out any) error {
+	return n.callAs(ctx, alarmSource, alarmCall{method: method, url: url, in: in, out: out})
+}
+
+// alarmCall is one request to UniFi OS: in is its JSON body, out takes the
+// answer; both may be nil.
+type alarmCall struct {
+	method, url string
+	in, out     any
+}
+
+// callAs sends one request in the name of a source of the Alarm Manager.
+// UniFi OS refuses a read that has a body.
+func (n *notifier) callAs(ctx context.Context, source string, c alarmCall) error {
+	method, url, in, out := c.method, c.url, c.in, c.out
 	var sent io.Reader
 	if in != nil {
 		body, err := json.Marshal(in)
@@ -109,7 +125,7 @@ func (n *notifier) call(ctx context.Context, method, url string, in, out any) er
 	if in != nil {
 		req.Header.Set("Content-Type", "application/json")
 	}
-	req.Header.Set("X-Source", alarmSource)
+	req.Header.Set("X-Source", source)
 	resp, err := n.client.Do(req)
 	if err != nil {
 		return err
@@ -155,8 +171,9 @@ func (n *notifier) manifest() map[string]any {
 }
 
 // declare gives the Alarm Manager the triggers of the kit and, the first
-// time only, one alarm per trigger that tells the owner: alarms the owner
-// deleted since are not created again.
+// time only, one alarm per trigger that tells the owner. The alarms are
+// created among those of Drive, whose Alarm Manager page then lists them;
+// alarms the owner deleted since are not created again.
 func (n *notifier) declare(ctx context.Context) error {
 	if err := n.call(ctx, http.MethodPost, n.agent+"/api/v1/alarms/manifest", n.manifest(), nil); err != nil {
 		return err
@@ -180,7 +197,7 @@ func (n *notifier) declare(ctx context.Context) error {
 				"triggers_data": [][]map[string]any{{{"id": alarmSource + ":" + t.id}}},
 				"actions_data":  [][]map[string]any{{{"id": alarmSource + ":notify", "data": map[string]any{"receivers": []string{u.ID}}}}},
 			}
-			if err := n.call(ctx, http.MethodPost, n.agent+"/api/v1/alarms", alarm, nil); err != nil {
+			if err := n.callAs(ctx, alarmHome, alarmCall{method: http.MethodPost, url: n.agent + "/api/v1/alarms", in: alarm}); err != nil {
 				return err
 			}
 		}
