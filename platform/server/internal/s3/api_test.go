@@ -2,6 +2,9 @@ package s3_test
 
 import (
 	"context"
+	"crypto/hmac"
+	"crypto/sha256"
+	"encoding/hex"
 	"encoding/json"
 	"encoding/pem"
 	"encoding/xml"
@@ -18,7 +21,6 @@ import (
 	"strings"
 	"sync"
 	"testing"
-	"time"
 
 	"github.com/tommy31/unas-pro-kit/platform/server/internal/s3"
 	"github.com/tommy31/unas-pro-kit/platform/server/internal/testkit"
@@ -64,18 +66,78 @@ func s3Fail(w http.ResponseWriter, status int, code string) {
 	fmt.Fprintf(w, `<?xml version="1.0" encoding="UTF-8"?><Error><Code>%s</Code><Message>refused</Message></Error>`, code)
 }
 
-// signed reports whether a call carries the signature of the test key pair for exactly what arrived.
+// awsEscape encodes a name or a value of a query as AWS signature version 4
+// expects: everything but letters, digits, '-', '_', '.' and '~'.
+func awsEscape(text string) string {
+	var out strings.Builder
+	for i := 0; i < len(text); i++ {
+		c := text[i]
+		if c >= 'A' && c <= 'Z' || c >= 'a' && c <= 'z' || c >= '0' && c <= '9' || strings.IndexByte("-_.~", c) >= 0 {
+			out.WriteByte(c)
+			continue
+		}
+		fmt.Fprintf(&out, "%%%02X", c)
+	}
+	return out.String()
+}
+
+// canonicalQuery writes a query as the signature takes it: encoded, sorted by name then by value.
+func canonicalQuery(query url.Values) string {
+	parts := []string{}
+	for name, values := range query {
+		for _, value := range values {
+			parts = append(parts, awsEscape(name)+"="+awsEscape(value))
+		}
+	}
+	sort.Strings(parts)
+	return strings.Join(parts, "&")
+}
+
+// keyedHash returns the HMAC-SHA256 of a text.
+func keyedHash(key []byte, text string) []byte {
+	mac := hmac.New(sha256.New, key)
+	mac.Write([]byte(text))
+	return mac.Sum(nil)
+}
+
+// signed reports whether a call carries the AWS signature version 4 of the
+// test key pair for exactly what arrived: its method, path, query, the
+// headers it says it signed, and the hash of its content.
 func signed(req *http.Request) bool {
-	when, err := time.Parse("20060102T150405Z", req.Header.Get("X-Amz-Date"))
-	if err != nil {
+	const scheme = "AWS4-HMAC-SHA256"
+	auth := req.Header.Get("Authorization")
+	if !strings.HasPrefix(auth, scheme+" ") {
 		return false
 	}
-	check, err := http.NewRequest(req.Method, "https://"+req.Host+req.URL.RequestURI(), nil)
-	if err != nil {
+	fields := map[string]string{}
+	for _, part := range strings.Split(strings.TrimPrefix(auth, scheme+" "), ",") {
+		name, value, _ := strings.Cut(strings.TrimSpace(part), "=")
+		fields[name] = value
+	}
+	keyID, scope, _ := strings.Cut(fields["Credential"], "/")
+	if keyID != testKeyID {
 		return false
 	}
-	s3.SignV4(check, testKeyID, testSecret, req.Header.Get("X-Amz-Content-Sha256"), when)
-	return check.Header.Get("Authorization") == req.Header.Get("Authorization")
+	var headers strings.Builder
+	for _, name := range strings.Split(fields["SignedHeaders"], ";") {
+		value := req.Header.Get(name)
+		switch {
+		case name == "host":
+			value = req.Host
+		case name == "content-length" && value == "":
+			value = strconv.FormatInt(req.ContentLength, 10)
+		}
+		headers.WriteString(name + ":" + strings.Join(strings.Fields(value), " ") + "\n")
+	}
+	canonical := strings.Join([]string{req.Method, req.URL.EscapedPath(), canonicalQuery(req.URL.Query()), headers.String(),
+		fields["SignedHeaders"], req.Header.Get("X-Amz-Content-Sha256")}, "\n")
+	digest := sha256.Sum256([]byte(canonical))
+	toSign := scheme + "\n" + req.Header.Get("X-Amz-Date") + "\n" + scope + "\n" + hex.EncodeToString(digest[:])
+	key := []byte("AWS4" + testSecret)
+	for _, part := range strings.Split(scope, "/") {
+		key = keyedHash(key, part)
+	}
+	return hex.EncodeToString(keyedHash(key, toSign)) == fields["Signature"]
 }
 
 // ServeHTTP routes one call to the service, a bucket or an object.
@@ -547,7 +609,7 @@ func TestUsageCountsEveryObjectBelowAPrefix(t *testing.T) {
 		t.Fatal(err)
 	}
 	seen := 0
-	complete, err := client.Walk(context.Background(), "backup", "", 2, func(string, int64) bool { seen++; return true })
+	complete, err := client.Walk(context.Background(), s3.Place{Bucket: "backup", Prefix: ""}, 2, func(string, int64) bool { seen++; return true })
 	if err != nil || complete || seen != 2*s3.ListPageKeys {
 		t.Errorf("walk limited to 2 pages: complete %t, %d objects, %v", complete, seen, err)
 	}

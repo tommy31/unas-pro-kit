@@ -328,7 +328,7 @@ func createBucket(ctx context.Context, c *s3Client, _ *http.Request, body json.R
 	if !bucketNamePattern.MatchString(in.Name) {
 		return nil, web.BadRequest("bucket name: 3 to 63 lower-case letters, digits or '-', starting and ending with a letter or digit")
 	}
-	if err := c.call(ctx, http.MethodPut, in.Name, nil, nil); err != nil {
+	if err := c.createBucket(ctx, in.Name); err != nil {
 		return nil, err
 	}
 	return bucketJSON{Name: in.Name}, nil
@@ -353,11 +353,11 @@ func deleteBucket(ctx context.Context, c *s3Client, req *http.Request, _ json.Ra
 	if err != nil {
 		return nil, err
 	}
-	deleted, err := c.purge(ctx, bucket, "", expect)
+	deleted, err := c.purge(ctx, Place{Bucket: bucket}, expect)
 	if err != nil {
 		return nil, err
 	}
-	if err := c.call(ctx, http.MethodDelete, bucket, nil, nil); err != nil {
+	if err := c.deleteBucket(ctx, bucket); err != nil {
 		return nil, err
 	}
 	return map[string]int{"deleted": deleted}, nil
@@ -376,7 +376,7 @@ func deleteFolder(ctx context.Context, c *s3Client, req *http.Request, _ json.Ra
 	if prefix == "" {
 		return nil, web.BadRequest("prefix: the folder to delete")
 	}
-	deleted, err := c.purge(ctx, bucket, prefix, expect)
+	deleted, err := c.purge(ctx, Place{Bucket: bucket, Prefix: prefix}, expect)
 	if err != nil {
 		return nil, err
 	}
@@ -399,21 +399,11 @@ func listObjects(ctx context.Context, c *s3Client, req *http.Request, _ json.Raw
 	if err := errors.Join(CheckBucket(bucket), checkPrefix(prefix)); err != nil {
 		return nil, firstRefusal(err)
 	}
-	page, err := c.list(ctx, bucket, prefix, req.URL.Query().Get("token"), true)
+	page, err := c.list(ctx, Place{Bucket: bucket, Prefix: prefix}, req.URL.Query().Get("token"), true)
 	if err != nil {
 		return nil, err
 	}
-	doc := ListingJSON{Bucket: bucket, Prefix: prefix, Folders: []string{}, Objects: []objectJSON{}}
-	for _, folder := range page.Prefixes {
-		doc.Folders = append(doc.Folders, folder.Prefix)
-	}
-	for _, object := range page.Contents {
-		doc.Objects = append(doc.Objects, objectJSON{Key: object.Key, Size: object.Size, Modified: object.LastModified})
-	}
-	if page.IsTruncated {
-		doc.Next = page.Next
-	}
-	return doc, nil
+	return ListingJSON{Bucket: bucket, Prefix: prefix, Folders: page.folders, Objects: page.objects, Next: page.next}, nil
 }
 
 // measure answers GET /ext/s3/buckets/{bucket}/usage?prefix=P: how many objects there are below a prefix, and their size.
@@ -424,7 +414,7 @@ func measure(ctx context.Context, c *s3Client, req *http.Request, _ json.RawMess
 	}
 	var usage s3UsageJSON
 	until := time.Now().Add(s3UsageBudget)
-	complete, err := c.Walk(ctx, bucket, prefix, maxUsagePages, func(_ string, size int64) bool {
+	complete, err := c.Walk(ctx, Place{Bucket: bucket, Prefix: prefix}, maxUsagePages, func(_ string, size int64) bool {
 		usage.Objects++
 		usage.Bytes += size
 		return time.Now().Before(until)
@@ -439,18 +429,11 @@ func objectExists(ctx context.Context, c *s3Client, req *http.Request, _ json.Ra
 	if err := errors.Join(CheckBucket(bucket), checkKey(key)); err != nil {
 		return nil, firstRefusal(err)
 	}
-	resp, err := c.send(ctx, http.MethodHead, bucket+"/"+key, nil, nil, 0)
+	found, err := c.exists(ctx, bucket, key)
 	if err != nil {
 		return nil, err
 	}
-	defer resp.Body.Close()
-	switch resp.StatusCode {
-	case http.StatusOK:
-		return map[string]bool{"exists": true}, nil
-	case http.StatusNotFound:
-		return map[string]bool{"exists": false}, nil
-	}
-	return nil, RefusalOf(resp)
+	return map[string]bool{"exists": found}, nil
 }
 
 // deleteObject answers DELETE /ext/s3/buckets/{bucket}/object?key=K.
@@ -459,7 +442,7 @@ func deleteObject(ctx context.Context, c *s3Client, req *http.Request, _ json.Ra
 	if err := errors.Join(CheckBucket(bucket), checkKey(key)); err != nil {
 		return nil, firstRefusal(err)
 	}
-	if err := c.call(ctx, http.MethodDelete, bucket+"/"+key, nil, nil); err != nil {
+	if err := c.deleteObject(ctx, bucket, key); err != nil {
 		return nil, err
 	}
 	return map[string]string{"deleted": key}, nil
