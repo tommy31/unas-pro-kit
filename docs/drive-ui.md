@@ -58,13 +58,13 @@ kit.override("drive/iscsi/RemoveLunDialog", function (drive) {
 });
 ```
 
-`kit.page` registers a page with its address and its menu entry; `kit.define` registers a piece other files use. `platform/ui/core/kit.js` and `toolsFor` in `platform/ui/core/react.js` describe what a file receives.
+`kit.page` registers a page with its address and its menu entry; `kit.define` registers a piece other files use. `kit.portal` registers a change to a page that UniFi OS draws itself, as its Updates page: the file returns `{ address, place(document) }` and works on the document, because the React of the portal is not the one of Drive (`platform/ui/core/portal.js`). The files of `portal/` are tested with jsdom, against the markup of the real page. `platform/ui/core/kit.js` and `toolsFor` in `platform/ui/core/react.js` describe what a file receives.
 
 **Build, test, deploy.** From the root of the repository:
 
 ```bash
 # Tests, with the real React 18
-docker run --rm -v "$PWD/platform/ui:/src:ro" node:22-alpine sh -c 'mkdir /deps && cd /deps && npm install --silent --no-audit --no-fund react@18.3.1 react-test-renderer@18.3.1 && NODE_PATH=/deps/node_modules node --test "/src/tests/**/*.test.js"'
+docker run --rm -v "$PWD/platform/ui:/src:ro" node:22-alpine sh -c 'mkdir /deps && cd /deps && npm install --silent --no-audit --no-fund react@18.3.1 react-test-renderer@18.3.1 jsdom@24.1.3 && NODE_PATH=/deps/node_modules node --test "/src/tests/**/*.test.js"'
 
 # Build: writes out/ui/unas-kit-override.js and its mark
 docker run --rm -v "$PWD:/repo" node:22-alpine node /repo/platform/ui/build.js

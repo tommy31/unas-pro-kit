@@ -16,12 +16,12 @@ const vm = require("node:vm");
 const ROOT = __dirname;
 const NAME = "unas-kit-override.js";
 // The engine, in the order it reads. Its files share one function, and so their names.
-const CORE = ["core/kit.js", "core/webpack.js", "core/api.js", "core/react.js", "core/inspect.js"];
+const CORE = ["core/kit.js", "core/webpack.js", "core/api.js", "core/react.js", "core/portal.js", "core/inspect.js"];
 // The end of the script: it starts the engine once every file below has registered itself.
 const LAST = "core/start.js";
 // The folders whose files register themselves under their own path: what the kit draws, then the
-// screens of Drive it changes.
-const FOLDERS = ["pages", "drive"];
+// screens of Drive it changes, then the pages of UniFi OS it changes.
+const FOLDERS = ["pages", "drive", "portal"];
 const HEAD = [
   "// unas-pro-kit: appended by nginx to the main script of UniFi Drive. This line is expendable: it joins the last line of that script when that line has no end.",
   "// React override, assembled by build.js from the files named below: change those files, never this one.",
@@ -63,7 +63,7 @@ function sourceOf(root, file) {
 // mark a file leaves in the page, and its line in the state, must lead back to that file.
 function registered(file, text) {
   const id = file.slice(0, -".js".length);
-  const calls = Array.from(text.matchAll(/\bkit\.(?:override|page|define)\(\s*"([^"]*)"/g), (call) => call[1]);
+  const calls = Array.from(text.matchAll(/\bkit\.(?:override|page|define|portal)\(\s*"([^"]*)"/g), (call) => call[1]);
   if (calls.length !== 1 || calls[0] !== id) {
     throw new Error(file + " must register itself once, as \"" + id + "\"; it registers: " + (calls.join(", ") || "nothing"));
   }
