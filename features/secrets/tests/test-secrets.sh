@@ -347,6 +347,7 @@ check "Secrets API started" curl -s -o /dev/null http://127.0.0.1:16092/
 check "nginx rules applied again" grep -qx "restart unas-kit-nginx.service" "$SHIM/calls"
 check "HTTPS listener answers for the address" curl -sf -o /dev/null --cacert "$VAULT/tls.crt" https://127.0.0.2:8443/v1/sys/seal-status
 check "HTTPS listener answers for the name" answers_over_tls unas.lan
+check "the network address serves the HTTPS port and nothing else" bash -c "[ \"\$(ss -Hltn | awk '{print \$4}' | grep '^127.0.0.2:' | tr '\n' ' ')\" = '127.0.0.2:8443 ' ]"
 check "no plain HTTP on the HTTPS listener" bash -c "! curl -sf -o /dev/null http://127.0.0.2:8443/v1/sys/seal-status"
 check "root token not printed" bash -c "! grep -qF \"\$(python3 -c 'import json; print(json.load(open(\"$SECRETS/init.json\"))[\"root_token\"])')\" /run/output"
 check "token of the Secrets API not printed" bash -c "! grep -qF \"\$(cat $SECRETS/secretsd-token)\" /run/output"
@@ -542,7 +543,7 @@ check "exit status 0" succeeded
 check "no certificate" test ! -e "$VAULT/tls.crt"
 check "one listener, on the loopback" [ "$(grep -c '^listener' "$SECRETS/bao.hcl")" -eq 1 ]
 check "vault open" "$BAO" status
-check "nothing listens outside the loopback" bash -c "! ss -Hltn | grep -E ':(8200|8201|16092) ' | grep -qv '127.0.0.1:'"
+check "nothing listens outside the loopback" bash -c "! ss -Hltn | grep -E ':(8200|8201|8202|16092) ' | grep -qv '127.0.0.1:'"
 run_uninstall --delete-data
 
 echo "failures: $failures"

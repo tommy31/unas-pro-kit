@@ -58,6 +58,9 @@ DOWNLOAD_TIMEOUT=600
 # The vault and the Secrets API talk on the loopback. The unit of the API names the same addresses.
 VAULT_PORT=8200
 CLUSTER_PORT=8201
+# OpenBao opens a cluster port for each listener. The vault has one node: the one of the HTTPS listener is
+# kept on the loopback, so that the network sees the HTTPS port and nothing else.
+HTTPS_CLUSTER_PORT=8202
 API_PORT=16092
 export BAO_ADDR=http://127.0.0.1:$VAULT_PORT
 # Name of the KV v2 mount, as the unit of the Secrets API names it.
@@ -195,7 +198,10 @@ check_system() {
     check_port_free "$VAULT_PORT" "$VAULT_UNIT"
     check_port_free "$CLUSTER_PORT" "$VAULT_UNIT"
     check_port_free "$API_PORT" "$API_UNIT"
-    [ -z "$LISTEN_ADDRESS" ] || check_port_free "$SECRETS_PORT" "$VAULT_UNIT"
+    if [ -n "$LISTEN_ADDRESS" ]; then
+        check_port_free "$SECRETS_PORT" "$VAULT_UNIT"
+        check_port_free "$HTTPS_CLUSTER_PORT" "$VAULT_UNIT"
+    fi
 }
 
 # Tell whether the certificate was made for this address or name of SECRETS_HOSTS.
@@ -285,6 +291,7 @@ CONFIG
 # The clients of the network, over HTTPS only.
 listener "tcp" {
   address = "$LISTEN_ADDRESS:$SECRETS_PORT"
+  cluster_address = "127.0.0.1:$HTTPS_CLUSTER_PORT"
   tls_cert_file = "$CERT"
   tls_key_file = "$KEY"
   tls_min_version = "tls12"
