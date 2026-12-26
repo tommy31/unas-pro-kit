@@ -20,7 +20,12 @@ var (
 	// volumeIDPattern is the only shape of name the NAS accepts from this driver:
 	// its token can touch nothing else, and the name is safe in a path or an IQN.
 	volumeIDPattern = regexp.MustCompile(`^pvc-[a-z0-9-]{1,59}$`)
-	iqnPattern      = regexp.MustCompile(`^iqn\.[0-9]{4}-[0-9]{2}\.[a-z0-9][a-z0-9.-]*(:[a-z0-9._:-]+)?$`)
+	// snapshotNamePattern is the name the snapshotter gives to a snapshot it
+	// asks for, and nasSnapshotPattern the identifier of one the NAS took by
+	// itself, which a VolumeSnapshotContent written by hand may point to.
+	snapshotNamePattern = regexp.MustCompile(`^snapshot-[a-z0-9-]{1,59}$`)
+	nasSnapshotPattern  = regexp.MustCompile(`^[0-9]{8}T[0-9]{6}Z(-auto|-stop)?$`)
+	iqnPattern          = regexp.MustCompile(`^iqn\.[0-9]{4}-[0-9]{2}\.[a-z0-9][a-z0-9.-]*(:[a-z0-9._:-]+)?$`)
 )
 
 // validIQN reports whether name is an iSCSI qualified name the NAS accepts.

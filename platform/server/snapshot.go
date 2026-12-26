@@ -32,17 +32,41 @@ const (
 	ficlone         = 0x40049409 // FICLONE on Linux
 )
 
-var snapshotIDPattern = regexp.MustCompile(`^[0-9]{8}T[0-9]{6}Z(` + scheduledSuffix + `|` + beforeStopSuffix + `)?$`)
+// kubernetesMark comes before the name Kubernetes gave to a snapshot, in the
+// identifier of that snapshot.
+const kubernetesMark = "-k8s-"
+
+var (
+	// The token of the driver only reaches snapshots named like those of the
+	// Kubernetes snapshotter.
+	snapshotNamePattern = regexp.MustCompile(`^snapshot-[a-z0-9-]{1,59}$`)
+	snapshotIDPattern   = regexp.MustCompile(`^[0-9]{8}T[0-9]{6}Z(` + scheduledSuffix + `|` + beforeStopSuffix + `|` + kubernetesMark + `snapshot-[a-z0-9-]{1,59})?$`)
+)
 
 // snapshotJSON is one point-in-time copy of a LUN image. Scheduled tells
-// whether a schedule took it, and BeforeStop whether the stop of the NAS
-// did: what took a snapshot may delete it.
+// whether a schedule took it, BeforeStop whether the stop of the NAS did,
+// and Kubernetes the name of the one a cluster took: what took a snapshot
+// may delete it.
 type snapshotJSON struct {
 	ID         string    `json:"id"`
 	CreatedAt  time.Time `json:"createdAt"`
 	SizeBytes  int64     `json:"sizeBytes"`
 	Scheduled  bool      `json:"scheduled"`
 	BeforeStop bool      `json:"beforeStop,omitempty"`
+	Kubernetes string    `json:"kubernetes,omitempty"`
+}
+
+// readSnapshotID tells when a snapshot was taken, and by what, from its
+// identifier. It refuses the name of a file that is not a snapshot.
+func readSnapshotID(id string) (snapshotJSON, bool) {
+	stamp, held, byKubernetes := strings.Cut(id, kubernetesMark)
+	stamp, scheduled := strings.CutSuffix(stamp, scheduledSuffix)
+	stamp, beforeStop := strings.CutSuffix(stamp, beforeStopSuffix)
+	created, err := time.Parse(snapshotLayout, stamp)
+	if err != nil || (byKubernetes && !snapshotNamePattern.MatchString(held)) {
+		return snapshotJSON{}, false
+	}
+	return snapshotJSON{ID: id, CreatedAt: created, Scheduled: scheduled, BeforeStop: beforeStop, Kubernetes: held}, true
 }
 
 // snapshotImage is the image file of one snapshot.
@@ -123,17 +147,16 @@ func listSnapshots(b backstore) ([]snapshotJSON, error) {
 	list := []snapshotJSON{}
 	for _, e := range entries {
 		id, isImage := strings.CutSuffix(e.Name(), ".img")
-		stamp, scheduled := strings.CutSuffix(id, scheduledSuffix)
-		stamp, beforeStop := strings.CutSuffix(stamp, beforeStopSuffix)
-		created, err := time.Parse(snapshotLayout, stamp)
-		if !isImage || err != nil {
+		snap, ours := readSnapshotID(id)
+		if !isImage || !ours {
 			continue // not one of ours: never listed, never deleted
 		}
 		info, err := e.Info()
 		if err != nil {
 			return nil, fmt.Errorf("snapshot %s of %s: %w", id, b.Name, err)
 		}
-		list = append(list, snapshotJSON{ID: id, CreatedAt: created, SizeBytes: info.Size(), Scheduled: scheduled, BeforeStop: beforeStop})
+		snap.SizeBytes = info.Size()
+		list = append(list, snap)
 	}
 	sort.Slice(list, func(i, j int) bool { return list[i].ID < list[j].ID })
 	return list, nil
@@ -271,7 +294,38 @@ func (wr *writer) snapshotAs(b backstore, suffix string) (snapshotJSON, error) {
 	if err != nil {
 		return snapshotJSON{}, err
 	}
-	return snapshotJSON{ID: id, CreatedAt: created, SizeBytes: b.SizeBytes, Scheduled: suffix == scheduledSuffix, BeforeStop: suffix == beforeStopSuffix}, nil
+	taken, _ := readSnapshotID(id)
+	taken.SizeBytes = b.SizeBytes
+	return taken, nil
+}
+
+// heldByKubernetes returns the names of the snapshots of a LUN that a
+// cluster took. Only that cluster deletes them: it would otherwise go on
+// offering a snapshot that is gone.
+func heldByKubernetes(b backstore) ([]string, error) {
+	all, err := listSnapshots(b)
+	if err != nil {
+		return nil, err
+	}
+	held := []string{}
+	for _, snap := range all {
+		if snap.Kubernetes != "" {
+			held = append(held, snap.Kubernetes)
+		}
+	}
+	return held, nil
+}
+
+// checkNotHeld refuses to delete a LUN whose snapshots a cluster still holds.
+func checkNotHeld(b backstore) error {
+	held, err := heldByKubernetes(b)
+	if err != nil {
+		return err
+	}
+	if len(held) > 0 {
+		return conflict("%q has %d snapshots taken by Kubernetes (%s): delete their VolumeSnapshot first", b.Name, len(held), strings.Join(held, ", "))
+	}
+	return nil
 }
 
 // snapshotFile returns the image of one snapshot of a LUN, which must exist.
@@ -306,6 +360,9 @@ func (wr *writer) deleteSnapshot(snap string) change {
 		if err != nil {
 			return nil, err
 		}
+		if _, held, byKubernetes := strings.Cut(snap, kubernetesMark); byKubernetes {
+			return nil, conflict("this snapshot was taken by Kubernetes: delete its VolumeSnapshot, %s", held)
+		}
 		if err := os.Remove(image.File); err != nil {
 			return nil, fmt.Errorf("delete snapshot %s of %s: %w", snap, b.Name, err)
 		}
@@ -314,8 +371,8 @@ func (wr *writer) deleteSnapshot(snap string) change {
 }
 
 // deleteSnapshots answers DELETE /ext/luns/{id}/snapshots: it deletes every
-// snapshot of a LUN, taken by hand or by its schedule, then their directory.
-// The LUN and its schedule stay as they are.
+// snapshot of a LUN, taken by hand, by its schedule or at a stop of the NAS,
+// then their directory. Those a cluster took, the LUN and its schedule stay.
 func (wr *writer) deleteSnapshots(_ context.Context, id string, _ json.RawMessage) (any, error) {
 	b, err := wr.lunInDir(id)
 	if err != nil {
@@ -328,25 +385,29 @@ func (wr *writer) deleteSnapshots(_ context.Context, id string, _ json.RawMessag
 	return map[string]int{"deleted": deleted}, nil
 }
 
-// removeSnapshots deletes every snapshot of a LUN, then their directory, and
-// returns how many it deleted.
+// removeSnapshots deletes every snapshot of a LUN but those a cluster took,
+// then their directory, and returns how many it deleted.
 func removeSnapshots(b backstore) (int, error) {
 	all, err := listSnapshots(b)
 	if err != nil {
 		return 0, err
 	}
-	dir := snapshotsOf(b)
+	dir, deleted := snapshotsOf(b), 0
 	for _, snap := range all {
+		if snap.Kubernetes != "" {
+			continue
+		}
 		if err := os.Remove(filepath.Join(dir, snap.ID+".img")); err != nil {
 			return 0, fmt.Errorf("delete snapshot %s of %s: %w", snap.ID, b.Name, err)
 		}
+		deleted++
 	}
-	// A directory that holds files that are not snapshots is left with them.
+	// A directory that still holds files is left with them.
 	err = os.Remove(dir)
 	if err != nil && !errors.Is(err, os.ErrNotExist) && !errors.Is(err, syscall.ENOTEMPTY) {
 		return 0, fmt.Errorf("remove the snapshot directory of %s: %w", b.Name, err)
 	}
-	return len(all), nil
+	return deleted, nil
 }
 
 // restoreSnapshot answers POST /ext/luns/{id}/snapshots/{snap}/restore: it

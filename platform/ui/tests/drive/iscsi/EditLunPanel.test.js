@@ -52,6 +52,13 @@ async function panel(fake, props = {}, modules = ALL) {
   return { ...loaded, drawn: await render(React.createElement(LunPanel, { lun: LUN, ...props })) };
 }
 
+test("a snapshot that Kubernetes took is told so and has no Delete: its VolumeSnapshot deletes it", async () => {
+  const fake = server();
+  fake.kept.snapshots = [{ id: "20261224T120000Z-k8s-snapshot-1", createdAt: "2026-12-24T12:00:00Z", sizeBytes: 5, scheduled: false, kubernetes: "snapshot-1" }];
+  const { drawn } = await panel(fake);
+  assert.match(text(drawn), new RegExp("Snapshot List " + when("2026-12-24T12:00:00Z").replace(/[.*+?^${}()|[\]\\]/g, "\\$&") + " \\(Kubernetes\\) = RestoreRevert Delete All"));
+});
+
 test("two cards come after the card that removes the LUN: the space and the schedule of the snapshots, then their list", async () => {
   const fake = server();
   const { state, errors, drawn } = await panel(fake);

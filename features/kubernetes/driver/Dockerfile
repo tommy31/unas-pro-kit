@@ -2,7 +2,7 @@
 
 # Image of unas-csi-driver-iscsi, for the controller and for the node plugin.
 # Build from this directory:
-#   docker build --platform linux/amd64 --build-arg VERSION=0.1.0 -t unas-csi-driver-iscsi:0.1.0 .
+#   docker build --platform linux/amd64 --build-arg VERSION=0.2.0 -t unas-csi-driver-iscsi:0.2.0 .
 
 # The compiler runs on the build machine and cross-compiles: no emulation of Go.
 FROM --platform=$BUILDPLATFORM golang:1.27 AS build

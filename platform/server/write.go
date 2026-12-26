@@ -347,6 +347,9 @@ func (wr *writer) deleteLUN(ctx context.Context, id string, _ json.RawMessage) (
 			return nil, conflict("LUN %q is in use by %s: disconnect it first", found.Name, strings.Join(hosts, ", "))
 		}
 	}
+	if err := checkNotHeld(*found); err != nil {
+		return nil, err
+	}
 	if err := wr.lio.apply(ctx, "delete_lun", map[string]any{"name": found.Name}); err != nil {
 		return nil, err
 	}

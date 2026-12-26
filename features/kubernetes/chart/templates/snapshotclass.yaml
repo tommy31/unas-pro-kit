@@ -1,0 +1,13 @@
+{{- if and .Values.snapshots.enabled .Values.snapshots.class.create }}
+{{- if not (has .Values.snapshots.class.deletionPolicy (list "Delete" "Retain")) }}
+{{- fail (printf "snapshots.class.deletionPolicy must be Delete or Retain (got %q)" (toString .Values.snapshots.class.deletionPolicy)) }}
+{{- end }}
+apiVersion: snapshot.storage.k8s.io/v1
+kind: VolumeSnapshotClass
+metadata:
+  name: {{ .Values.snapshots.class.name }}
+  labels:
+    {{- include "unas-csi.labels" . | nindent 4 }}
+driver: {{ include "unas-csi.driverName" . }}
+deletionPolicy: {{ .Values.snapshots.class.deletionPolicy }}
+{{- end }}

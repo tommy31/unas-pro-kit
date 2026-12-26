@@ -190,12 +190,13 @@ kit.override("drive/iscsi/EditLunPanel", function (drive) {
     var taken = snapshots.map(function (snapshot) {
       var day = dateText(snapshot.createdAt);
       return {
-        label: day + (snapshot.scheduled ? " (Scheduled)" : snapshot.beforeStop ? " (Before a Stop of the NAS)" : ""),
+        label: day + (snapshot.scheduled ? " (Scheduled)" : snapshot.beforeStop ? " (Before a Stop of the NAS)" : snapshot.kubernetes ? " (Kubernetes)" : ""),
         value: create(ui.Row, { gap: "8px" },
           own[snapshot.id] === undefined ? null : create(ui.Text, { variant: "body-secondary" }, sizeText(own[snapshot.id])),
           create(ui.Link, { isDisabled: change.busy, onClick: function () { opened[1](snapshot.id); } }, "Restore"),
           revert(day, path + "snapshots/" + snapshot.id),
-          removal("Delete", "Delete Snapshot", "The snapshot of " + props.lun.name + " taken on " + day + " is deleted. This cannot be undone.", path + "snapshots/" + snapshot.id)),
+          // A snapshot that a cluster took is deleted there, with its VolumeSnapshot.
+          snapshot.kubernetes ? null : removal("Delete", "Delete Snapshot", "The snapshot of " + props.lun.name + " taken on " + day + " is deleted. This cannot be undone.", path + "snapshots/" + snapshot.id)),
         extraContent: opened[0] === snapshot.id ? create(Restore, {
           path: path + "snapshots/" + snapshot.id, name: props.lun.name + "-restored", onClose: close, onDone: refresh,
         }) : null,

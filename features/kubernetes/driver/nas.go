@@ -43,11 +43,27 @@ type volume struct {
 	ActiveInitiators []string `json:"activeInitiators"`
 }
 
-// volumeSpec is the body of PUT /volumes/{name}.
+// volumeSpec is the body of PUT /volumes/{name}. With a source, the volume
+// starts with the data of a snapshot.
 type volumeSpec struct {
-	SizeBytes  int64 `json:"sizeBytes"`
-	Thick      bool  `json:"thick"`
-	WriteCache bool  `json:"writeCache"`
+	SizeBytes  int64        `json:"sizeBytes"`
+	Thick      bool         `json:"thick"`
+	WriteCache bool         `json:"writeCache"`
+	Source     *snapshotRef `json:"source,omitempty"`
+}
+
+// snapshotRef names one snapshot of a volume on the NAS.
+type snapshotRef struct {
+	Volume   string `json:"volume"`
+	Snapshot string `json:"snapshot"`
+}
+
+// snapshot is one snapshot the NAS took for Kubernetes.
+type snapshot struct {
+	Name      string    `json:"name"`
+	Volume    string    `json:"volume"`
+	CreatedAt time.Time `json:"createdAt"`
+	SizeBytes int64     `json:"sizeBytes"`
 }
 
 // nasError is a call the NAS answered with something else than a success.
@@ -161,29 +177,53 @@ func (c *nasClient) removeInitiator(ctx context.Context, name, iqn string) error
 	return err
 }
 
+// snapshotPath is the address of one snapshot of a volume in the API.
+func snapshotPath(ref snapshotRef) string {
+	return volumePath(ref.Volume) + "/snapshots/" + url.PathEscape(ref.Snapshot)
+}
+
+// createSnapshot asks for a snapshot of a volume. Asking again under the
+// same name returns the snapshot already taken.
+func (c *nasClient) createSnapshot(ctx context.Context, ref snapshotRef) (snapshot, error) {
+	var snap snapshot
+	err := c.send(ctx, http.MethodPut, snapshotPath(ref), nil, &snap)
+	return snap, err
+}
+
+// deleteSnapshot removes a snapshot that Kubernetes took.
+func (c *nasClient) deleteSnapshot(ctx context.Context, ref snapshotRef) error {
+	return c.send(ctx, http.MethodDelete, snapshotPath(ref), nil, &struct{}{})
+}
+
 // call sends one authenticated request and decodes the volume it answers.
 func (c *nasClient) call(ctx context.Context, method, path string, body any) (volume, error) {
+	var vol volume
+	err := c.send(ctx, method, path, body, &vol)
+	return vol, err
+}
+
+// send sends one authenticated request and decodes its answer into out.
+func (c *nasClient) send(ctx context.Context, method, path string, body, out any) error {
 	req, err := c.request(ctx, method, path, body)
 	if err != nil {
-		return volume{}, err
+		return err
 	}
 	resp, err := c.http.Do(req)
 	if err != nil {
-		return volume{}, fmt.Errorf("%s %s: %w", method, path, err)
+		return fmt.Errorf("%s %s: %w", method, path, err)
 	}
 	defer resp.Body.Close()
 	raw, err := io.ReadAll(io.LimitReader(resp.Body, maxResponseBytes))
 	if err != nil {
-		return volume{}, fmt.Errorf("%s %s: read answer: %w", method, path, err)
+		return fmt.Errorf("%s %s: read answer: %w", method, path, err)
 	}
 	if resp.StatusCode < 200 || resp.StatusCode > 299 {
-		return volume{}, refusal(resp.StatusCode, raw)
+		return refusal(resp.StatusCode, raw)
 	}
-	var vol volume
-	if err := json.Unmarshal(raw, &vol); err != nil {
-		return volume{}, fmt.Errorf("%s %s: answer is not the expected JSON: %w", method, path, err)
+	if err := json.Unmarshal(raw, out); err != nil {
+		return fmt.Errorf("%s %s: answer is not the expected JSON: %w", method, path, err)
 	}
-	return vol, nil
+	return nil
 }
 
 // request builds one call with the bearer token and, when given, a JSON body.

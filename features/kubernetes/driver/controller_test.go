@@ -173,6 +173,7 @@ func TestNASErrorMapping(t *testing.T) {
 		want   codes.Code
 	}{
 		{"out of space", http.StatusBadRequest, `{"err":{"code":"ErrBadRequest","msg":"not enough free space: 10 bytes asked, 5 free"}}`, codes.ResourceExhausted},
+		{"under the reserve", http.StatusConflict, `{"err":{"code":"ErrConflict","msg":"not enough free space on the volume: 9% free, copies stop under 10%"}}`, codes.ResourceExhausted},
 		{"bad request", http.StatusBadRequest, `{"err":{"code":"ErrBadRequest","msg":"size must be a multiple of 512"}}`, codes.InvalidArgument},
 		{"unavailable", http.StatusServiceUnavailable, `{"err":{"code":"ErrUnavailable","msg":"LUN directory is not mounted"}}`, codes.Unavailable},
 		{"forbidden", http.StatusForbidden, `{"err":{"code":"ErrForbidden","msg":"wrong token"}}`, codes.PermissionDenied},
@@ -453,7 +454,7 @@ func TestControllerCapabilities(t *testing.T) {
 	for _, capability := range resp.GetCapabilities() {
 		got[capability.GetRpc().GetType()] = true
 	}
-	if len(got) != 2 || !got[csi.ControllerServiceCapability_RPC_CREATE_DELETE_VOLUME] || !got[csi.ControllerServiceCapability_RPC_PUBLISH_UNPUBLISH_VOLUME] {
+	if len(got) != 3 || !got[csi.ControllerServiceCapability_RPC_CREATE_DELETE_VOLUME] || !got[csi.ControllerServiceCapability_RPC_PUBLISH_UNPUBLISH_VOLUME] || !got[csi.ControllerServiceCapability_RPC_CREATE_DELETE_SNAPSHOT] {
 		t.Fatalf("capabilities %v", got)
 	}
 }

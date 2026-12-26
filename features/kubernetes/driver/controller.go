@@ -42,11 +42,12 @@ type volumeParams struct {
 	writeCache bool
 }
 
-// ControllerGetCapabilities announces creation, deletion and attachment only.
+// ControllerGetCapabilities announces creation, deletion, attachment and snapshots.
 func (c *controllerServer) ControllerGetCapabilities(context.Context, *csi.ControllerGetCapabilitiesRequest) (*csi.ControllerGetCapabilitiesResponse, error) {
 	supported := []csi.ControllerServiceCapability_RPC_Type{
 		csi.ControllerServiceCapability_RPC_CREATE_DELETE_VOLUME,
 		csi.ControllerServiceCapability_RPC_PUBLISH_UNPUBLISH_VOLUME,
+		csi.ControllerServiceCapability_RPC_CREATE_DELETE_SNAPSHOT,
 	}
 	resp := &csi.ControllerGetCapabilitiesResponse{}
 	for _, kind := range supported {
@@ -57,7 +58,8 @@ func (c *controllerServer) ControllerGetCapabilities(context.Context, *csi.Contr
 	return resp, nil
 }
 
-// CreateVolume asks the NAS for one LUN behind its own target, named after the claim.
+// CreateVolume asks the NAS for one LUN behind its own target, named after
+// the claim, blank or with the data of a snapshot.
 func (c *controllerServer) CreateVolume(ctx context.Context, req *csi.CreateVolumeRequest) (*csi.CreateVolumeResponse, error) {
 	name := req.GetName()
 	params, spec, err := createRequest(req)
@@ -78,6 +80,7 @@ func (c *controllerServer) CreateVolume(ctx context.Context, req *csi.CreateVolu
 	return &csi.CreateVolumeResponse{Volume: &csi.Volume{
 		VolumeId:      vol.Name,
 		CapacityBytes: vol.SizeBytes,
+		ContentSource: req.GetVolumeContentSource(),
 		VolumeContext: map[string]string{
 			contextPortal:    params.portal,
 			contextTargetIQN: vol.TargetIQN,
@@ -91,8 +94,9 @@ func createRequest(req *csi.CreateVolumeRequest) (volumeParams, volumeSpec, erro
 	if !volumeIDPattern.MatchString(req.GetName()) {
 		return volumeParams{}, volumeSpec{}, status.Errorf(codes.InvalidArgument, "volume name %.80q must match %s", req.GetName(), volumeIDPattern)
 	}
-	if req.GetVolumeContentSource() != nil {
-		return volumeParams{}, volumeSpec{}, status.Error(codes.InvalidArgument, "a volume cannot be created from a snapshot or another volume")
+	source, err := contentSource(req.GetVolumeContentSource())
+	if err != nil {
+		return volumeParams{}, volumeSpec{}, err
 	}
 	if err := checkCapabilities(req.GetVolumeCapabilities()); err != nil {
 		return volumeParams{}, volumeSpec{}, err
@@ -105,7 +109,23 @@ func createRequest(req *csi.CreateVolumeRequest) (volumeParams, volumeSpec, erro
 	if err != nil {
 		return volumeParams{}, volumeSpec{}, err
 	}
-	return params, volumeSpec{SizeBytes: size, Thick: params.thick, WriteCache: params.writeCache}, nil
+	return params, volumeSpec{SizeBytes: size, Thick: params.thick, WriteCache: params.writeCache, Source: source}, nil
+}
+
+// contentSource returns the snapshot a new volume starts from, or nil for a
+// blank volume. A copy of another volume is not supported.
+func contentSource(source *csi.VolumeContentSource) (*snapshotRef, error) {
+	if source == nil {
+		return nil, nil
+	}
+	if source.GetSnapshot() == nil {
+		return nil, status.Error(codes.InvalidArgument, "a volume can be created from a snapshot, not from another volume")
+	}
+	ref, ok := splitSnapshotID(source.GetSnapshot().GetSnapshotId())
+	if !ok {
+		return nil, status.Errorf(codes.NotFound, "no snapshot %.130q", source.GetSnapshot().GetSnapshotId())
+	}
+	return &ref, nil
 }
 
 // checkCapabilities refuses a request without capabilities or with one the driver cannot honour.
@@ -324,11 +344,11 @@ func nasStatus(err error, conflict codes.Code) error {
 	default:
 		return status.Errorf(codes.Unavailable, "the NAS cannot be reached: %v", err)
 	}
+	if strings.HasPrefix(refused.msg, outOfSpacePrefix) && (refused.code == codeBadRequest || refused.code == codeConflict) {
+		return status.Error(codes.ResourceExhausted, refused.msg)
+	}
 	if refused.code == codeConflict {
 		return status.Error(conflict, refused.msg)
-	}
-	if refused.code == codeBadRequest && strings.HasPrefix(refused.msg, outOfSpacePrefix) {
-		return status.Error(codes.ResourceExhausted, refused.msg)
 	}
 	if code, known := nasCodes[refused.code]; known {
 		return status.Error(code, refused.Error())
