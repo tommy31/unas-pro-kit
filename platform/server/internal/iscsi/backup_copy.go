@@ -1,0 +1,285 @@
+package iscsi
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"io"
+	"log"
+	"os"
+	"path/filepath"
+	"sort"
+	"strings"
+	"sync/atomic"
+	"syscall"
+	"time"
+	"unas-kitd/internal/lio"
+	"unas-kitd/internal/unifi"
+	"unas-kitd/internal/web"
+)
+
+const (
+	seekData      = 3 // SEEK_DATA on Linux
+	seekHole      = 4 // SEEK_HOLE on Linux
+	copyChunk     = 4 << 20
+	backupCloneID = ".backup-"
+)
+
+// backupPlace is where one run of a task writes: the image of the LUN as it
+// is frozen for the run, and the folder of the shared drive that receives it.
+type backupPlace struct {
+	lun    lio.Backstore
+	frozen string
+	dir    string
+	stamp  time.Time
+}
+
+// start freezes the LUN of a task and starts its copy, when no other copy is
+// in progress. The lock of the writer is held. Slot is the instant of the
+// schedule the run answers, zero for a run asked by hand.
+func (b *backups) start(t backupTask, slot time.Time) error {
+	if b.job != nil {
+		return web.Conflict("another backup is running: wait for it or cancel it")
+	}
+	lun, err := b.wr.lunInDir(t.LunID)
+	if err != nil {
+		return err
+	}
+	folder, err := b.folder(t.Share, t.Folder)
+	if err != nil {
+		return err
+	}
+	data := filepath.Join(b.sharesDir, t.Share, shareDataDir)
+	if err := b.checkRoomIn(data, lun); err != nil {
+		return err
+	}
+	if err := b.wr.checkRoom(lun.Name, lun.UsedBytes); err != nil {
+		return err
+	}
+	place := backupPlace{
+		lun: lun, stamp: b.wr.now().UTC().Truncate(time.Second),
+		frozen: filepath.Join(snapshotsOf(lun), backupCloneID+t.ID+".img"),
+		dir:    filepath.Join(folder, lun.Name),
+	}
+	if err := b.freeze(place); err != nil {
+		return err
+	}
+	ctx, cancel := context.WithTimeout(b.ctx, backupCopyDeadline)
+	job := &backupJob{task: t.ID, started: b.wr.now(), total: lun.UsedBytes, cancel: cancel}
+	b.job = job
+	b.jobs.Add(1)
+	go func() {
+		defer b.jobs.Done()
+		defer cancel()
+		b.record(t.ID, b.finish(ctx, job, t, place, slot))
+	}()
+	return nil
+}
+
+// checkRoomIn refuses a copy the shared drive could not hold, or that would
+// be written under its reserve.
+func (b *backups) checkRoomIn(data string, lun lio.Backstore) error {
+	if err := b.wr.checkReserve(data); err != nil {
+		return err
+	}
+	free, err := b.wr.free(data)
+	if err != nil {
+		return err
+	}
+	if free < lun.UsedBytes {
+		return web.Conflict("not enough free space in the shared drive for a copy of %q: it holds %d bytes, %d are free", lun.Name, lun.UsedBytes, free)
+	}
+	return nil
+}
+
+// freeze clones the image of the LUN as it is now, in a file the snapshot
+// list never shows. A clone left by a run that was killed is replaced.
+func (b *backups) freeze(place backupPlace) error {
+	if err := os.MkdirAll(filepath.Dir(place.frozen), 0o700); err != nil {
+		return fmt.Errorf("snapshot directory of %s: %w", place.lun.Name, err)
+	}
+	if err := os.Remove(place.frozen); err != nil && !errors.Is(err, os.ErrNotExist) {
+		return fmt.Errorf("remove the copy left by an earlier backup of %s: %w", place.lun.Name, err)
+	}
+	return b.wr.clone(place.lun.File, place.frozen)
+}
+
+// finish copies the frozen image to the shared drive, deletes the copies
+// beyond those to keep, and tells how the run ended. The frozen image is
+// removed whatever happens.
+func (b *backups) finish(ctx context.Context, job *backupJob, t backupTask, place backupPlace, slot time.Time) backupRun {
+	run := backupRun{State: backupSuccessful, Slot: slot, Copy: place.stamp.Format(snapshotLayout) + ".img"}
+	err := b.deliver(ctx, job, t, place)
+	if err == nil {
+		err = pruneCopies(place.dir, t.Keep)
+	}
+	if removeErr := os.Remove(place.frozen); removeErr != nil {
+		log.Printf("ERROR frozen image %s left behind: %v", place.frozen, removeErr)
+	}
+	run.At = b.wr.now()
+	switch {
+	case err == nil:
+		log.Printf("INFO backup task %q: %s of %s copied to %s", t.Name, run.Copy, place.lun.Name, place.dir)
+		return run
+	case errors.Is(err, context.Canceled):
+		run.State, run.Error, run.Copy = backupCancelled, "cancelled", ""
+	default:
+		run.State, run.Error, run.Copy = backupFailed, err.Error(), ""
+		b.wr.alarms.Raise(unifi.BackupFailed, fmt.Sprintf("The backup task %s of %s failed: %v", t.Name, place.lun.Name, err))
+	}
+	log.Printf("ERROR backup task %q of %s: %v", t.Name, place.lun.Name, err)
+	return run
+}
+
+// deliver writes the image and its description in the folder of the task. The
+// image carries its final name only when it is whole.
+func (b *backups) deliver(ctx context.Context, job *backupJob, t backupTask, place backupPlace) error {
+	gid, err := makeSharedDirs(filepath.Join(b.sharesDir, t.Share, shareDataDir), place.dir)
+	if err != nil {
+		return err
+	}
+	image := filepath.Join(place.dir, place.stamp.Format(snapshotLayout)+".img")
+	partial := image + backupPartialExt
+	err = b.copy(ctx, place.frozen, partial, &job.copied)
+	if err == nil {
+		err = shareFile(partial, gid)
+	}
+	if err == nil {
+		err = writeSidecar(strings.TrimSuffix(image, ".img")+backupSidecarExt, gid, backupSidecar{
+			LunName: place.lun.Name, LunID: place.lun.Serial, SizeBytes: place.lun.SizeBytes,
+			WriteCache: place.lun.WriteCache, TakenAt: place.stamp, Task: t.Name,
+		})
+	}
+	if err == nil {
+		err = os.Rename(partial, image)
+	}
+	if err != nil {
+		if removeErr := os.Remove(partial); removeErr != nil && !errors.Is(removeErr, os.ErrNotExist) {
+			log.Printf("ERROR incomplete copy %s left behind: %v", partial, removeErr)
+		}
+	}
+	return err
+}
+
+// shareFile gives a file or a directory the group of the shared drive and
+// lets that group write it, whatever the mask of the service.
+func shareFile(path string, gid int) error {
+	if err := os.Chown(path, -1, gid); err != nil {
+		return fmt.Errorf("group of %s: %w", path, err)
+	}
+	info, err := os.Stat(path)
+	if err != nil {
+		return err
+	}
+	mode := os.FileMode(backupFileMode)
+	if info.IsDir() {
+		mode = backupDirMode
+	}
+	return os.Chmod(path, mode)
+}
+
+// writeSidecar writes the description of a copy.
+func writeSidecar(path string, gid int, doc backupSidecar) error {
+	raw, err := json.MarshalIndent(doc, "", "  ")
+	if err != nil {
+		return fmt.Errorf("encode %s: %w", path, err)
+	}
+	if err := os.WriteFile(path, raw, backupFileMode); err != nil {
+		return fmt.Errorf("write %s: %w", path, err)
+	}
+	return shareFile(path, gid)
+}
+
+// pruneCopies deletes the oldest copies of a folder beyond those to keep,
+// with their descriptions. Only files named as a copy are counted or deleted.
+func pruneCopies(dir string, keep int) error {
+	entries, err := os.ReadDir(dir)
+	if err != nil {
+		return fmt.Errorf("list the copies in %s: %w", dir, err)
+	}
+	copies := []string{}
+	for _, e := range entries {
+		if backupCopyPattern.MatchString(e.Name()) {
+			copies = append(copies, e.Name())
+		}
+	}
+	sort.Strings(copies)
+	for _, old := range copies[:max(0, len(copies)-keep)] {
+		image := filepath.Join(dir, old)
+		if err := os.Remove(image); err != nil {
+			return fmt.Errorf("delete the copy %s: %w", image, err)
+		}
+		sidecar := strings.TrimSuffix(image, ".img") + backupSidecarExt
+		if err := os.Remove(sidecar); err != nil && !errors.Is(err, os.ErrNotExist) {
+			return fmt.Errorf("delete %s: %w", sidecar, err)
+		}
+		log.Printf("INFO copy %s deleted: the last %d are kept", image, keep)
+	}
+	return nil
+}
+
+// sparseCopy writes dst as a copy of src that keeps its holes: only the data
+// is read and written, and dst gets the size of src. It stops when ctx is
+// cancelled. copied counts the bytes written so far. dst must not exist.
+func sparseCopy(ctx context.Context, src, dst string, copied *atomic.Int64) error {
+	in, err := os.Open(src)
+	if err != nil {
+		return fmt.Errorf("open %s: %w", src, err)
+	}
+	defer in.Close()
+	info, err := in.Stat()
+	if err != nil {
+		return fmt.Errorf("size of %s: %w", src, err)
+	}
+	out, err := os.OpenFile(dst, os.O_CREATE|os.O_EXCL|os.O_WRONLY, backupFileMode)
+	if err != nil {
+		return fmt.Errorf("create %s: %w", dst, err)
+	}
+	defer out.Close()
+	for offset := int64(0); offset < info.Size(); {
+		start, end, err := nextData(in, offset, info.Size())
+		if err != nil {
+			return fmt.Errorf("read %s: %w", src, err)
+		}
+		if err := copyRange(ctx, in, out, start, end, copied); err != nil {
+			return fmt.Errorf("copy %s to %s: %w", src, dst, err)
+		}
+		offset = end
+	}
+	if err := out.Truncate(info.Size()); err != nil {
+		return fmt.Errorf("size %s: %w", dst, err)
+	}
+	return out.Sync()
+}
+
+// nextData returns the next range of data of a file at or after offset. A
+// file that ends with a hole returns an empty range at its end.
+func nextData(in *os.File, offset, size int64) (int64, int64, error) {
+	start, err := in.Seek(offset, seekData)
+	if errors.Is(err, syscall.ENXIO) {
+		return size, size, nil
+	}
+	if err != nil {
+		return 0, 0, err
+	}
+	end, err := in.Seek(start, seekHole)
+	return start, end, err
+}
+
+// copyRange copies one range of data, a chunk at a time.
+func copyRange(ctx context.Context, in, out *os.File, start, end int64, copied *atomic.Int64) error {
+	for start < end {
+		if err := ctx.Err(); err != nil {
+			return err
+		}
+		length := min(end-start, copyChunk)
+		written, err := io.Copy(io.NewOffsetWriter(out, start), io.NewSectionReader(in, start, length))
+		copied.Add(written)
+		if err != nil {
+			return err
+		}
+		start += length
+	}
+	return nil
+}
