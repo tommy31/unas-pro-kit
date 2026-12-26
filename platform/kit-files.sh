@@ -21,7 +21,8 @@ collect() {
     for dir in "$HERE/platform/nas" "$HERE"/features/*/nas; do
         [ -d "$dir" ] || continue
         MEMBERS+=(-C "$dir")
-        for path in "$dir"/*.sh "$dir/ui"; do
+        # release-key.pub is the key a NAS verifies a release with before it installs it.
+        for path in "$dir"/*.sh "$dir/ui" "$dir/release-key.pub"; do
             [ -e "$path" ] || continue
             MEMBERS+=("$(basename "$path")")
             case $path in *.sh) SCRIPTS="$SCRIPTS $(basename "$path")" ;; esac
@@ -35,7 +36,7 @@ collect() {
             fi
         done
         seen="$seen$(cd "$dir" && find . -type f ! -name .DS_Store ! -path '*/__pycache__/*' \
-            \( -name '*.sh' -o -path './units/*' -o -path './nginx/*' -o -path './ui/*' \))
+            \( -name '*.sh' -o -name release-key.pub -o -path './units/*' -o -path './nginx/*' -o -path './ui/*' \))
 "
     done
     duplicates=$(printf '%s' "$seen" | sort | uniq -d)

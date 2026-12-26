@@ -11,7 +11,12 @@ SETTINGS=$BASE/settings.env
 UNITDIR=/etc/systemd/system
 DROPIN_DIR=$UNITDIR/rtslib-fb-targetctl.service.d
 SAVECONFIG=/etc/rtslib-fb-target/saveconfig.json
-UNITS="unas-iscsi-modules.service mnt-iscsi.mount unas-iscsi-backup.path unas-iscsi-backup.service unas-kitd.service unas-kit-nginx.service unas-kit-drive-watch.path unas-kit-drive-watch.service unas-kit-stop-snapshot.service"
+UNITS="unas-iscsi-modules.service mnt-iscsi.mount unas-iscsi-backup.path unas-iscsi-backup.service unas-kitd.service unas-kit-nginx.service unas-kit-drive-watch.path unas-kit-drive-watch.service unas-kit-stop-snapshot.service unas-kit-update.path unas-kit-update.service"
+# What the service writes for itself, in the only directory of the kit it may write in. Before, these
+# files were next to its binary.
+STATE_FILES="throughput.json versions.json"
+# Written by hand to open the volume API for Kubernetes: it repeats the command of the service.
+CSI_DROPIN=$UNITDIR/unas-kitd.service.d/10-csi.conf
 # What nginx-apply.sh installs: the rules, and the interface override that the extension rule serves.
 NGINX_FILES="shared-runnable-iscsi-flag.conf shared-runnable-iscsi-api.conf shared-runnable-kit-override.conf shared-runnable-iscsi-csi.conf"
 UI_FILES="unas-kit-override.js unas-kit-override.js.sha256"
@@ -20,7 +25,8 @@ NGINX_STATE=/run/unas-kit-nginx.state
 # Started, never restarted: stopping rtslib-fb-targetctl.service clears every target from LIO.
 # mnt-iscsi.mount is deliberately absent: it must only start through rtslib-fb-targetctl.service,
 # after Ubiquiti's storage daemon has mounted the Drive volume.
-STARTED="unas-iscsi-modules.service unas-iscsi-backup.path unas-kit-drive-watch.path rtslib-fb-targetctl.service unas-kit-stop-snapshot.service"
+# unas-kit-update.service is absent: its watch starts it when the Updates page asks for a release.
+STARTED="unas-iscsi-modules.service unas-iscsi-backup.path unas-kit-drive-watch.path rtslib-fb-targetctl.service unas-kit-stop-snapshot.service unas-kit-update.path"
 # Stateless: restarted so that a new binary or new nginx rules take effect.
 RESTARTED="unas-kitd.service unas-kit-nginx.service"
 
@@ -48,6 +54,7 @@ grep -q '/@iscsi$' <<<"$subvolumes" || fail "no @iscsi subvolume in the pool; ru
 [ -r "$BASE/nginx-apply.sh" ] || fail "missing $BASE/nginx-apply.sh"
 [ -x "$BASE/ui/unas-kitd" ] || fail "missing or not executable: $BASE/ui/unas-kitd; copy the service binary again"
 [ -r "$BASE/ui/lio_apply.py" ] || fail "missing $BASE/ui/lio_apply.py"
+[ -r "$BASE/release-key.pub" ] || fail "missing $BASE/release-key.pub, the key that verifies a release before it is installed; copy the files again with deploy.sh"
 for file in $NGINX_FILES; do
     [ -r "$BASE/nginx/$file" ] || fail "missing $BASE/nginx/$file"
 done
@@ -72,6 +79,18 @@ install -d -m 0700 /etc/rtslib-fb-target /etc/rtslib-fb-target/backup
 if [ ! -e "$SAVECONFIG" ] && [ -r "$BASE/saveconfig.json" ]; then
     install -m 0600 "$BASE/saveconfig.json" "$SAVECONFIG"
     echo "unas-kit: restored $SAVECONFIG from $BASE"
+fi
+
+# The state of the service moves out of the directory of its binary, where it no longer writes.
+# The service is stopped first: it writes its throughput when it stops.
+install -d -m 0700 "$BASE/state"
+for file in $STATE_FILES; do
+    [ -e "$BASE/ui/$file" ] || continue
+    systemctl stop unas-kitd.service
+    mv -f "$BASE/ui/$file" "$BASE/state/$file"
+done
+if [ -e "$CSI_DROPIN" ]; then
+    sed -i "s#$BASE/ui/throughput.json#$BASE/state/throughput.json#" "$CSI_DROPIN"
 fi
 
 systemctl daemon-reload

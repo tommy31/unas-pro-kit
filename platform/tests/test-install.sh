@@ -8,7 +8,7 @@ set -uo pipefail
 REPO=$(cd "$(dirname "$0")/../.." && pwd)
 NAS=$REPO/platform/nas
 UUID=11111111-2222-3333-4444-555555555555
-UNITS="unas-iscsi-modules.service mnt-iscsi.mount unas-iscsi-backup.path unas-iscsi-backup.service unas-kitd.service unas-kit-nginx.service unas-kit-drive-watch.path unas-kit-drive-watch.service unas-kit-stop-snapshot.service"
+UNITS="unas-iscsi-modules.service mnt-iscsi.mount unas-iscsi-backup.path unas-iscsi-backup.service unas-kitd.service unas-kit-nginx.service unas-kit-drive-watch.path unas-kit-drive-watch.service unas-kit-stop-snapshot.service unas-kit-update.path unas-kit-update.service"
 failures=0
 
 # Report one expectation and count it when it fails.
@@ -36,7 +36,7 @@ new_case() {
     mkdir -p "$BASE/ui" "$BASE/modules/$(uname -r)" "$UNITDIR" "$STATE" "$BIN"
     # The files deploy.sh gathers from the platform and from the features.
     mkdir -p "$BASE/units" "$BASE/nginx"
-    cp "$REPO/features/iscsi/nas/load-modules.sh" "$NAS/nginx-apply.sh" "$BASE/"
+    cp "$REPO/features/iscsi/nas/load-modules.sh" "$NAS/nginx-apply.sh" "$NAS/release-key.pub" "$BASE/"
     cp "$NAS"/units/* "$REPO"/features/*/nas/units/* "$BASE/units/"
     cp "$NAS"/nginx/* "$REPO"/features/*/nas/nginx/* "$BASE/nginx/"
     cp "$REPO/features/iscsi/nas/ui/lio_apply.py" "$BASE/ui/"
@@ -107,7 +107,7 @@ new_case
 check "copy under test writes nowhere outside its root" confined
 run_install
 check "exit status 0" succeeded
-check "eight units installed, mode 644" units_installed
+check "every unit installed, mode 644" units_installed
 check "no template marker left in the installed units" no_marker_left
 check "mount unit asserts the Drive volume of the settings" grep -qx "AssertPathIsMountPoint=/volume/$UUID" "$UNITDIR/mnt-iscsi.mount"
 check "mount unit mounts the pool of the settings" grep -qx "What=/dev/disk/by-uuid/$UUID" "$UNITDIR/mnt-iscsi.mount"
@@ -117,8 +117,12 @@ check "LUN mount point created" test -d "$ROOT/mnt/iscsi"
 check "rtslib directory mode 700" has_mode "$RTSLIB" 700
 check "rtslib backup directory mode 700" has_mode "$RTSLIB/backup" 700
 check "systemd reloaded" called "daemon-reload"
-check "seven units enabled" called "enable unas-iscsi-modules.service unas-iscsi-backup.path unas-kit-drive-watch.path rtslib-fb-targetctl.service unas-kit-stop-snapshot.service unas-kitd.service unas-kit-nginx.service"
-check "modules, the two watches, target restore and the snapshot at a stop started" called "start unas-iscsi-modules.service unas-iscsi-backup.path unas-kit-drive-watch.path rtslib-fb-targetctl.service unas-kit-stop-snapshot.service"
+check "eight units enabled" called "enable unas-iscsi-modules.service unas-iscsi-backup.path unas-kit-drive-watch.path rtslib-fb-targetctl.service unas-kit-stop-snapshot.service unas-kit-update.path unas-kitd.service unas-kit-nginx.service"
+check "modules, the three watches, target restore and the snapshot at a stop started" called "start unas-iscsi-modules.service unas-iscsi-backup.path unas-kit-drive-watch.path rtslib-fb-targetctl.service unas-kit-stop-snapshot.service unas-kit-update.path"
+check "the update is left to its watch" never_called "unas-kit-update.service"
+check "the service may write its state, and no longer next to its binary" grep -qx "ReadWritePaths=/persistent/unas-kit/state /mnt/iscsi /sys/kernel/config /etc/rtslib-fb-target" "$UNITDIR/unas-kitd.service"
+check "state directory of the service created, mode 700" has_mode "$BASE/state" 700
+check "a service with no state to move is not stopped" never_called "^stop "
 check "API service restarted" called "restart unas-kitd.service"
 check "nginx rules applied last" [ "$(tail -n 1 "$CALLS")" = "restart unas-kit-nginx.service" ]
 check "the unit run by the Drive watch is left to it" never_called "unas-kit-drive-watch.service"
@@ -170,6 +174,28 @@ echo '{"saved": "in persistent"}' > "$BASE/saveconfig.json"
 run_install
 check "exit status 0" succeeded
 check "live configuration kept" grep -q live "$RTSLIB/saveconfig.json"
+
+echo "== a kit installed before the service had a state directory"
+new_case
+echo '{"points": 1}' > "$BASE/ui/throughput.json"
+echo '{"drive": "4.7.13"}' > "$BASE/ui/versions.json"
+mkdir -p "$UNITDIR/unas-kitd.service.d"
+printf '[Service]\nExecStart=\nExecStart=%s/ui/unas-kitd \\\n    -throughput-file %s/ui/throughput.json \\\n    -csi-listen 127.0.0.1:16091\n' "$BASE" "$BASE" > "$UNITDIR/unas-kitd.service.d/10-csi.conf"
+run_install
+check "exit status 0" succeeded
+check "the throughput history moved to the state directory" grep -q points "$BASE/state/throughput.json"
+check "the versions seen moved to the state directory" grep -q 4.7.13 "$BASE/state/versions.json"
+check "nothing of the state left next to the binary" test ! -e "$BASE/ui/throughput.json" -a ! -e "$BASE/ui/versions.json"
+check "the service is stopped before its state moves" [ "$(head -n 1 "$CALLS")" = "stop unas-kitd.service" ]
+check "the drop-in of the volume API names the new place" grep -q -- "-throughput-file $BASE/state/throughput.json" "$UNITDIR/unas-kitd.service.d/10-csi.conf"
+check "the drop-in still runs the binary where it is" grep -q "ExecStart=$BASE/ui/unas-kitd" "$UNITDIR/unas-kitd.service.d/10-csi.conf"
+
+echo "== key of the releases missing"
+new_case
+mv "$BASE/release-key.pub" "$ROOT/key.moved"
+run_install
+check "stops, names the key and deploy.sh" failed_with "missing $BASE/release-key.pub.*deploy.sh"
+check "nothing installed" nothing_installed
 
 echo "== settings file missing"
 new_case

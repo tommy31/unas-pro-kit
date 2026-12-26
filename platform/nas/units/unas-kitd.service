@@ -11,15 +11,19 @@ ExecStart=/persistent/unas-kit/ui/unas-kitd \
     -write-roles owner \
     -lun-dir /mnt/iscsi \
     -helper /persistent/unas-kit/ui/lio_apply.py \
-    -throughput-file /persistent/unas-kit/ui/throughput.json
+    -throughput-file /persistent/unas-kit/state/throughput.json
 Restart=on-failure
 RestartSec=5
 
 # The kernel only lets CAP_SYS_ADMIN read the CHAP settings of a target, which
 # rtslib reads each time it saves the LIO configuration: no other capability is kept.
 # The file system is read-only except the five places the service writes to:
-# its throughput history, the LUN images, the LIO tree, the saved LIO configuration
-# and the Drive shared drives, where the backup tasks copy the LUNs.
+# its own state (throughput history, versions seen), the LUN images, the LIO tree,
+# the saved LIO configuration and the Drive shared drives, where the backup tasks
+# copy the LUNs. The rest of the kit is read-only for it, its own binary included:
+# what an update installs as root is never a file the service could have changed.
+# In its runtime directory the service leaves the release the Updates page asks
+# for: unas-kit-update.path watches it, and the directory stays across a restart.
 # The service writes in a shared drive as a member of the group of Drive, the
 # way a user of Drive does: it has no capability to pass over file permissions.
 # /etc/rtslib-fb-target must have mode 700 (rtslib creates it with mode 600).
@@ -29,9 +33,12 @@ RestartSec=5
 NoNewPrivileges=yes
 CapabilityBoundingSet=CAP_SYS_ADMIN
 ProtectSystem=strict
-ReadWritePaths=/persistent/unas-kit/ui /mnt/iscsi /sys/kernel/config /etc/rtslib-fb-target
+ReadWritePaths=/persistent/unas-kit/state /mnt/iscsi /sys/kernel/config /etc/rtslib-fb-target
 ReadWritePaths=/volume/@POOL_UUID@/.srv/.unifi-drive
 SupplementaryGroups=unifi-drive
+RuntimeDirectory=unas-kitd
+RuntimeDirectoryMode=0700
+RuntimeDirectoryPreserve=yes
 ProtectHome=yes
 PrivateTmp=yes
 PrivateDevices=yes

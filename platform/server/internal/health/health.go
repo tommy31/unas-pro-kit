@@ -71,7 +71,7 @@ func NASPaths(dir string) Paths {
 		Kernel: "/proc/sys/kernel/osrelease", Modules: filepath.Join(dir, "modules"), Targetctl: "/usr/bin/targetctl",
 		Saved: "/etc/rtslib-fb-target/saveconfig.json", SavedCopy: filepath.Join(dir, "saveconfig.json"),
 		Nginx: "/run/unas-kit-nginx.state", Firmware: "/usr/lib/version", DriveUI: "/usr/share/unifi-drive/ui",
-		Seen: filepath.Join(dir, "ui", "versions.json"),
+		Seen: filepath.Join(dir, "state", "versions.json"),
 	}
 }
 

@@ -102,7 +102,7 @@ Limits:
 - One schedule per LUN. A scheduled snapshot that fails is tried again at the next instant of the schedule only.
 - After an update of Drive, the iSCSI menu or what the kit adds to its screens may disappear when the new version is not supported. The targets keep serving.
 - The additions need the addition module of nginx and the manifest of Drive, which names its main script. Without one of them they are absent and the iSCSI screens stay.
-- The throughput is kept for one week, in `/persistent/unas-kit/ui/throughput.json`, written every 10 minutes and when the service stops. A restart loses the points in progress, an hour of the week view at most, and the chart draws one line across the time the service was stopped. A history file the service cannot read is logged and the throughput starts again from nothing.
+- The throughput is kept for one week, in `/persistent/unas-kit/state/throughput.json`, written every 10 minutes and when the service stops. A restart loses the points in progress, an hour of the week view at most, and the chart draws one line across the time the service was stopped. A history file the service cannot read is logged and the throughput starts again from nothing.
 - Known issue: Drive cuts long Host Group names in the LUN panel.
 
 ## Reference
