@@ -10,6 +10,7 @@ import (
 	"strings"
 	"testing"
 	"time"
+	"unas-kitd/internal/lio"
 )
 
 const testKernel = "5.10.216-alpine-unas"
@@ -58,7 +59,7 @@ func TestHealthyNAS(t *testing.T) {
 	if worst(checks) != healthOK || summary(checks) != "" || len(checks) != 7 {
 		t.Fatalf("got %+v, want seven checks, all ok", checks)
 	}
-	srv := httptest.NewServer(newServer("127.0.0.1:0", api{readRoles: []string{"owner"}, lio: lioReader{root: h.configfs}, health: h}, nil).Handler)
+	srv := httptest.NewServer(newServer("127.0.0.1:0", api{readRoles: []string{"owner"}, lio: lio.Reader{Root: h.configfs}, health: h}, nil).Handler)
 	defer srv.Close()
 	req, _ := http.NewRequest(http.MethodGet, srv.URL+healthRoute, nil)
 	req.Header.Set("X-UserId", testUser)

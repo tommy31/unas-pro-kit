@@ -13,6 +13,7 @@ import (
 	"strings"
 	"syscall"
 	"testing"
+	"unas-kitd/internal/lio"
 	"unas-kitd/internal/web"
 )
 
@@ -123,7 +124,7 @@ func TestFileExtents(t *testing.T) {
 func usageServer(t *testing.T, place func(ctx context.Context, name string) ([]extent, error)) *httptest.Server {
 	t.Helper()
 	root := fakeLIO(t)
-	image, err := readTrimmed(filepath.Join(root, "core", "fileio_0", "vm1", "udev_path"))
+	image, err := lio.ReadTrimmed(filepath.Join(root, "core", "fileio_0", "vm1", "udev_path"))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -131,7 +132,7 @@ func usageServer(t *testing.T, place func(ctx context.Context, name string) ([]e
 	for _, name := range []string{"other.img", snapshotDir + "/vm1/20261224T100000Z.img", snapshotDir + "/vm1/20261224T110000Z-auto.img", snapshotDir + "/db9/20261224T100000Z.img"} {
 		put(t, filepath.Join(dir, name), "data")
 	}
-	a := api{readRoles: []string{"owner"}, lio: lioReader{root: root}, poolID: testPool, nics: oneNIC, extents: func(ctx context.Context, path string) ([]extent, error) {
+	a := api{readRoles: []string{"owner"}, lio: lio.Reader{Root: root}, poolID: testPool, nics: oneNIC, extents: func(ctx context.Context, path string) ([]extent, error) {
 		rel, err := filepath.Rel(dir, path)
 		if err != nil {
 			return nil, err

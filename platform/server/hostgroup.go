@@ -12,6 +12,7 @@ import (
 	"slices"
 	"sort"
 	"strings"
+	"unas-kitd/internal/lio"
 	"unas-kitd/internal/web"
 )
 
@@ -44,7 +45,7 @@ func hostGroupID(iqn string) string {
 
 // listHostGroups answers GET /api/v2/iscsi/host-groups.
 func (a api) listHostGroups(w http.ResponseWriter, _ *http.Request) {
-	targets, err := a.lio.targets()
+	targets, err := a.lio.Targets()
 	if err != nil {
 		web.InternalError(w, "read targets", err)
 		return
@@ -62,7 +63,7 @@ func (a api) listHostGroups(w http.ResponseWriter, _ *http.Request) {
 }
 
 // toHostGroup describes one target, with the interfaces its portals listen on.
-func toHostGroup(t target, nics map[string][]net.IP) hostGroupJSON {
+func toHostGroup(t lio.Target, nics map[string][]net.IP) hostGroupJSON {
 	group := hostGroupJSON{
 		ID: hostGroupID(t.IQN), Name: t.Alias, TargetIQN: t.IQN, Enabled: t.Enabled,
 		Interfaces: []interfaceJSON{}, HostInitiators: []initiatorJSON{},
@@ -153,7 +154,7 @@ type hostGroupRequest struct {
 }
 
 // activeHosts returns the hosts that have a session open on a target.
-func activeHosts(t target) []string {
+func activeHosts(t lio.Target) []string {
 	hosts := []string{}
 	for _, i := range t.Initiators {
 		if i.Active {
@@ -188,14 +189,14 @@ func (wr *writer) createHostGroup(ctx context.Context, _ string, body json.RawMe
 		return nil, err
 	}
 	params := map[string]any{"iqn": in.TargetIQN, "alias": in.Name, "enabled": in.Enabled, "backstores": names, "initiators": hosts}
-	if err := wr.lio.apply(ctx, "create_target", params); err != nil {
+	if err := wr.lio.Apply(ctx, "create_target", params); err != nil {
 		return nil, err
 	}
 	return wr.findHostGroup(in.TargetIQN)
 }
 
 // checkHostGroup validates the name and IQN of a new host group.
-func checkHostGroup(in hostGroupRequest, targets []target) error {
+func checkHostGroup(in hostGroupRequest, targets []lio.Target) error {
 	if !groupNamePattern.MatchString(in.Name) {
 		return web.BadRequest("name: 1 to 63 letters, digits, spaces, '_', '.' or '-', starting with a letter or digit")
 	}
@@ -257,7 +258,7 @@ func initiatorParams(targetIQN string, allowed []initiatorJSON) ([]map[string]st
 }
 
 // backstoreNames resolves LUN identifiers to the name of their storage object, each once.
-func backstoreNames(ids []string, stores []backstore) ([]string, error) {
+func backstoreNames(ids []string, stores []lio.Backstore) ([]string, error) {
 	names := []string{}
 	for _, id := range ids {
 		found := false
@@ -290,7 +291,7 @@ func (wr *writer) deleteHostGroup(ctx context.Context, id string, _ json.RawMess
 		if hosts := activeHosts(t); len(hosts) > 0 {
 			return nil, web.Conflict("host group %q is in use by %s: disconnect it first", t.Alias, strings.Join(hosts, ", "))
 		}
-		if err := wr.lio.apply(ctx, "delete_target", map[string]any{"iqn": t.IQN}); err != nil {
+		if err := wr.lio.Apply(ctx, "delete_target", map[string]any{"iqn": t.IQN}); err != nil {
 			return nil, err
 		}
 		return struct{}{}, nil
@@ -347,7 +348,7 @@ func (wr *writer) updateHostGroup(ctx context.Context, id string, body json.RawM
 			return nil, err
 		}
 		if len(params) > 1 {
-			if err := wr.lio.apply(ctx, "update_target", params); err != nil {
+			if err := wr.lio.Apply(ctx, "update_target", params); err != nil {
 				return nil, err
 			}
 		}
@@ -358,7 +359,7 @@ func (wr *writer) updateHostGroup(ctx context.Context, id string, body json.RawM
 
 // hostGroupChanges validates a patch against its target and returns what the
 // helper must change, keyed like the helper expects.
-func (wr *writer) hostGroupChanges(in hostGroupPatch, t target, state lioState) (map[string]any, error) {
+func (wr *writer) hostGroupChanges(in hostGroupPatch, t lio.Target, state lioState) (map[string]any, error) {
 	params := map[string]any{"iqn": t.IQN}
 	if in.TargetIQN != nil && *in.TargetIQN != t.IQN {
 		return nil, web.BadRequest("the target IQN of a host group cannot be changed: create a new host group")
@@ -381,7 +382,7 @@ func (wr *writer) hostGroupChanges(in hostGroupPatch, t target, state lioState) 
 }
 
 // checkRename validates a new host group name, which no other group may hold.
-func checkRename(name string, targets []target) error {
+func checkRename(name string, targets []lio.Target) error {
 	if !groupNamePattern.MatchString(name) {
 		return web.BadRequest("name: 1 to 63 letters, digits, spaces, '_', '.' or '-', starting with a letter or digit")
 	}
@@ -395,7 +396,7 @@ func checkRename(name string, targets []target) error {
 
 // addMembership adds to params the hosts, LUNs and switch a patch asks for,
 // and refuses whatever would cut off a host that is connected.
-func addMembership(params map[string]any, in hostGroupPatch, t target, stores []backstore) error {
+func addMembership(params map[string]any, in hostGroupPatch, t lio.Target, stores []lio.Backstore) error {
 	active := activeHosts(t)
 	if in.HostInitiators != nil {
 		hosts, err := initiatorParams(t.IQN, *in.HostInitiators)

@@ -295,7 +295,7 @@ func (b *backups) attach(ctx context.Context, in copyRestoreRequest, file string
 		return err
 	}
 	params := map[string]any{"name": in.Name, "file": file, "size": side.SizeBytes, "write_back": side.WriteCache, "targets": iqns}
-	return b.wr.lio.apply(ctx, "create_lun", params)
+	return b.wr.lio.Apply(ctx, "create_lun", params)
 }
 
 // cancelRestore answers POST /ext/backup-copies/restore/cancel: the restore

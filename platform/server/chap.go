@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"net/http"
 	"regexp"
+	"unas-kitd/internal/lio"
 	"unas-kitd/internal/web"
 )
 
@@ -32,7 +33,7 @@ type chapRequest struct {
 
 // getCHAP answers GET /ext/host-groups/{id}/chap.
 func (a api) getCHAP(w http.ResponseWriter, req *http.Request) {
-	targets, err := a.lio.targets()
+	targets, err := a.lio.Targets()
 	if err != nil {
 		web.InternalError(w, "read targets", err)
 		return
@@ -55,7 +56,7 @@ func refuseSecret(w http.ResponseWriter, _ *http.Request) {
 // Its messages never repeat the secret.
 func checkCHAP(in chapRequest) error {
 	switch {
-	case !chapUserPattern.MatchString(in.Username) || in.Username == unsetAuth:
+	case !chapUserPattern.MatchString(in.Username) || in.Username == lio.UnsetAuth:
 		return web.BadRequest("CHAP user name: 1 to 63 letters, digits, '.', '_', ':', '@' or '-', starting with a letter or digit")
 	case !chapSecretPattern.MatchString(in.Secret):
 		return web.BadRequest("CHAP secret: 12 to 32 letters, digits or punctuation, without space, quote or backslash")
@@ -87,7 +88,7 @@ func (wr *writer) setCHAP(ctx context.Context, id string, body json.RawMessage) 
 			continue
 		}
 		params["iqn"] = t.IQN
-		if err := wr.lio.apply(ctx, "set_chap", params); err != nil {
+		if err := wr.lio.Apply(ctx, "set_chap", params); err != nil {
 			return nil, err
 		}
 		return wr.findCHAP(t.IQN)
@@ -97,7 +98,7 @@ func (wr *writer) setCHAP(ctx context.Context, id string, body json.RawMessage) 
 
 // findCHAP returns the CHAP setting the panel expects after a change.
 func (wr *writer) findCHAP(iqn string) (any, error) {
-	targets, err := wr.read.lio.targets()
+	targets, err := wr.read.lio.Targets()
 	if err != nil {
 		return nil, err
 	}

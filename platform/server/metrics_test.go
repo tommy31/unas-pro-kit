@@ -13,6 +13,7 @@ import (
 	"strings"
 	"testing"
 	"time"
+	"unas-kitd/internal/lio"
 )
 
 // metricsSetup is a fake LIO tree, the metrics read from it, and a clock
@@ -28,13 +29,13 @@ type metricsSetup struct {
 func newMetricsSetup(t *testing.T) *metricsSetup {
 	t.Helper()
 	s := &metricsSetup{root: fakeLIO(t), at: fixedNow()}
-	image, err := readTrimmed(filepath.Join(s.root, "core", "fileio_0", "vm1", "udev_path"))
+	image, err := lio.ReadTrimmed(filepath.Join(s.root, "core", "fileio_0", "vm1", "udev_path"))
 	if err != nil {
 		t.Fatal(err)
 	}
 	s.dir = filepath.Dir(image)
 	s.m = &metrics{
-		lio:     lioReader{root: s.root},
+		lio:     lio.Reader{Root: s.root},
 		extents: func(context.Context, string) ([]extent, error) { return nil, nil },
 		volume:  func(string) (uint64, uint64, error) { return 1000, 400, nil },
 		now:     func() time.Time { return s.at },
@@ -46,7 +47,7 @@ func newMetricsSetup(t *testing.T) *metricsSetup {
 // session sets the counters of the session of a host on the test target.
 func (s *metricsSetup) session(t *testing.T, host, read, write string) {
 	t.Helper()
-	stats := filepath.Join(s.root, "iscsi", testTarget, portalGroup, "acls", host, sessionStats)
+	stats := filepath.Join(s.root, "iscsi", testTarget, lio.PortalGroup, "acls", host, lio.SessionStats)
 	put(t, filepath.Join(stats, "txdata_octs"), read)
 	put(t, filepath.Join(stats, "rxdata_octs"), write)
 }
@@ -226,16 +227,16 @@ func TestThroughputHistoryRefused(t *testing.T) {
 		}
 	}
 	put(t, path, cases["not JSON"])
-	if m := newMetrics(lioReader{}, path); len(m.history) != len(throughputRanges) || len(m.history["1h"].points) != 0 {
+	if m := newMetrics(lio.Reader{}, path); len(m.history) != len(throughputRanges) || len(m.history["1h"].points) != 0 {
 		t.Errorf("a service that starts on a refused file: got %v", m.history)
 	}
 	if _, err := loadHistory(filepath.Dir(path), fixedNow()); err == nil {
 		t.Error("a directory in place of the file: want an error")
 	}
-	if m := newMetrics(lioReader{}, filepath.Join(filepath.Dir(path), "none.json")); len(m.history["1h"].points) != 0 {
+	if m := newMetrics(lio.Reader{}, filepath.Join(filepath.Dir(path), "none.json")); len(m.history["1h"].points) != 0 {
 		t.Errorf("a service that starts without a file: got %v", m.history)
 	}
-	if m := newMetrics(lioReader{}, ""); m.save() != nil || len(m.history) != len(throughputRanges) {
+	if m := newMetrics(lio.Reader{}, ""); m.save() != nil || len(m.history) != len(throughputRanges) {
 		t.Error("a service without a history file: want an empty history and nothing written")
 	}
 }
@@ -267,29 +268,29 @@ func TestThroughputHistoryNotWritten(t *testing.T) {
 // those of a session that closes while it is read.
 func TestSessionCounterFailures(t *testing.T) {
 	s := newMetricsSetup(t)
-	stats := filepath.Join(s.root, "iscsi", testTarget, portalGroup, "acls", testHost, sessionStats)
+	stats := filepath.Join(s.root, "iscsi", testTarget, lio.PortalGroup, "acls", testHost, lio.SessionStats)
 	s.session(t, testHost, "12", "many")
 	if err := s.m.sample(); err == nil || !strings.Contains(err.Error(), "not a number of bytes") {
 		t.Errorf("malformed counter: got %v", err)
 	}
 	s.session(t, testHost, "12", "")
-	if found, err := s.m.lio.sessionCounters(); err != nil || len(found) != 0 {
+	if found, err := s.m.lio.SessionCounters(); err != nil || len(found) != 0 {
 		t.Errorf("session closed between the reads: got %v, %v", found, err)
 	}
 	// A directory in place of a counter cannot be read.
 	if err := os.Remove(filepath.Join(stats, "rxdata_octs")); err != nil {
 		t.Fatal(err)
 	}
-	if found, err := s.m.lio.sessionCounters(); err != nil || len(found) != 0 {
+	if found, err := s.m.lio.SessionCounters(); err != nil || len(found) != 0 {
 		t.Errorf("host removed between the reads: got %v, %v", found, err)
 	}
 	if err := os.Mkdir(filepath.Join(stats, "rxdata_octs"), 0o755); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := s.m.lio.sessionCounters(); err == nil || !strings.Contains(err.Error(), "read the session counter") {
+	if _, err := s.m.lio.SessionCounters(); err == nil || !strings.Contains(err.Error(), "read the session counter") {
 		t.Errorf("unreadable counter: got %v", err)
 	}
-	if _, err := (lioReader{root: "["}).sessionCounters(); err == nil {
+	if _, err := (lio.Reader{Root: "["}).SessionCounters(); err == nil {
 		t.Error("malformed root: no error")
 	}
 }
@@ -298,7 +299,7 @@ func TestSessionCounterFailures(t *testing.T) {
 // once, connected as soon as one of its sessions is open.
 func TestMetricsCountHostsOnce(t *testing.T) {
 	s := newMetricsSetup(t)
-	second := filepath.Join(s.root, "iscsi", "iqn.2026-12.lan.unas:db", portalGroup)
+	second := filepath.Join(s.root, "iscsi", "iqn.2026-12.lan.unas:db", lio.PortalGroup)
 	put(t, filepath.Join(second, "enable"), "1")
 	put(t, filepath.Join(second, "param", "TargetAlias"), "DB hosts")
 	for _, dir := range []string{"np", "lun"} {
@@ -309,9 +310,9 @@ func TestMetricsCountHostsOnce(t *testing.T) {
 	put(t, filepath.Join(second, "acls", testHost, "tag"), "linux")
 	put(t, filepath.Join(second, "acls", "iqn.2026-12.lan.example:idle", "tag"), "linux")
 	put(t, filepath.Join(second, "attrib", "authentication"), "0")
-	put(t, filepath.Join(second, "auth", "userid"), unsetAuth)
+	put(t, filepath.Join(second, "auth", "userid"), lio.UnsetAuth)
 	put(t, filepath.Join(second, "acls", testHost, "info"), "InitiatorName: "+testHost)
-	put(t, filepath.Join(second, "acls", "iqn.2026-12.lan.example:idle", "info"), noSessionPrefix)
+	put(t, filepath.Join(second, "acls", "iqn.2026-12.lan.example:idle", "info"), lio.NoSessionPrefix)
 	status, got := s.read(t)
 	if status != http.StatusOK || got.Hosts != (hostsJSON{Connected: 1, Expected: 2}) {
 		t.Errorf("got %d %+v, want 1 host connected of 2", status, got.Hosts)
@@ -425,7 +426,7 @@ func TestMetricsWithoutLIO(t *testing.T) {
 	if err := s.m.measureSpace(context.Background()); err == nil {
 		t.Error("backstores not read: the measure gave no error")
 	}
-	s.m.lio = lioReader{root: filepath.Join(s.root, "core", "fileio_0", "hba_info")}
+	s.m.lio = lio.Reader{Root: filepath.Join(s.root, "core", "fileio_0", "hba_info")}
 	if status, _ := s.read(t); status != http.StatusInternalServerError {
 		t.Errorf("targets not read: got %d, want 500", status)
 	}

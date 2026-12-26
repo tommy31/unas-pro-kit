@@ -15,6 +15,7 @@ import (
 	"syscall"
 	"testing"
 	"time"
+	"unas-kitd/internal/lio"
 )
 
 const (
@@ -37,7 +38,7 @@ func newBackupSetup(t *testing.T) backupSetup {
 	root := fakeLIO(t)
 	s := backupSetup{shares: t.TempDir()}
 	s.writeSetup = writeSetup{lio: &fakeChanger{t: t, root: root}, lunDir: t.TempDir(), journal: captureJournal(t)}
-	read := api{readRoles: []string{"owner"}, lio: lioReader{root: root}, poolID: testPool, nics: oneNIC, extents: fileExtents}
+	read := api{readRoles: []string{"owner"}, lio: lio.Reader{Root: root}, poolID: testPool, nics: oneNIC, extents: fileExtents}
 	s.wr = &writer{
 		read: read, lio: s.lio, now: fixedNow, lunDir: s.lunDir, roles: []string{"owner"},
 		checkDir: func(string) error { return nil }, clone: copyStart, overwrite: copyOver, free: freeBytes, capacity: totalBytes,

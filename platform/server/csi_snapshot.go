@@ -10,6 +10,7 @@ import (
 	"path/filepath"
 	"strings"
 	"time"
+	"unas-kitd/internal/lio"
 	"unas-kitd/internal/web"
 )
 
@@ -35,20 +36,20 @@ func badSnapshotName() *web.Refusal {
 
 // store returns the storage object of a volume, whose image must be in the
 // LUN directory: a snapshot is a copy that shares its data.
-func (c csiAPI) store(name string) (backstore, error) {
+func (c csiAPI) store(name string) (lio.Backstore, error) {
 	if !volumeNamePattern.MatchString(name) {
-		return backstore{}, badVolumeName()
+		return lio.Backstore{}, badVolumeName()
 	}
-	stores, err := c.wr.read.lio.backstores()
+	stores, err := c.wr.read.lio.Backstores()
 	if err != nil {
-		return backstore{}, err
+		return lio.Backstore{}, err
 	}
 	b := findStore(stores, name)
 	if b == nil {
-		return backstore{}, web.NotFound("volume")
+		return lio.Backstore{}, web.NotFound("volume")
 	}
 	if filepath.Dir(b.File) != filepath.Clean(c.wr.lunDir) {
-		return backstore{}, web.Conflict("the image of %q is outside %s: it cannot be snapshotted", name, c.wr.lunDir)
+		return lio.Backstore{}, web.Conflict("the image of %q is outside %s: it cannot be snapshotted", name, c.wr.lunDir)
 	}
 	return *b, nil
 }

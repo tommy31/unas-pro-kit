@@ -12,6 +12,7 @@ import (
 	"strings"
 	"testing"
 	"time"
+	"unas-kitd/internal/lio"
 	"unas-kitd/internal/web"
 )
 
@@ -71,7 +72,7 @@ func (s csiSetup) as(t *testing.T, method, path, body string) (int, string) {
 // connect marks a host of the volume target as holding a session.
 func (s csiSetup) connect(t *testing.T, iqn string) {
 	t.Helper()
-	put(t, filepath.Join(s.lio.root, "iscsi", csiTarget, portalGroup, "acls", iqn, "info"), "InitiatorName: "+iqn)
+	put(t, filepath.Join(s.lio.root, "iscsi", csiTarget, lio.PortalGroup, "acls", iqn, "info"), "InitiatorName: "+iqn)
 }
 
 // TestCSINeedsTheToken checks that nothing is read or changed without the token of the driver.
@@ -252,7 +253,7 @@ func TestCSIDeleteVolume(t *testing.T) {
 	if status != http.StatusConflict || !strings.Contains(body, csiNode) || len(s.images(t)) != 1 {
 		t.Fatalf("in use: got %d %s, images %v, want 409 naming the host", status, body, s.images(t))
 	}
-	put(t, filepath.Join(s.lio.root, "iscsi", csiTarget, portalGroup, "acls", csiNode, "info"), noSessionPrefix)
+	put(t, filepath.Join(s.lio.root, "iscsi", csiTarget, lio.PortalGroup, "acls", csiNode, "info"), lio.NoSessionPrefix)
 	if status, body = s.as(t, http.MethodDelete, "volumes/"+csiVolume, ""); status != http.StatusOK || body != "{}" {
 		t.Fatalf("delete: got %d %s", status, body)
 	}

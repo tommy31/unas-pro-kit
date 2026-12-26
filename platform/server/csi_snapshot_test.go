@@ -34,7 +34,7 @@ func (s csiSetup) snapshotFiles(t *testing.T, volume string) []string {
 // serial returns the identifier the Drive API gives to a volume.
 func (s csiSetup) serial(t *testing.T, volume string) string {
 	t.Helper()
-	stores, err := s.wr.read.lio.backstores()
+	stores, err := s.wr.read.lio.Backstores()
 	if err != nil {
 		t.Fatal(err)
 	}

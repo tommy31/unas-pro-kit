@@ -7,6 +7,7 @@ import (
 	"reflect"
 	"strings"
 	"testing"
+	"unas-kitd/internal/lio"
 	"unas-kitd/internal/web"
 )
 
@@ -20,8 +21,8 @@ func chapPath() string { return "ext/host-groups/" + hostGroupID(testTarget) + "
 
 // setCHAP applies the change to the fake tree as LIO shows it afterwards.
 func (f *fakeChanger) setCHAP(params map[string]any) {
-	tpg := filepath.Join(f.root, "iscsi", params["iqn"].(string), portalGroup)
-	required, user := "0", unsetAuth
+	tpg := filepath.Join(f.root, "iscsi", params["iqn"].(string), lio.PortalGroup)
+	required, user := "0", lio.UnsetAuth
 	if params["enabled"].(bool) {
 		required, user = "1", params["userid"].(string)
 	}
@@ -37,7 +38,7 @@ func TestGetCHAP(t *testing.T) {
 	if status != http.StatusOK || body != `{"enabled":false,"username":""}` {
 		t.Errorf("CHAP off: got %d %s", status, body)
 	}
-	tpg := filepath.Join(root, "iscsi", testTarget, portalGroup)
+	tpg := filepath.Join(root, "iscsi", testTarget, lio.PortalGroup)
 	put(t, filepath.Join(tpg, "attrib", "authentication"), "1")
 	put(t, filepath.Join(tpg, "auth", "userid"), "kube")
 	status, body = do(t, srv, http.MethodGet, web.APIPrefix+chapPath(), "", testUser)
@@ -54,7 +55,7 @@ func TestGetCHAP(t *testing.T) {
 func TestGetCHAPAnswers500WhenStateIsUnreadable(t *testing.T) {
 	for _, missing := range []string{filepath.Join("attrib", "authentication"), filepath.Join("auth", "userid")} {
 		root := fakeLIO(t)
-		if err := os.Remove(filepath.Join(root, "iscsi", testTarget, portalGroup, missing)); err != nil {
+		if err := os.Remove(filepath.Join(root, "iscsi", testTarget, lio.PortalGroup, missing)); err != nil {
 			t.Fatal(err)
 		}
 		srv, _ := testServer(t, root, oneNIC)
