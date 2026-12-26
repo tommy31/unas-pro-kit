@@ -199,7 +199,7 @@ ROOT=$WORK/root
 trap stop EXIT
 # The repository is mounted read-only: the service is built from a copy.
 cp -R "$REPO/platform/server" "$WORK/src" || need "cannot copy $REPO/platform/server"
-(cd "$WORK/src" && go build -o "$WORK/unas-kitd" .) || need "unas-kitd does not build"
+(cd "$WORK/src" && go build -o "$WORK/unas-kitd" ./cmd/unas-kitd) || need "unas-kitd does not build"
 prepare
 start
 rclone version | head -n 1

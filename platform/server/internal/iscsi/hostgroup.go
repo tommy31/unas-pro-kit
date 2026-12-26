@@ -12,8 +12,9 @@ import (
 	"slices"
 	"sort"
 	"strings"
-	"unas-kitd/internal/lio"
-	"unas-kitd/internal/web"
+
+	"github.com/tommy31/unas-pro-kit/platform/server/internal/lio"
+	"github.com/tommy31/unas-pro-kit/platform/server/internal/web"
 )
 
 // interfaceJSON names one network interface a host group listens on.

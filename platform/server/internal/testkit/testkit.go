@@ -13,7 +13,8 @@ import (
 	"sync"
 	"testing"
 	"time"
-	"unas-kitd/internal/lio"
+
+	"github.com/tommy31/unas-pro-kit/platform/server/internal/lio"
 )
 
 const (

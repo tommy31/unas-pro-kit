@@ -3,8 +3,9 @@ package iscsi
 import (
 	"context"
 	"net"
-	"unas-kitd/internal/lio"
-	"unas-kitd/internal/storage"
+
+	"github.com/tommy31/unas-pro-kit/platform/server/internal/lio"
+	"github.com/tommy31/unas-pro-kit/platform/server/internal/storage"
 )
 
 // api answers the read calls of the Drive UI from the live LIO state.

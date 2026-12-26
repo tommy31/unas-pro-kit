@@ -42,10 +42,10 @@ ssh "$NAS" 'uname -r'
 docker run --rm --platform linux/arm64 -v "$PWD/from-unas:/in:ro" -v "$PWD/out:/out" -v unas-iscsi-work:/work -v "$PWD/features/iscsi/modules/build.sh:/build.sh:ro" debian:trixie bash /build.sh
 ```
 
-**4. Workstation: build the service and the interface override.** Both are written to `out/ui/`.
+**4. Workstation: build the service and the interface override.** Both are written to `out/ui/`. The build of the service downloads its Go modules, whose versions and checksums are fixed in `platform/server/go.mod` and `go.sum`.
 
 ```bash
-mkdir -p out/ui && docker run --rm -v "$PWD/platform/server:/src:ro" -v "$PWD/out/ui:/out" golang:1 sh -c 'cp -r /src /tmp/s && cd /tmp/s && CGO_ENABLED=0 GOOS=linux GOARCH=arm64 go build -trimpath -ldflags="-s -w" -o /out/unas-kitd .'
+mkdir -p out/ui && docker run --rm -v "$PWD/platform/server:/src:ro" -v "$PWD/out/ui:/out" golang:1 sh -c 'cp -r /src /tmp/s && cd /tmp/s && CGO_ENABLED=0 GOOS=linux GOARCH=arm64 go build -trimpath -ldflags="-s -w" -o /out/unas-kitd ./cmd/unas-kitd'
 docker run --rm -v "$PWD:/repo" node:22-alpine node /repo/platform/ui/build.js
 ```
 

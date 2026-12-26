@@ -8,7 +8,8 @@ import (
 	"strings"
 	"testing"
 	"time"
-	"unas-kitd/internal/testkit"
+
+	"github.com/tommy31/unas-pro-kit/platform/server/internal/testkit"
 )
 
 const (

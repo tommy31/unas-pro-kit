@@ -13,8 +13,9 @@ import (
 	"strings"
 	"testing"
 	"time"
-	"unas-kitd/internal/s3"
-	"unas-kitd/internal/web"
+
+	"github.com/tommy31/unas-pro-kit/platform/server/internal/s3"
+	"github.com/tommy31/unas-pro-kit/platform/server/internal/web"
 )
 
 func TestSignV4MatchesTheExamplesOfTheAWSDocumentation(t *testing.T) {

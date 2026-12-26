@@ -7,17 +7,22 @@ package iscsi
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"log"
 	"net/http"
 	"path/filepath"
+	"sync"
 	"time"
-	"unas-kitd/internal/health"
-	"unas-kitd/internal/lio"
-	"unas-kitd/internal/s3"
-	"unas-kitd/internal/storage"
-	"unas-kitd/internal/unifi"
-	"unas-kitd/internal/web"
+
+	"golang.org/x/sync/errgroup"
+
+	"github.com/tommy31/unas-pro-kit/platform/server/internal/health"
+	"github.com/tommy31/unas-pro-kit/platform/server/internal/lio"
+	"github.com/tommy31/unas-pro-kit/platform/server/internal/s3"
+	"github.com/tommy31/unas-pro-kit/platform/server/internal/storage"
+	"github.com/tommy31/unas-pro-kit/platform/server/internal/unifi"
+	"github.com/tommy31/unas-pro-kit/platform/server/internal/web"
 )
 
 // service is what the HTTP server of Drive serves.
@@ -87,101 +92,123 @@ func Run(ctx context.Context, s Config) error {
 	if err := s.validate(); err != nil {
 		return err
 	}
+	work, stop := context.WithCancel(ctx)
+	defer stop()
+	svc, err := s.service(work)
+	if err != nil {
+		return err
+	}
+	servers, err := s.servers(svc)
+	if err != nil {
+		return err
+	}
+	var tasks sync.WaitGroup
+	svc.start(work, &tasks)
+	log.Printf("INFO listening on %s, reading %s, write roles %q, CSI API on %q", s.Addr, s.ConfigFS, s.WriteRoles, s.CSIAddr)
+	err = serve(ctx, servers)
+	// A scheduled snapshot in progress ends before the service does, and a
+	// backup in progress is cancelled and removes its incomplete copy.
+	stop()
+	tasks.Wait()
+	if svc.wr != nil && svc.wr.alarms != nil {
+		svc.wr.alarms.Pending.Wait()
+	}
+	return err
+}
+
+// service builds what the servers serve. The background work of the writer
+// runs under work, which ends when the service stops.
+func (s Config) service(work context.Context) (service, error) {
 	read := api{lio: lio.Reader{Root: s.ConfigFS}, poolID: s.PoolID, nics: systemNICs, extents: storage.FileExtents}
 	svc := service{read: read, readRoles: roleList(s.ReadRoles), s3: s3.Config{Settings: s.S3Settings, Dir: s.S3Dir}, metrics: newMetrics(read.lio, s.Throughput)}
 	if s.KitDir != "" {
 		svc.health = s.Health()
 		svc.health.NoteChanges()
 	}
-	var wr *writer
-	if s.WriteRoles != "" || s.CSIAddr != "" {
-		wr = &writer{
-			read: read, lio: lio.Helper{Python: pythonPath, Script: s.Helper}, now: time.Now,
-			lunDir: s.LunDir, roles: roleList(s.WriteRoles), checkDir: storage.CheckLUNDir, clone: storage.ReflinkCopy, overwrite: storage.ReflinkOver, free: storage.FreeBytes,
-			capacity: storage.TotalBytes, reserve: spaceReserve{warnPercent: s.SpaceWarn, blockPercent: s.SpaceBlock},
-		}
+	if s.WriteRoles == "" && s.CSIAddr == "" {
+		return svc, nil
 	}
-	work, stopWork := context.WithCancel(ctx)
-	scheduler, sampler, copier := make(chan struct{}), make(chan struct{}), make(chan struct{})
-	if wr != nil {
-		wr.backups = &backups{wr: wr, sharesDir: s.sharedDrives(), ctx: work, copy: sparseCopy}
+	wr := &writer{
+		read: read, lio: lio.Helper{Python: pythonPath, Script: s.Helper}, now: time.Now,
+		lunDir: s.LunDir, roles: roleList(s.WriteRoles), checkDir: storage.CheckLUNDir, clone: storage.ReflinkCopy, overwrite: storage.ReflinkOver, free: storage.FreeBytes,
+		capacity: storage.TotalBytes, reserve: spaceReserve{warnPercent: s.SpaceWarn, blockPercent: s.SpaceBlock},
 	}
-	if wr != nil && s.AlarmAgent != "" {
+	wr.backups = &backups{wr: wr, sharesDir: s.sharedDrives(), ctx: work, copy: sparseCopy}
+	if s.AlarmAgent != "" {
 		alarms, err := unifi.NewNotifier(s.AlarmAgent, s.UnifiCore, s.Addr, filepath.Join(s.LunDir, snapshotDir, unifi.MarkerFile))
 		if err != nil {
-			stopWork()
-			return err
+			return service{}, err
 		}
 		wr.alarms = alarms
-		go alarms.Run(work)
-		defer alarms.Pending.Wait()
 	}
-	go func() {
-		defer close(scheduler)
-		if wr != nil {
-			afterEach(work, scheduleTick, "scheduled snapshots", wr.takeDue)
-		}
-	}()
-	go func() {
-		defer close(copier)
-		if wr != nil && wr.backups != nil {
-			afterEach(work, scheduleTick, "scheduled backups", wr.backups.startDue)
-			wr.backups.jobs.Wait()
-		}
-	}()
-	if svc.health != nil {
+	svc.wr = wr
+	return svc, nil
+}
+
+// servers returns the server of Drive and, when it is asked for, the one of the CSI driver.
+func (s Config) servers(svc service) ([]*http.Server, error) {
+	servers := []*http.Server{newServer(s.Addr, svc)}
+	if s.CSIAddr == "" {
+		return servers, nil
+	}
+	token, err := loadToken(s.CSIToken)
+	if err != nil {
+		return nil, err
+	}
+	return append(servers, newCSIServer(s.CSIAddr, csiAPI{wr: svc.wr, base: s.CSIIQNBase, token: token})), nil
+}
+
+// start runs the background work until ctx is cancelled: the figures of the
+// dashboard, the health told once, the alarms declared, and the snapshots
+// and backups that are due. tasks ends when what must finish cleanly has.
+func (s service) start(ctx context.Context, tasks *sync.WaitGroup) {
+	tasks.Go(func() { s.metrics.run(ctx, sampleEvery, spaceEvery) })
+	wr := s.wr
+	if s.health != nil {
 		var alarms *unifi.Notifier
 		if wr != nil {
 			alarms = wr.alarms
 		}
-		go svc.health.TellAfter(work, health.Grace, alarms)
+		go s.health.TellAfter(ctx, health.Grace, alarms)
 	}
-	go func() {
-		defer close(sampler)
-		svc.metrics.run(work, sampleEvery, spaceEvery)
-	}()
-	// A scheduled snapshot in progress ends before the service does, and a
-	// backup in progress is cancelled and removes its incomplete copy.
-	defer func() {
-		stopWork()
-		<-scheduler
-		<-sampler
-		<-copier
-	}()
-	svc.wr = wr
-	servers := []*http.Server{newServer(s.Addr, svc)}
-	if s.CSIAddr != "" {
-		token, err := loadToken(s.CSIToken)
-		if err != nil {
-			return err
-		}
-		servers = append(servers, newCSIServer(s.CSIAddr, csiAPI{wr: wr, base: s.CSIIQNBase, token: token}))
+	if wr == nil {
+		return
 	}
-	log.Printf("INFO listening on %s, reading %s, write roles %q, CSI API on %q", s.Addr, s.ConfigFS, s.WriteRoles, s.CSIAddr)
-	return serve(ctx, servers)
+	if wr.alarms != nil {
+		go wr.alarms.Run(ctx)
+	}
+	tasks.Go(func() { afterEach(ctx, scheduleTick, "scheduled snapshots", wr.takeDue) })
+	tasks.Go(func() {
+		afterEach(ctx, scheduleTick, "scheduled backups", wr.backups.startDue)
+		wr.backups.jobs.Wait()
+	})
 }
 
 // serve runs the servers until ctx is cancelled or one of them fails, then
 // shuts them all down within five seconds.
 func serve(ctx context.Context, servers []*http.Server) error {
-	failed := make(chan error, len(servers))
+	group, running := errgroup.WithContext(ctx)
 	for _, srv := range servers {
-		go func() { failed <- srv.ListenAndServe() }()
+		group.Go(func() error {
+			if err := srv.ListenAndServe(); !errors.Is(err, http.ErrServerClosed) {
+				return fmt.Errorf("serve: %w", err)
+			}
+			return nil
+		})
 	}
-	var result error
-	select {
-	case err := <-failed:
-		result = fmt.Errorf("serve: %w", err)
-	case <-ctx.Done():
-	}
-	stop, cancel := context.WithTimeout(context.Background(), 5*time.Second)
-	defer cancel()
-	for _, srv := range servers {
-		if err := srv.Shutdown(stop); err != nil && result == nil {
-			result = fmt.Errorf("shutdown: %w", err)
+	group.Go(func() error {
+		<-running.Done()
+		stop, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+		defer cancel()
+		var failed error
+		for _, srv := range servers {
+			if err := srv.Shutdown(stop); err != nil && failed == nil {
+				failed = fmt.Errorf("shutdown: %w", err)
+			}
 		}
-	}
-	return result
+		return failed
+	})
+	return group.Wait()
 }
 
 // afterEach runs work after each period until ctx is cancelled, and not at

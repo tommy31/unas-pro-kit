@@ -12,9 +12,10 @@ import (
 	"regexp"
 	"slices"
 	"strings"
-	"unas-kitd/internal/lio"
-	"unas-kitd/internal/storage"
-	"unas-kitd/internal/web"
+
+	"github.com/tommy31/unas-pro-kit/platform/server/internal/lio"
+	"github.com/tommy31/unas-pro-kit/platform/server/internal/storage"
+	"github.com/tommy31/unas-pro-kit/platform/server/internal/web"
 )
 
 // bytesPerGB is the unit of "quota" in the Drive UI, which counts in powers of ten.

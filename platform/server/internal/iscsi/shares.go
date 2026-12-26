@@ -11,9 +11,11 @@ import (
 	"path/filepath"
 	"slices"
 	"strings"
-	"syscall"
-	"unas-kitd/internal/s3"
-	"unas-kitd/internal/web"
+
+	"golang.org/x/sys/unix"
+
+	"github.com/tommy31/unas-pro-kit/platform/server/internal/s3"
+	"github.com/tommy31/unas-pro-kit/platform/server/internal/web"
 )
 
 // shareDataDir is the directory of a shared drive that holds its files.
@@ -153,8 +155,8 @@ func regularFile(data, path string) (os.FileInfo, error) {
 // that group, so that Drive and its users reach it. A level that is not a
 // plain directory is refused: a link could lead outside the shared drive.
 func makeSharedDirs(data, dir string) (int, error) {
-	var root syscall.Stat_t
-	if err := syscall.Stat(data, &root); err != nil {
+	var root unix.Stat_t
+	if err := unix.Stat(data, &root); err != nil {
 		return 0, fmt.Errorf("shared drive %s: %w", data, err)
 	}
 	gid := int(root.Gid)

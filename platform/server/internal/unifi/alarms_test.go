@@ -8,9 +8,10 @@ import (
 	"os"
 	"strings"
 	"testing"
-	"unas-kitd/internal/testkit"
-	"unas-kitd/internal/unifi"
-	"unas-kitd/internal/unifi/unifitest"
+
+	"github.com/tommy31/unas-pro-kit/platform/server/internal/testkit"
+	"github.com/tommy31/unas-pro-kit/platform/server/internal/unifi"
+	"github.com/tommy31/unas-pro-kit/platform/server/internal/unifi/unifitest"
 )
 
 // TestDeclareAlarms checks that the kit gives its triggers at every start,

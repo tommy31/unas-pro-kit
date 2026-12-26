@@ -6,7 +6,8 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
-	"unas-kitd/internal/lio"
+
+	"github.com/tommy31/unas-pro-kit/platform/server/internal/lio"
 )
 
 // TestHelperApply checks what the script receives and how its failure is reported.

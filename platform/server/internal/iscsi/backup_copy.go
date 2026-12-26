@@ -12,16 +12,16 @@ import (
 	"sort"
 	"strings"
 	"sync/atomic"
-	"syscall"
 	"time"
-	"unas-kitd/internal/lio"
-	"unas-kitd/internal/unifi"
-	"unas-kitd/internal/web"
+
+	"golang.org/x/sys/unix"
+
+	"github.com/tommy31/unas-pro-kit/platform/server/internal/lio"
+	"github.com/tommy31/unas-pro-kit/platform/server/internal/unifi"
+	"github.com/tommy31/unas-pro-kit/platform/server/internal/web"
 )
 
 const (
-	seekData      = 3 // SEEK_DATA on Linux
-	seekHole      = 4 // SEEK_HOLE on Linux
 	copyChunk     = 4 << 20
 	backupCloneID = ".backup-"
 )
@@ -256,14 +256,14 @@ func sparseCopy(ctx context.Context, src, dst string, copied *atomic.Int64) erro
 // nextData returns the next range of data of a file at or after offset. A
 // file that ends with a hole returns an empty range at its end.
 func nextData(in *os.File, offset, size int64) (int64, int64, error) {
-	start, err := in.Seek(offset, seekData)
-	if errors.Is(err, syscall.ENXIO) {
+	start, err := in.Seek(offset, unix.SEEK_DATA)
+	if errors.Is(err, unix.ENXIO) {
 		return size, size, nil
 	}
 	if err != nil {
 		return 0, 0, err
 	}
-	end, err := in.Seek(start, seekHole)
+	end, err := in.Seek(start, unix.SEEK_HOLE)
 	return start, end, err
 }
 

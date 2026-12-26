@@ -6,7 +6,8 @@ import (
 	"path/filepath"
 	"syscall"
 	"testing"
-	"unas-kitd/internal/testkit"
+
+	"github.com/tommy31/unas-pro-kit/platform/server/internal/testkit"
 )
 
 // TestCreateImageThick checks that a thick image has all its blocks allocated.

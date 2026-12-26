@@ -17,13 +17,38 @@ import (
 	"os/signal"
 	"strings"
 	"syscall"
-	"unas-kitd/internal/health"
-	"unas-kitd/internal/iscsi"
+
+	"github.com/tommy31/unas-pro-kit/platform/server/internal/health"
+	"github.com/tommy31/unas-pro-kit/platform/server/internal/iscsi"
 )
 
-// main parses the flags and runs the service until SIGINT or SIGTERM.
+// main parses the flags, then checks the kit or runs the service until SIGINT or SIGTERM.
 func main() {
 	var s iscsi.Config
+	registerFlags(&s)
+	check := flag.Bool("check", false, "print what an update of UniFi OS or of Drive broke, then exit: 1 when something is broken")
+	images := flag.Bool("check-images", false, "exit with 1 when a saved LUN has no image: run before the targets are restored, because LIO creates a missing image empty")
+	flag.Parse()
+	var err error
+	switch {
+	case *images:
+		err = checkImages(s)
+	case *check:
+		if !printHealth(s) {
+			os.Exit(1)
+		}
+	default:
+		ctx, cancel := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
+		defer cancel()
+		err = iscsi.Run(ctx, s)
+	}
+	if err != nil {
+		log.Fatalf("ERROR %v", err)
+	}
+}
+
+// registerFlags declares the options of the service and their defaults on the NAS.
+func registerFlags(s *iscsi.Config) {
 	flag.StringVar(&s.Addr, "listen", "127.0.0.1:16090", "loopback address to listen on")
 	flag.StringVar(&s.ConfigFS, "configfs", "/sys/kernel/config/target", "LIO configuration tree to read")
 	flag.StringVar(&s.PoolID, "pool-id", "", "identifier of the Drive storage pool that holds the LUN images")
@@ -43,36 +68,28 @@ func main() {
 	flag.StringVar(&s.AlarmAgent, "alarm-manager", "http://127.0.0.1:11010", "internal API of the Alarm Manager of UniFi OS, told when a backup or a snapshot fails or the volume fills up; empty tells nothing")
 	flag.StringVar(&s.UnifiCore, "unifi-core", "http://127.0.0.1:11081", "internal API of UniFi OS that sends the push of an alarm")
 	flag.StringVar(&s.KitDir, "kit-dir", "/persistent/unas-kit", "directory of the kit on the NAS, whose modules, saved targets and versions the health check reads; empty skips the check")
-	check := flag.Bool("check", false, "print what an update of UniFi OS or of Drive broke, then exit: 1 when something is broken")
-	images := flag.Bool("check-images", false, "exit with 1 when a saved LUN has no image: run before the targets are restored, because LIO creates a missing image empty")
-	flag.Parse()
-	if *images {
-		missing, err := health.MissingImages(health.NASPaths(s.KitDir).Saved)
-		if err != nil {
-			log.Fatalf("ERROR saved targets: %v", err)
-		}
-		if len(missing) > 0 {
-			log.Fatalf("ERROR the targets are not restored: %d LUN images are missing (%s). LIO would create them empty and a host would get an empty disk. Check the volume of the LUNs, then see Recovery in docs/installation.md", len(missing), strings.Join(missing, ", "))
-		}
-		return
-	}
-	if *check {
-		checks := s.Health().Report()
-		for _, c := range checks {
-			fmt.Printf("%-8s %-15s %s\n", c.State, c.ID, c.Detail)
-			if c.Remedy != "" {
-				fmt.Printf("         %-15s -> %s\n", "", c.Remedy)
-			}
-		}
-		if health.Worst(checks) == health.Broken {
-			os.Exit(1)
-		}
-		return
-	}
+}
 
-	ctx, cancel := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
-	defer cancel()
-	if err := iscsi.Run(ctx, s); err != nil {
-		log.Fatalf("ERROR %v", err)
+// checkImages fails when a saved LUN has no image: LIO would create it empty at the restore of the targets.
+func checkImages(s iscsi.Config) error {
+	missing, err := health.MissingImages(health.NASPaths(s.KitDir).Saved)
+	if err != nil {
+		return fmt.Errorf("saved targets: %w", err)
 	}
+	if len(missing) > 0 {
+		return fmt.Errorf("the targets are not restored: %d LUN images are missing (%s). LIO would create them empty and a host would get an empty disk. Check the volume of the LUNs, then see Recovery in docs/installation.md", len(missing), strings.Join(missing, ", "))
+	}
+	return nil
+}
+
+// printHealth prints what an update of UniFi OS or of Drive broke, and reports whether nothing is broken.
+func printHealth(s iscsi.Config) bool {
+	checks := s.Health().Report()
+	for _, c := range checks {
+		fmt.Printf("%-8s %-15s %s\n", c.State, c.ID, c.Detail)
+		if c.Remedy != "" {
+			fmt.Printf("         %-15s -> %s\n", "", c.Remedy)
+		}
+	}
+	return health.Worst(checks) != health.Broken
 }

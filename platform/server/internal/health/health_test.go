@@ -10,9 +10,10 @@ import (
 	"strings"
 	"testing"
 	"time"
-	"unas-kitd/internal/health"
-	"unas-kitd/internal/testkit"
-	"unas-kitd/internal/unifi/unifitest"
+
+	"github.com/tommy31/unas-pro-kit/platform/server/internal/health"
+	"github.com/tommy31/unas-pro-kit/platform/server/internal/testkit"
+	"github.com/tommy31/unas-pro-kit/platform/server/internal/unifi/unifitest"
 )
 
 const testKernel = "5.10.216-alpine-unas"

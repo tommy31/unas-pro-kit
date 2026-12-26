@@ -5,8 +5,9 @@ import (
 	"path/filepath"
 	"reflect"
 	"testing"
-	"unas-kitd/internal/lio"
-	"unas-kitd/internal/testkit"
+
+	"github.com/tommy31/unas-pro-kit/platform/server/internal/lio"
+	"github.com/tommy31/unas-pro-kit/platform/server/internal/testkit"
 )
 
 // TestBackstoresReadsStorageObject checks every field read for a LUN image.
