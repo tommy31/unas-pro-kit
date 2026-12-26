@@ -41,7 +41,7 @@ func newBackupSetup(t *testing.T) backupSetup {
 	t.Helper()
 	root := testkit.FakeLIO(t)
 	s := backupSetup{shares: t.TempDir()}
-	s.writeSetup = writeSetup{lio: &fakeChanger{t: t, root: root}, lunDir: t.TempDir(), journal: testkit.CaptureJournal(t)}
+	s.writeSetup = writeSetup{lio: &testkit.Changer{T: t, Root: root}, lunDir: t.TempDir(), journal: testkit.CaptureJournal(t)}
 	read := api{lio: lio.Reader{Root: root}, poolID: testkit.Pool, nics: oneNIC, extents: storage.FileExtents}
 	s.wr = &writer{
 		read: read, lio: lio.NewStore(read.lio, s.lio), now: testkit.FixedNow, lunDir: s.lunDir, roles: []string{"owner"},
@@ -601,8 +601,8 @@ func TestRestoreCopyAsANewLUN(t *testing.T) {
 	if info, err := os.Stat(image); err != nil || info.Mode().Perm() != lunImageMode || info.Size() != 1000000000 {
 		t.Errorf("restored image: %v %v, want mode 600 and the size of the LUN", err, info)
 	}
-	if s.lio.params["name"] != "db2" || s.lio.params["write_back"] != true || s.lio.params["size"] != int64(1000000000) {
-		t.Errorf("LUN created with %v", s.lio.params)
+	if s.lio.Params["name"] != "db2" || s.lio.Params["write_back"] != true || s.lio.Params["size"] != int64(1000000000) {
+		t.Errorf("LUN created with %v", s.lio.Params)
 	}
 	if status, answer := s.send(t, http.MethodGet, "luns", "", nil); !strings.Contains(answer, `"name":"db2"`) {
 		t.Errorf("LUNs after the restore: got %d %s", status, answer)
@@ -621,8 +621,8 @@ func TestRestoreCopyWithoutDescription(t *testing.T) {
 		t.Fatalf("restore: got %d %s", status, answer)
 	}
 	s.b.jobs.Wait()
-	if got := s.restoreOf(t); got.State != backupSuccessful || s.lio.params["write_back"] != false {
-		t.Errorf("restore %+v with %v, want a LUN without write cache", got, s.lio.params)
+	if got := s.restoreOf(t); got.State != backupSuccessful || s.lio.Params["write_back"] != false {
+		t.Errorf("restore %+v with %v, want a LUN without write cache", got, s.lio.Params)
 	}
 }
 
@@ -713,8 +713,8 @@ func TestRestoreCopyRefusals(t *testing.T) {
 		t.Errorf("restore on a full volume: got %d %s, want 409", status, answer)
 	}
 	s.b.jobs.Wait()
-	if !reflect.DeepEqual(s.images(t), []string{snapshotDir, "db1.img"}) || s.restoreOf(t) != nil || len(s.lio.ops) != 1 {
-		t.Errorf("a refused restore left %v, told %+v, sent %v", s.images(t), s.restoreOf(t), s.lio.ops)
+	if !reflect.DeepEqual(s.images(t), []string{snapshotDir, "db1.img"}) || s.restoreOf(t) != nil || len(s.lio.Ops) != 1 {
+		t.Errorf("a refused restore left %v, told %+v, sent %v", s.images(t), s.restoreOf(t), s.lio.Ops)
 	}
 	status, answer := s.send(t, http.MethodGet, backupCopiesPath+"?share="+testShare+"&folder=luns/nightly", "", nil)
 	if status != http.StatusOK || strings.Contains(answer, "20200101") || strings.Count(answer, `"copy"`) != 2 {
@@ -753,7 +753,7 @@ func TestRestoreCopyFailures(t *testing.T) {
 	})
 	t.Run("LIO refuses the LUN", func(t *testing.T) {
 		s, copy := copied(t)
-		s.lio.fail = "create_lun"
+		s.lio.Fail = "create_lun"
 		if status, answer := s.send(t, http.MethodPost, restore, restoreBodyOf(copy), nil); status != http.StatusOK {
 			t.Fatalf("restore: %d %s", status, answer)
 		}

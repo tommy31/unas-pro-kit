@@ -94,8 +94,8 @@ func TestChangesNeedRoleAndCSRFToken(t *testing.T) {
 	for name, headers := range cases {
 		s := newWriteSetup(t)
 		status, answer := s.send(t, http.MethodPost, "luns", lunBody, headers)
-		if status != http.StatusForbidden || len(s.lio.ops) != 0 || s.journal.Applied() != 0 {
-			t.Errorf("%s: got %d %s, sent %v, want 403 and nothing sent", name, status, answer, s.lio.ops)
+		if status != http.StatusForbidden || len(s.lio.Ops) != 0 || s.journal.Applied() != 0 {
+			t.Errorf("%s: got %d %s, sent %v, want 403 and nothing sent", name, status, answer, s.lio.Ops)
 		}
 	}
 }

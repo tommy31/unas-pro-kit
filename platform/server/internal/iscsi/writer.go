@@ -3,7 +3,6 @@ package iscsi
 import (
 	"context"
 	"encoding/json"
-	"log/slog"
 	"net/http"
 	"time"
 
@@ -74,29 +73,9 @@ func (wr *writer) routes(mux *http.ServeMux) {
 	}
 }
 
-// handle checks who asks, then applies the change alone. The journal keeps who
-// made it, its method and its path, never its body: a body can carry a secret.
+// handle sends a change through the gate of the service.
 func (wr *writer) handle(do change) http.HandlerFunc {
-	return func(w http.ResponseWriter, req *http.Request) {
-		if err := wr.authorize(req); err != nil {
-			web.RespondError(w, req, err)
-			return
-		}
-		body, status, err := web.ReadJSONBody(w, req)
-		if err != nil {
-			web.WriteError(w, status, "ErrBadRequest", err.Error())
-			return
-		}
-		wr.lio.Lock()
-		defer wr.lio.Unlock()
-		result, err := do(req.Context(), req.PathValue("id"), body)
-		if err != nil {
-			web.RespondError(w, req, err)
-			return
-		}
-		slog.Info("applied", "method", req.Method, "path", req.URL.Path, "user", web.Clip(req.Header.Get("X-UserId"), 64))
-		web.WriteJSON(w, http.StatusOK, result)
-	}
+	return web.Changes{Roles: wr.roles, Lock: wr.lio}.Handle(web.Change(do))
 }
 
 // authorize accepts a change only from an allowed role with the CSRF token of its session.

@@ -21,17 +21,6 @@ const (
 // chapPath is the CHAP call of the host group of the fake tree.
 func chapPath() string { return "ext/host-groups/" + hostGroupID(testkit.Target) + "/chap" }
 
-// setCHAP applies the change to the fake tree as LIO shows it afterwards.
-func (f *fakeChanger) setCHAP(params map[string]any) {
-	tpg := filepath.Join(f.root, "iscsi", params["iqn"].(string), lio.PortalGroup)
-	required, user := "0", lio.UnsetAuth
-	if params["enabled"].(bool) {
-		required, user = "1", params["userid"].(string)
-	}
-	testkit.Put(f.t, filepath.Join(tpg, "attrib", "authentication"), required)
-	testkit.Put(f.t, filepath.Join(tpg, "auth", "userid"), user)
-}
-
 // TestGetCHAP checks the setting read from LIO, and the answer for an unknown group.
 func TestGetCHAP(t *testing.T) {
 	root := testkit.FakeLIO(t)
@@ -75,8 +64,8 @@ func TestSetCHAP(t *testing.T) {
 		t.Fatalf("enable: got %d %s", status, body)
 	}
 	want := map[string]any{"iqn": testkit.Target, "enabled": true, "userid": "kube", "password": chapSecret}
-	if !reflect.DeepEqual(s.lio.ops, []string{"set_chap"}) || !reflect.DeepEqual(s.lio.params, want) {
-		t.Errorf("sent %v %v, want set_chap %v", s.lio.ops, s.lio.params, want)
+	if !reflect.DeepEqual(s.lio.Ops, []string{"set_chap"}) || !reflect.DeepEqual(s.lio.Params, want) {
+		t.Errorf("sent %v %v, want set_chap %v", s.lio.Ops, s.lio.Params, want)
 	}
 	logged := s.journal.String()
 	if strings.Contains(logged, chapSecret) || !strings.Contains(logged, "level=INFO msg=applied method=PATCH path="+web.APIPrefix+chapPath()+" user="+testkit.User) {
@@ -87,8 +76,8 @@ func TestSetCHAP(t *testing.T) {
 	if status != http.StatusOK || body != `{"enabled":false,"username":""}` {
 		t.Fatalf("disable: got %d %s", status, body)
 	}
-	if want := map[string]any{"iqn": testkit.Target, "enabled": false}; !reflect.DeepEqual(s.lio.params, want) {
-		t.Errorf("sent %v, want %v", s.lio.params, want)
+	if want := map[string]any{"iqn": testkit.Target, "enabled": false}; !reflect.DeepEqual(s.lio.Params, want) {
+		t.Errorf("sent %v, want %v", s.lio.Params, want)
 	}
 }
 
@@ -111,8 +100,8 @@ func TestSetCHAPRefusals(t *testing.T) {
 	for name, c := range cases {
 		s := newWriteSetup(t)
 		status, body := s.send(t, http.MethodPatch, c.path, c.body, nil)
-		if status != c.status || len(s.lio.ops) != 0 {
-			t.Errorf("%s: got %d %s, sent %v, want %d and nothing sent", name, status, body, s.lio.ops, c.status)
+		if status != c.status || len(s.lio.Ops) != 0 {
+			t.Errorf("%s: got %d %s, sent %v, want %d and nothing sent", name, status, body, s.lio.Ops, c.status)
 		}
 		if strings.Contains(body, chapSecret) || strings.Contains(s.journal.String(), chapSecret) {
 			t.Errorf("%s: the secret leaked: answer %s, journal %s", name, body, s.journal.String())
@@ -125,8 +114,8 @@ func TestSetCHAPNeedsRoleAndCSRFToken(t *testing.T) {
 	for name, headers := range map[string]map[string]string{"other role": {"X-UserRole": "viewer"}, "wrong CSRF": {"X-Provided-Csrf-Token": "guess"}} {
 		s := newWriteSetup(t)
 		status, body := s.send(t, http.MethodPatch, chapPath(), chapOn, headers)
-		if status != http.StatusForbidden || len(s.lio.ops) != 0 || s.journal.Applied() != 0 {
-			t.Errorf("%s: got %d %s, sent %v, want 403 and nothing sent", name, status, body, s.lio.ops)
+		if status != http.StatusForbidden || len(s.lio.Ops) != 0 || s.journal.Applied() != 0 {
+			t.Errorf("%s: got %d %s, sent %v, want 403 and nothing sent", name, status, body, s.lio.Ops)
 		}
 	}
 }
@@ -134,7 +123,7 @@ func TestSetCHAPNeedsRoleAndCSRFToken(t *testing.T) {
 // TestSetCHAPFailuresAreNotHidden checks the 500 answer when LIO refuses the change.
 func TestSetCHAPFailuresAreNotHidden(t *testing.T) {
 	s := newWriteSetup(t)
-	s.lio.fail = "set_chap"
+	s.lio.Fail = "set_chap"
 	if status, body := s.send(t, http.MethodPatch, chapPath(), chapOn, nil); status != http.StatusInternalServerError || strings.Contains(body, chapSecret) {
 		t.Errorf("got %d %s, want 500 without the secret", status, body)
 	}

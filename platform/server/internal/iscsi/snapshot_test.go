@@ -84,11 +84,11 @@ func TestSnapshotThenRestore(t *testing.T) {
 	if got := testkit.ReadStart(t, image, 6); got != "after!" {
 		t.Errorf("original LUN holds %q after the restore, want it untouched", got)
 	}
-	if !reflect.DeepEqual(s.lio.ops, []string{"create_lun", "create_lun"}) {
-		t.Errorf("sent %v", s.lio.ops)
+	if !reflect.DeepEqual(s.lio.Ops, []string{"create_lun", "create_lun"}) {
+		t.Errorf("sent %v", s.lio.Ops)
 	}
-	if s.lio.params["write_back"] != true || s.lio.params["size"] != int64(1000000000) {
-		t.Errorf("restored with %v, want the cache setting and the size of the original", s.lio.params)
+	if s.lio.Params["write_back"] != true || s.lio.Params["size"] != int64(1000000000) {
+		t.Errorf("restored with %v, want the cache setting and the size of the original", s.lio.Params)
 	}
 	if !strings.Contains(s.journal.String(), "level=INFO msg=applied method=POST path="+web.APIPrefix+snapshotsPath+" user=") {
 		t.Errorf("snapshot missing from the journal: %s", s.journal.String())
@@ -127,8 +127,8 @@ func TestSnapshotRefusals(t *testing.T) {
 			t.Errorf("%s: got %d %s, want %d", c.name, status, answer, c.status)
 		}
 	}
-	if !reflect.DeepEqual(s.lio.ops, []string{"create_lun"}) || !reflect.DeepEqual(s.images(t), []string{snapshotDir, "db1.img"}) {
-		t.Errorf("a refused call changed something: %v %v", s.lio.ops, s.images(t))
+	if !reflect.DeepEqual(s.lio.Ops, []string{"create_lun"}) || !reflect.DeepEqual(s.images(t), []string{snapshotDir, "db1.img"}) {
+		t.Errorf("a refused call changed something: %v %v", s.lio.Ops, s.images(t))
 	}
 	if status, answer := s.send(t, http.MethodGet, snapshotsPath, "", nil); strings.Count(answer, `"id"`) != 1 {
 		t.Errorf("list after the refusals: got %d %s, want one snapshot", status, answer)
@@ -169,11 +169,11 @@ func TestRestoreLeavesNoImageOnFailure(t *testing.T) {
 		t.Fatalf("snapshot: %d %s", status, answer)
 	}
 	restore := snapshotsPath + "/" + testSnapshot + "/restore"
-	s.lio.fail = "create_lun"
+	s.lio.Fail = "create_lun"
 	if status, _ := s.send(t, http.MethodPost, restore, restoreBody, nil); status != http.StatusInternalServerError {
 		t.Errorf("restore refused by LIO: got %d, want 500", status)
 	}
-	s.lio.fail = ""
+	s.lio.Fail = ""
 	vol(s.wr).clone = func(string, string) error { return errors.New("not a btrfs volume") }
 	if status, _ := s.send(t, http.MethodPost, restore, restoreBody, nil); status != http.StatusInternalServerError {
 		t.Errorf("restore that cannot be copied: got %d, want 500", status)
@@ -273,8 +273,8 @@ func TestRevertPutsTheLUNBack(t *testing.T) {
 	if got := testkit.ReadStart(t, filepath.Join(s.lunDir, snapshotDir, "db1", kept+".img"), 6); got != "after!" {
 		t.Errorf("snapshot kept holds %q, want what the LUN held before the revert", got)
 	}
-	if !reflect.DeepEqual(s.lio.ops, []string{"create_lun"}) {
-		t.Errorf("sent %v, want no change to LIO", s.lio.ops)
+	if !reflect.DeepEqual(s.lio.Ops, []string{"create_lun"}) {
+		t.Errorf("sent %v, want no change to LIO", s.lio.Ops)
 	}
 	if status, answer := s.send(t, http.MethodGet, "luns", "", nil); !strings.Contains(answer, `"id":"serial-db1"`) || !strings.Contains(answer, hostGroupID(testkit.Target)) {
 		t.Errorf("LUN after the revert: got %d %s, want its identifier and its host group", status, answer)
@@ -285,7 +285,7 @@ func TestRevertPutsTheLUNBack(t *testing.T) {
 func TestRevertRefusals(t *testing.T) {
 	revert := snapshotsPath + "/" + testSnapshot + "/revert"
 	session := func(t *testing.T, s writeSetup) {
-		testkit.Put(t, filepath.Join(s.lio.root, "iscsi", testkit.Target, lio.PortalGroup, "acls", testkit.Host, "info"), "InitiatorName: "+testkit.Host)
+		testkit.Put(t, filepath.Join(s.lio.Root, "iscsi", testkit.Target, lio.PortalGroup, "acls", testkit.Host, "info"), "InitiatorName: "+testkit.Host)
 	}
 	cases := []struct {
 		name, path string
@@ -319,8 +319,8 @@ func TestRevertRefusals(t *testing.T) {
 			if status != c.status || !strings.Contains(answer, c.says) {
 				t.Errorf("got %d %s, want %d saying %q", status, answer, c.status, c.says)
 			}
-			if got := testkit.ReadStart(t, filepath.Join(s.lunDir, "db1.img"), 6); got != "after!" || len(s.lio.ops) != 1 {
-				t.Errorf("a refused revert changed something: LUN holds %q, sent %v", got, s.lio.ops)
+			if got := testkit.ReadStart(t, filepath.Join(s.lunDir, "db1.img"), 6); got != "after!" || len(s.lio.Ops) != 1 {
+				t.Errorf("a refused revert changed something: LUN holds %q, sent %v", got, s.lio.Ops)
 			}
 			if status, answer := s.send(t, http.MethodGet, snapshotsPath, "", nil); strings.Count(answer, `"id"`) != 1 {
 				t.Errorf("snapshots after the refusal: got %d %s, want one", status, answer)
@@ -337,8 +337,8 @@ func TestRevertThatCannotBeWritten(t *testing.T) {
 	if status, answer := s.send(t, http.MethodPost, snapshotsPath+"/"+testSnapshot+"/revert", "", nil); status != http.StatusInternalServerError {
 		t.Errorf("got %d %s, want 500", status, answer)
 	}
-	if got := testkit.ReadStart(t, filepath.Join(s.lunDir, "db1.img"), 6); got != "after!" || len(s.lio.ops) != 1 {
-		t.Errorf("LUN holds %q after %v, want it and LIO as before", got, s.lio.ops)
+	if got := testkit.ReadStart(t, filepath.Join(s.lunDir, "db1.img"), 6); got != "after!" || len(s.lio.Ops) != 1 {
+		t.Errorf("LUN holds %q after %v, want it and LIO as before", got, s.lio.Ops)
 	}
 }
 

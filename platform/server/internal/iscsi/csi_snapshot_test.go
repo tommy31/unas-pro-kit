@@ -69,10 +69,10 @@ func TestCSISnapshot(t *testing.T) {
 	if status != http.StatusConflict || !strings.Contains(body, csiVolume) || len(s.snapshotFiles(t, "pvc-other")) != 0 {
 		t.Errorf("same name on another volume: got %d %s, want 409 naming the volume", status, body)
 	}
-	ops := len(s.lio.ops)
+	ops := len(s.lio.Ops)
 	status, body = s.as(t, http.MethodDelete, "volumes/"+csiVolume, "")
-	if status != http.StatusConflict || !strings.Contains(body, csiSnapshot) || len(s.lio.ops) != ops {
-		t.Errorf("delete the volume: got %d %s, sent %v, want 409 naming the snapshot and no change", status, body, s.lio.ops[ops:])
+	if status != http.StatusConflict || !strings.Contains(body, csiSnapshot) || len(s.lio.Ops) != ops {
+		t.Errorf("delete the volume: got %d %s, sent %v, want 409 naming the snapshot and no change", status, body, s.lio.Ops[ops:])
 	}
 	if status, body = s.as(t, http.MethodDelete, "volumes/pvc-other/snapshots/"+csiSnapshot, ""); status != http.StatusNotFound {
 		t.Errorf("delete through another volume: got %d %s, want 404", status, body)
@@ -159,7 +159,7 @@ func TestCSIVolumeFromSnapshot(t *testing.T) {
 	if status != http.StatusOK || !strings.Contains(body, `"name":"`+csiCopy+`","sizeBytes":1048576`) {
 		t.Fatalf("got %d %s", status, body)
 	}
-	if got := s.lio.ops[len(s.lio.ops)-2:]; !reflect.DeepEqual(got, []string{"create_lun", "create_target"}) {
+	if got := s.lio.Ops[len(s.lio.Ops)-2:]; !reflect.DeepEqual(got, []string{"create_lun", "create_target"}) {
 		t.Errorf("sent %v, want the storage object then its target", got)
 	}
 	if got := testkit.ReadStart(t, filepath.Join(s.lunDir, csiCopy+".img"), 6); got != "before" {
@@ -181,7 +181,7 @@ func TestCSIVolumeFromSnapshotRefusals(t *testing.T) {
 	s.as(t, http.MethodPut, "volumes/"+csiVolume, volumeBody)
 	s.as(t, http.MethodPut, "volumes/pvc-other", volumeBody)
 	s.as(t, http.MethodPut, csiSnapshotPath, "")
-	ops := len(s.lio.ops)
+	ops := len(s.lio.Ops)
 	for name, c := range map[string]struct {
 		size, volume, snapshot string
 		want                   int
@@ -204,7 +204,7 @@ func TestCSIVolumeFromSnapshotRefusals(t *testing.T) {
 	if status, answer := s.as(t, http.MethodPut, "volumes/"+csiCopy, body); status != http.StatusConflict {
 		t.Errorf("under the reserve: got %d %s, want 409", status, answer)
 	}
-	if len(s.lio.ops) != ops || len(s.images(t)) != 3 {
-		t.Errorf("sent %v, images %v, want no change", s.lio.ops[ops:], s.images(t))
+	if len(s.lio.Ops) != ops || len(s.images(t)) != 3 {
+		t.Errorf("sent %v, images %v, want no change", s.lio.Ops[ops:], s.images(t))
 	}
 }

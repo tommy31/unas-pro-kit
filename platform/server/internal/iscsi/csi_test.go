@@ -75,7 +75,7 @@ func (s csiSetup) as(t *testing.T, method, path, body string) (int, string) {
 // connect marks a host of the volume target as holding a session.
 func (s csiSetup) connect(t *testing.T, iqn string) {
 	t.Helper()
-	testkit.Put(t, filepath.Join(s.lio.root, "iscsi", csiTarget, lio.PortalGroup, "acls", iqn, "info"), "InitiatorName: "+iqn)
+	testkit.Put(t, filepath.Join(s.lio.Root, "iscsi", csiTarget, lio.PortalGroup, "acls", iqn, "info"), "InitiatorName: "+iqn)
 }
 
 // TestCSINeedsTheToken checks that nothing is read or changed without the token of the driver.
@@ -91,8 +91,8 @@ func TestCSINeedsTheToken(t *testing.T) {
 				t.Errorf("%s %s: got %d %s, want 401", name, c[0], status, body)
 			}
 		}
-		if len(s.lio.ops) != 0 || s.journal.Applied() != 0 || len(s.images(t)) != 0 {
-			t.Errorf("%s: something happened without the token: %v %q %v", name, s.lio.ops, s.journal.String(), s.images(t))
+		if len(s.lio.Ops) != 0 || s.journal.Applied() != 0 || len(s.images(t)) != 0 {
+			t.Errorf("%s: something happened without the token: %v %q %v", name, s.lio.Ops, s.journal.String(), s.images(t))
 		}
 	}
 }
@@ -105,21 +105,21 @@ func TestCSIPutVolume(t *testing.T) {
 	if status != http.StatusOK || body != want {
 		t.Fatalf("got %d %s\nwant 200 %s", status, body, want)
 	}
-	if !reflect.DeepEqual(s.lio.ops, []string{"create_lun", "create_target"}) || !reflect.DeepEqual(s.images(t), []string{csiVolume + ".img"}) {
-		t.Errorf("sent %v, images %v", s.lio.ops, s.images(t))
+	if !reflect.DeepEqual(s.lio.Ops, []string{"create_lun", "create_target"}) || !reflect.DeepEqual(s.images(t), []string{csiVolume + ".img"}) {
+		t.Errorf("sent %v, images %v", s.lio.Ops, s.images(t))
 	}
 	wantTarget := map[string]any{"iqn": csiTarget, "alias": csiVolume, "enabled": true, "backstores": []string{csiVolume}, "initiators": []map[string]string{}}
-	if !reflect.DeepEqual(s.lio.params, wantTarget) {
-		t.Errorf("create_target %v\nwant %v", s.lio.params, wantTarget)
+	if !reflect.DeepEqual(s.lio.Params, wantTarget) {
+		t.Errorf("create_target %v\nwant %v", s.lio.Params, wantTarget)
 	}
 	if info, err := os.Stat(filepath.Join(s.lunDir, csiVolume+".img")); err != nil || info.Size() != 1048576 {
 		t.Errorf("image: %v %v", info, err)
 	}
-	if status, body = s.as(t, http.MethodPut, "volumes/"+csiVolume, volumeBody); status != http.StatusOK || body != want || len(s.lio.ops) != 2 {
-		t.Errorf("repeat: got %d %s, sent %v, want the same answer and no new change", status, body, s.lio.ops)
+	if status, body = s.as(t, http.MethodPut, "volumes/"+csiVolume, volumeBody); status != http.StatusOK || body != want || len(s.lio.Ops) != 2 {
+		t.Errorf("repeat: got %d %s, sent %v, want the same answer and no new change", status, body, s.lio.Ops)
 	}
 	status, body = s.as(t, http.MethodPut, "volumes/"+csiVolume, `{"sizeBytes":2097152}`)
-	if status != http.StatusConflict || testkit.ErrCode(t, body) != "ErrConflict" || len(s.lio.ops) != 2 {
+	if status != http.StatusConflict || testkit.ErrCode(t, body) != "ErrConflict" || len(s.lio.Ops) != 2 {
 		t.Errorf("other size: got %d %s, want 409 and no change", status, body)
 	}
 	if !strings.Contains(s.journal.String(), "level=INFO msg=applied method=PUT path=/csi/v1/volumes/"+csiVolume) {
@@ -143,8 +143,8 @@ func TestCSIPutVolumeRefusals(t *testing.T) {
 	for name, c := range cases {
 		s := newCSISetup(t)
 		status, body := s.as(t, http.MethodPut, c[0], c[1])
-		if status != http.StatusBadRequest || len(s.lio.ops) != 0 || len(s.images(t)) != 0 {
-			t.Errorf("%s: got %d %s, sent %v, images %v, want 400 and nothing created", name, status, body, s.lio.ops, s.images(t))
+		if status != http.StatusBadRequest || len(s.lio.Ops) != 0 || len(s.images(t)) != 0 {
+			t.Errorf("%s: got %d %s, sent %v, images %v, want 400 and nothing created", name, status, body, s.lio.Ops, s.images(t))
 		}
 	}
 	s := newCSISetup(t)
@@ -162,22 +162,22 @@ func TestCSIPutVolumeFailures(t *testing.T) {
 	}
 
 	s = newCSISetup(t)
-	s.lio.fail = "create_lun"
+	s.lio.Fail = "create_lun"
 	if status, _ := s.as(t, http.MethodPut, "volumes/"+csiVolume, volumeBody); status != http.StatusInternalServerError || len(s.images(t)) != 0 {
 		t.Errorf("storage object refused: got %d, images %v, want 500 and no image left", status, s.images(t))
 	}
 
 	s = newCSISetup(t)
-	s.lio.fail = "create_target"
+	s.lio.Fail = "create_target"
 	if status, _ := s.as(t, http.MethodPut, "volumes/"+csiVolume, volumeBody); status != http.StatusInternalServerError {
 		t.Errorf("target refused: got %d, want 500", status)
 	}
 	if status, body := s.as(t, http.MethodGet, "volumes/"+csiVolume, ""); status != http.StatusOK || !strings.Contains(body, `"initiators":[]`) {
 		t.Errorf("half-made volume: got %d %s", status, body)
 	}
-	s.lio.fail = ""
-	if status, body := s.as(t, http.MethodPut, "volumes/"+csiVolume, volumeBody); status != http.StatusOK || s.lio.ops[len(s.lio.ops)-1] != "create_target" {
-		t.Errorf("repeat must complete the volume: got %d %s, sent %v", status, body, s.lio.ops)
+	s.lio.Fail = ""
+	if status, body := s.as(t, http.MethodPut, "volumes/"+csiVolume, volumeBody); status != http.StatusOK || s.lio.Ops[len(s.lio.Ops)-1] != "create_target" {
+		t.Errorf("repeat must complete the volume: got %d %s, sent %v", status, body, s.lio.Ops)
 	}
 }
 
@@ -199,13 +199,13 @@ func TestCSIInitiators(t *testing.T) {
 	path := "volumes/" + csiVolume + "/initiators/" + csiNode
 	for i := 0; i < 2; i++ {
 		status, body := s.as(t, http.MethodPut, path, "")
-		if status != http.StatusOK || !strings.Contains(body, `"initiators":["`+csiNode+`"]`) || len(s.lio.ops) != 3 {
-			t.Fatalf("allow %d: got %d %s, sent %v", i, status, body, s.lio.ops)
+		if status != http.StatusOK || !strings.Contains(body, `"initiators":["`+csiNode+`"]`) || len(s.lio.Ops) != 3 {
+			t.Fatalf("allow %d: got %d %s, sent %v", i, status, body, s.lio.Ops)
 		}
 	}
 	want := map[string]any{"iqn": csiTarget, "initiators": []map[string]string{{"iqn": csiNode, "tag": "linux"}}}
-	if !reflect.DeepEqual(s.lio.params, want) {
-		t.Errorf("update_target %v\nwant %v", s.lio.params, want)
+	if !reflect.DeepEqual(s.lio.Params, want) {
+		t.Errorf("update_target %v\nwant %v", s.lio.Params, want)
 	}
 	s.as(t, http.MethodPut, "volumes/"+csiVolume+"/initiators/"+csiOther, "")
 	s.connect(t, csiNode)
@@ -214,8 +214,8 @@ func TestCSIInitiators(t *testing.T) {
 	}
 	for i := 0; i < 2; i++ {
 		status, body := s.as(t, http.MethodDelete, path, "")
-		if status != http.StatusOK || !strings.Contains(body, `"initiators":["`+csiOther+`"]`) || len(s.lio.ops) != 5 {
-			t.Fatalf("withdraw %d: got %d %s, sent %v", i, status, body, s.lio.ops)
+		if status != http.StatusOK || !strings.Contains(body, `"initiators":["`+csiOther+`"]`) || len(s.lio.Ops) != 5 {
+			t.Fatalf("withdraw %d: got %d %s, sent %v", i, status, body, s.lio.Ops)
 		}
 	}
 }
@@ -235,12 +235,12 @@ func TestCSIInitiatorRefusals(t *testing.T) {
 	}
 	for name, c := range cases {
 		for _, method := range []string{http.MethodPut, http.MethodDelete} {
-			if status, body := s.as(t, method, c.path, ""); status != c.status || len(s.lio.ops) != 2 {
-				t.Errorf("%s %s: got %d %s, sent %v, want %d and no change", name, method, status, body, s.lio.ops, c.status)
+			if status, body := s.as(t, method, c.path, ""); status != c.status || len(s.lio.Ops) != 2 {
+				t.Errorf("%s %s: got %d %s, sent %v, want %d and no change", name, method, status, body, s.lio.Ops, c.status)
 			}
 		}
 	}
-	s.lio.fail = "update_target"
+	s.lio.Fail = "update_target"
 	if status, _ := s.as(t, http.MethodPut, "volumes/"+csiVolume+"/initiators/"+csiNode, ""); status != http.StatusInternalServerError {
 		t.Errorf("LIO refusal: got %d, want 500", status)
 	}
@@ -256,11 +256,11 @@ func TestCSIDeleteVolume(t *testing.T) {
 	if status != http.StatusConflict || !strings.Contains(body, csiNode) || len(s.images(t)) != 1 {
 		t.Fatalf("in use: got %d %s, images %v, want 409 naming the host", status, body, s.images(t))
 	}
-	testkit.Put(t, filepath.Join(s.lio.root, "iscsi", csiTarget, lio.PortalGroup, "acls", csiNode, "info"), lio.NoSessionPrefix)
+	testkit.Put(t, filepath.Join(s.lio.Root, "iscsi", csiTarget, lio.PortalGroup, "acls", csiNode, "info"), lio.NoSessionPrefix)
 	if status, body = s.as(t, http.MethodDelete, "volumes/"+csiVolume, ""); status != http.StatusOK || body != "{}" {
 		t.Fatalf("delete: got %d %s", status, body)
 	}
-	if got := s.lio.ops[len(s.lio.ops)-2:]; !reflect.DeepEqual(got, []string{"delete_target", "delete_lun"}) || len(s.images(t)) != 0 {
+	if got := s.lio.Ops[len(s.lio.Ops)-2:]; !reflect.DeepEqual(got, []string{"delete_target", "delete_lun"}) || len(s.images(t)) != 0 {
 		t.Errorf("sent %v, images %v, want target then storage object removed and no image", got, s.images(t))
 	}
 	if status, body = s.as(t, http.MethodDelete, "volumes/"+csiVolume, ""); status != http.StatusNotFound || testkit.ErrCode(t, body) != "ErrNotFound" {
@@ -274,7 +274,7 @@ func TestCSIDeleteVolume(t *testing.T) {
 // TestCSIDeleteHalfMadeVolume checks that a volume without target, or without storage object, is removed too.
 func TestCSIDeleteHalfMadeVolume(t *testing.T) {
 	s := newCSISetup(t)
-	s.lio.fail = "create_target"
+	s.lio.Fail = "create_target"
 	s.as(t, http.MethodPut, "volumes/"+csiVolume, volumeBody)
 	if status, body := s.as(t, http.MethodDelete, "volumes/"+csiVolume, ""); status != http.StatusOK || len(s.images(t)) != 0 {
 		t.Errorf("without target: got %d %s, images %v", status, body, s.images(t))
@@ -282,11 +282,11 @@ func TestCSIDeleteHalfMadeVolume(t *testing.T) {
 
 	s = newCSISetup(t)
 	s.as(t, http.MethodPut, "volumes/"+csiVolume, volumeBody)
-	s.lio.fail = "delete_lun"
+	s.lio.Fail = "delete_lun"
 	if status, _ := s.as(t, http.MethodDelete, "volumes/"+csiVolume, ""); status != http.StatusInternalServerError {
 		t.Errorf("storage object kept by LIO: got %d, want 500", status)
 	}
-	s.lio.fail = "delete_target"
+	s.lio.Fail = "delete_target"
 	s.as(t, http.MethodPut, "volumes/"+csiVolume, volumeBody)
 	if status, _ := s.as(t, http.MethodDelete, "volumes/"+csiVolume, ""); status != http.StatusInternalServerError || len(s.images(t)) != 1 {
 		t.Errorf("target kept by LIO: got %d, images %v, want 500 and the image kept", status, s.images(t))
@@ -296,7 +296,7 @@ func TestCSIDeleteHalfMadeVolume(t *testing.T) {
 // TestCSIAnswers500WhenStateIsUnreadable checks that a broken LIO tree is never taken for "no volume".
 func TestCSIAnswers500WhenStateIsUnreadable(t *testing.T) {
 	s := newCSISetup(t)
-	if err := os.RemoveAll(filepath.Join(s.lio.root, "iscsi")); err != nil {
+	if err := os.RemoveAll(filepath.Join(s.lio.Root, "iscsi")); err != nil {
 		t.Fatal(err)
 	}
 	for _, c := range [][2]string{
@@ -312,8 +312,8 @@ func TestCSIAnswers500WhenStateIsUnreadable(t *testing.T) {
 // TestCSIRefusesBrokenJSON checks that a body that is not JSON changes nothing.
 func TestCSIRefusesBrokenJSON(t *testing.T) {
 	s := newCSISetup(t)
-	if status, _ := s.as(t, http.MethodPut, "volumes/"+csiVolume, `{"sizeBytes":`); status != http.StatusBadRequest || len(s.lio.ops) != 0 {
-		t.Errorf("broken JSON: got %d, sent %v, want 400 and nothing sent", status, s.lio.ops)
+	if status, _ := s.as(t, http.MethodPut, "volumes/"+csiVolume, `{"sizeBytes":`); status != http.StatusBadRequest || len(s.lio.Ops) != 0 {
+		t.Errorf("broken JSON: got %d, sent %v, want 400 and nothing sent", status, s.lio.Ops)
 	}
 }
 
@@ -427,7 +427,7 @@ func TestDriveStaysReadOnlyWhenOnlyCSIWrites(t *testing.T) {
 		t.Fatal(err)
 	}
 	resp.Body.Close()
-	if resp.StatusCode != http.StatusNotImplemented || len(s.lio.ops) != 0 {
-		t.Errorf("got %d, sent %v, want 501 and nothing sent", resp.StatusCode, s.lio.ops)
+	if resp.StatusCode != http.StatusNotImplemented || len(s.lio.Ops) != 0 {
+		t.Errorf("got %d, sent %v, want 501 and nothing sent", resp.StatusCode, s.lio.Ops)
 	}
 }

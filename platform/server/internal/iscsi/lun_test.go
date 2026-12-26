@@ -70,8 +70,8 @@ func TestCreateLUN(t *testing.T) {
 		t.Errorf("image size %d mode %o blocks %d, want sparse 1e9 bytes mode 600", info.Size(), info.Mode().Perm(), info.Sys().(*syscall.Stat_t).Blocks)
 	}
 	want := map[string]any{"name": "db1", "file": file, "size": int64(1e9), "write_back": true, "targets": []string{testkit.Target}}
-	if !reflect.DeepEqual(s.lio.ops, []string{"create_lun"}) || !reflect.DeepEqual(s.lio.params, want) {
-		t.Errorf("sent %v %v\nwant create_lun %v", s.lio.ops, s.lio.params, want)
+	if !reflect.DeepEqual(s.lio.Ops, []string{"create_lun"}) || !reflect.DeepEqual(s.lio.Params, want) {
+		t.Errorf("sent %v %v\nwant create_lun %v", s.lio.Ops, s.lio.Params, want)
 	}
 	if logged := s.journal.String(); !strings.Contains(logged, "level=INFO msg=applied method=POST path=/api/v2/iscsi/luns user="+testkit.User) || strings.Contains(logged, "db1") {
 		t.Errorf("the journal must name the change and its user, without the body: %s", logged)
@@ -100,8 +100,8 @@ func TestCreateLUNRefusals(t *testing.T) {
 		if status != c.status {
 			t.Errorf("%s: got %d %s, want %d", c.name, status, answer, c.status)
 		}
-		if len(s.lio.ops) != 0 || len(s.images(t)) != 0 {
-			t.Errorf("%s: refused request changed something: %v %v", c.name, s.lio.ops, s.images(t))
+		if len(s.lio.Ops) != 0 || len(s.images(t)) != 0 {
+			t.Errorf("%s: refused request changed something: %v %v", c.name, s.lio.Ops, s.images(t))
 		}
 	}
 }
@@ -119,12 +119,12 @@ func TestCreateLUNNeedsAUsableDirectory(t *testing.T) {
 // TestCreateLUNLeavesNoImageOnFailure checks the clean-up when LIO refuses, and the refusal of an existing image.
 func TestCreateLUNLeavesNoImageOnFailure(t *testing.T) {
 	s := newWriteSetup(t)
-	s.lio.fail = "create_lun"
+	s.lio.Fail = "create_lun"
 	status, answer := s.send(t, http.MethodPost, "luns", lunBody, nil)
 	if status != http.StatusInternalServerError || len(s.images(t)) != 0 {
 		t.Errorf("got %d %s with images %v, want 500 and none", status, answer, s.images(t))
 	}
-	s.lio.fail = ""
+	s.lio.Fail = ""
 	testkit.Put(t, filepath.Join(s.lunDir, "db1.img"), "someone else's data")
 	status, _ = s.send(t, http.MethodPost, "luns", lunBody, nil)
 	raw, _ := os.ReadFile(filepath.Join(s.lunDir, "db1.img"))
@@ -136,12 +136,12 @@ func TestCreateLUNLeavesNoImageOnFailure(t *testing.T) {
 // TestCreateLUNKeepsImageStillUsedByLIO checks that a failed creation never removes an image LIO still holds.
 func TestCreateLUNKeepsImageStillUsedByLIO(t *testing.T) {
 	s := newWriteSetup(t)
-	s.lio.failAfter = "create_lun"
+	s.lio.FailAfter = "create_lun"
 	status, answer := s.send(t, http.MethodPost, "luns", lunBody, nil)
 	if status != http.StatusInternalServerError || !reflect.DeepEqual(s.images(t), []string{"db1.img"}) {
 		t.Errorf("got %d %s with images %v, want 500 and the image kept", status, answer, s.images(t))
 	}
-	os.RemoveAll(filepath.Join(s.lio.root, "core", "fileio_9", "db1", "wwn"))
+	os.RemoveAll(filepath.Join(s.lio.Root, "core", "fileio_9", "db1", "wwn"))
 	s.wr.discardImage(filepath.Join(s.lunDir, "db1.img"))
 	if !reflect.DeepEqual(s.images(t), []string{"db1.img"}) {
 		t.Errorf("image removed while the LIO state was unreadable: %v", s.images(t))
@@ -159,8 +159,8 @@ func TestUpdateLUN(t *testing.T) {
 	if status != http.StatusOK || !strings.Contains(answer, `"hostGroupIds":["`+lab+`"]`) {
 		t.Fatalf("got %d %s", status, answer)
 	}
-	if want := map[string]any{"name": "vm1", "targets": []string{groupTarget}}; !reflect.DeepEqual(s.lio.params, want) {
-		t.Errorf("sent %v, want %v", s.lio.params, want)
+	if want := map[string]any{"name": "vm1", "targets": []string{groupTarget}}; !reflect.DeepEqual(s.lio.Params, want) {
+		t.Errorf("sent %v, want %v", s.lio.Params, want)
 	}
 }
 
@@ -184,8 +184,8 @@ func TestUpdateLUNRefusals(t *testing.T) {
 			t.Errorf("%s: got %d %s, want %d", c.name, status, answer, c.want)
 		}
 	}
-	if len(s.lio.ops) != 0 {
-		t.Errorf("a refused patch reached LIO: %v", s.lio.ops)
+	if len(s.lio.Ops) != 0 {
+		t.Errorf("a refused patch reached LIO: %v", s.lio.Ops)
 	}
 }
 
@@ -205,8 +205,8 @@ func TestDeleteLUN(t *testing.T) {
 	if status != http.StatusOK || answer != "{}" || len(s.images(t)) != 0 {
 		t.Errorf("got %d %s with images %v, want 200 {} and none", status, answer, s.images(t))
 	}
-	if !reflect.DeepEqual(s.lio.ops, []string{"create_lun", "delete_lun"}) {
-		t.Errorf("sent %v", s.lio.ops)
+	if !reflect.DeepEqual(s.lio.Ops, []string{"create_lun", "delete_lun"}) {
+		t.Errorf("sent %v", s.lio.Ops)
 	}
 }
 
@@ -217,14 +217,14 @@ func TestDeleteRefusedWhileInUse(t *testing.T) {
 	if status, answer := s.send(t, http.MethodPost, "luns", body, nil); status != http.StatusOK {
 		t.Fatalf("create: %d %s", status, answer)
 	}
-	testkit.Put(t, filepath.Join(s.lio.root, "iscsi", testkit.Target, lio.PortalGroup, "acls", testkit.Host, "info"), "InitiatorName: "+testkit.Host)
+	testkit.Put(t, filepath.Join(s.lio.Root, "iscsi", testkit.Target, lio.PortalGroup, "acls", testkit.Host, "info"), "InitiatorName: "+testkit.Host)
 	for _, path := range []string{"luns/serial-db1", "host-groups/" + hostGroupID(testkit.Target)} {
 		status, answer := s.send(t, http.MethodDelete, path, "", nil)
 		if status != http.StatusConflict || !strings.Contains(answer, testkit.Host) {
 			t.Errorf("%s: got %d %s, want 409 naming the host", path, status, answer)
 		}
 	}
-	if len(s.lio.ops) != 1 || len(s.images(t)) != 1 {
-		t.Errorf("something in use was removed: %v %v", s.lio.ops, s.images(t))
+	if len(s.lio.Ops) != 1 || len(s.images(t)) != 1 {
+		t.Errorf("something in use was removed: %v %v", s.lio.Ops, s.images(t))
 	}
 }

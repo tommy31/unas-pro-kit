@@ -66,8 +66,8 @@ func TestCreateHostGroup(t *testing.T) {
 		"iqn": groupTarget, "alias": "Lab", "enabled": true, "backstores": []string{"vm1"},
 		"initiators": []map[string]string{{"iqn": "iqn.2026-12.lan.lab:h1", "tag": "linux"}},
 	}
-	if !reflect.DeepEqual(s.lio.ops, []string{"create_target"}) || !reflect.DeepEqual(s.lio.params, want) {
-		t.Errorf("sent %v %v\nwant create_target %v", s.lio.ops, s.lio.params, want)
+	if !reflect.DeepEqual(s.lio.Ops, []string{"create_target"}) || !reflect.DeepEqual(s.lio.Params, want) {
+		t.Errorf("sent %v %v\nwant create_target %v", s.lio.Ops, s.lio.Params, want)
 	}
 }
 
@@ -93,8 +93,8 @@ func TestCreateHostGroupRefusals(t *testing.T) {
 	for _, c := range cases {
 		s := newWriteSetup(t)
 		status, answer := s.send(t, http.MethodPost, "host-groups", strings.Replace(groupBody, c.old, c.replacement, 1), nil)
-		if status != c.status || len(s.lio.ops) != 0 {
-			t.Errorf("%s: got %d %s, sent %v, want %d and nothing sent", c.name, status, answer, s.lio.ops, c.status)
+		if status != c.status || len(s.lio.Ops) != 0 {
+			t.Errorf("%s: got %d %s, sent %v, want %d and nothing sent", c.name, status, answer, s.lio.Ops, c.status)
 		}
 	}
 }
@@ -114,8 +114,8 @@ func TestUpdateHostGroup(t *testing.T) {
 		"iqn": testkit.Target, "alias": "Lab 2", "backstores": []string{"vm1", "db1"},
 		"initiators": []map[string]string{{"iqn": testkit.Host, "tag": "linux"}, {"iqn": secondHost, "tag": "macos"}},
 	}
-	if !reflect.DeepEqual(s.lio.params, want) {
-		t.Errorf("sent %v\nwant %v", s.lio.params, want)
+	if !reflect.DeepEqual(s.lio.Params, want) {
+		t.Errorf("sent %v\nwant %v", s.lio.Params, want)
 	}
 	_, luns := s.send(t, http.MethodGet, "luns", "", nil)
 	if strings.Count(luns, `"hostGroupIds":["`+hostGroupID(testkit.Target)+`"]`) != 2 {
@@ -133,8 +133,8 @@ func TestUpdateHostGroupSwitch(t *testing.T) {
 	if status != http.StatusOK || !strings.Contains(answer, `"enabled":false`) {
 		t.Fatalf("got %d %s", status, answer)
 	}
-	if want := map[string]any{"iqn": testkit.Target, "enabled": false}; !reflect.DeepEqual(s.lio.params, want) {
-		t.Errorf("sent %v, want %v", s.lio.params, want)
+	if want := map[string]any{"iqn": testkit.Target, "enabled": false}; !reflect.DeepEqual(s.lio.Params, want) {
+		t.Errorf("sent %v, want %v", s.lio.Params, want)
 	}
 }
 
@@ -150,8 +150,8 @@ func TestUpdateWithNothingToChange(t *testing.T) {
 			t.Errorf("%s: got %d %s, want 200", path, status, answer)
 		}
 	}
-	if len(s.lio.ops) != 0 {
-		t.Errorf("nothing had to change, sent %v", s.lio.ops)
+	if len(s.lio.Ops) != 0 {
+		t.Errorf("nothing had to change, sent %v", s.lio.Ops)
 	}
 }
 
@@ -180,15 +180,15 @@ func TestUpdateHostGroupRefusals(t *testing.T) {
 			t.Errorf("%s: got %d %s, want %d", c.name, status, answer, c.want)
 		}
 	}
-	if !reflect.DeepEqual(s.lio.ops, []string{"create_target"}) {
-		t.Errorf("a refused patch reached LIO: %v", s.lio.ops)
+	if !reflect.DeepEqual(s.lio.Ops, []string{"create_target"}) {
+		t.Errorf("a refused patch reached LIO: %v", s.lio.Ops)
 	}
 }
 
 // TestUpdateRefusedWhileInUse checks that no patch cuts off a connected host, and that additions still pass.
 func TestUpdateRefusedWhileInUse(t *testing.T) {
 	s := newWriteSetup(t)
-	s.connect(t)
+	s.lio.Connect()
 	group := "host-groups/" + hostGroupID(testkit.Target)
 	cuts := map[string]string{
 		`{"hostInitiators":[]}`: group,
@@ -202,8 +202,8 @@ func TestUpdateRefusedWhileInUse(t *testing.T) {
 			t.Errorf("%s %s: got %d %s, want 409 naming the host", path, body, status, answer)
 		}
 	}
-	if len(s.lio.ops) != 0 {
-		t.Fatalf("a connected host was cut off: %v", s.lio.ops)
+	if len(s.lio.Ops) != 0 {
+		t.Fatalf("a connected host was cut off: %v", s.lio.Ops)
 	}
 	body := `{"hostInitiators":[{"iqn":"` + testkit.Host + `","os":"linux"},{"iqn":"` + secondHost + `"}]}`
 	if status, answer := s.send(t, http.MethodPatch, group, body, nil); status != http.StatusOK || !strings.Contains(answer, secondHost) {
@@ -222,7 +222,7 @@ func TestDeleteHostGroup(t *testing.T) {
 		t.Errorf("got %d %s, want 200 {}", status, answer)
 	}
 	want := map[string]any{"iqn": testkit.Target}
-	if !reflect.DeepEqual(s.lio.ops, []string{"delete_target"}) || !reflect.DeepEqual(s.lio.params, want) {
-		t.Errorf("sent %v %v", s.lio.ops, s.lio.params)
+	if !reflect.DeepEqual(s.lio.Ops, []string{"delete_target"}) || !reflect.DeepEqual(s.lio.Params, want) {
+		t.Errorf("sent %v %v", s.lio.Ops, s.lio.Params)
 	}
 }
