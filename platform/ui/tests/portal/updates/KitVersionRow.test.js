@@ -22,7 +22,7 @@ const PAGE = '<body id="portal-body"><div class="table-wrapper"><table class="ta
   cell("auto-whitespace-column", "") +
   "</tr></tbody></table></div></body>";
 
-const KEPT = ["document", "MutationObserver", "location"].map((name) => [name, Object.getOwnPropertyDescriptor(globalThis, name)]);
+const KEPT = ["document", "MutationObserver", "location", "confirm"].map((name) => [name, Object.getOwnPropertyDescriptor(globalThis, name)]);
 afterEach(() => {
   for (const [name, descriptor] of KEPT) {
     if (descriptor) Object.defineProperty(globalThis, name, descriptor);
@@ -53,9 +53,10 @@ test("the Updates page gets a row for the kit, with its release and the newer on
   assert.equal(rows.length, 2);
   const row = document.querySelector(MARK);
   assert.equal(row, rows[1]);
-  assert.deepEqual(texts(row), ["unas-pro-kit", "Update Available: 0.3.0", "Official", "0.2.0", "", "", ""]);
+  assert.deepEqual(texts(row), ["unas-pro-kit", "Update Available: 0.3.0 · Install", "Official", "0.2.0", "", "", ""]);
   assert.equal(row.querySelector('td[data-column-id="currentVersion"] [title]').title, "v0.2.0-3-gfc1d1e6");
   assert.equal(row.querySelector('td[data-column-id="releaseChannel"] button'), null);
+  assert.equal(row.querySelectorAll("a").length, 2);
   const link = row.querySelector("a");
   assert.equal(link.href, "https://github.com/tommy31/unas-pro-kit/releases/tag/v0.3.0");
   assert.equal(link.rel, "noopener noreferrer");
@@ -106,4 +107,90 @@ test("another page, or a page without the row of Drive, is left as it is", async
   await settle();
   assert.equal(bare.document.querySelectorAll("tr").length, 1);
   assert.equal(bare.file.hits, 0);
+});
+
+const NEWER = { status: 200, body: { installed: "v0.2.0", latest: "v0.3.0", url: "https://github.com/tommy31/unas-pro-kit/releases/tag/v0.3.0", updateAvailable: true } };
+const status = (document) => document.querySelector(MARK + ' td[data-column-id="statusData"]');
+const action = (document) => status(document).querySelector('a[role="button"]');
+const click = (document) => action(document).dispatchEvent(new document.defaultView.Event("click", { bubbles: true, cancelable: true }));
+// Waits for the row to ask how far the update is, this many times.
+const polls = (count) => new Promise((resolve) => setTimeout(resolve, count * 2000 + 400));
+
+test("Install asks the NAS for the latest release once the person agreed, and the row follows the update", async () => {
+  const told = [
+    { version: "v0.2.5", state: "failed", error: "an update before", at: "2026-12-26T09:00:00Z" },
+    { version: "v0.3.0", state: "running", step: "install", at: "2026-12-26T10:00:05Z" },
+    { version: "v0.3.0", state: "done", at: "2026-12-26T10:00:20Z" },
+  ];
+  let reads = 0;
+  const answers = {
+    "ext/kit/version": NEWER,
+    "ext/kit/update": () => ({ status: 200, body: reads++ === 0 ? { state: "" } : told.shift() || told.done }),
+    "POST ext/kit/update": (body) => ({ status: 200, body: { version: body.version, state: "running", step: "asked", at: "2026-12-26T10:00:00Z" } }),
+  };
+  told.done = { version: "v0.3.0", state: "done", at: "2026-12-26T10:00:20Z" };
+  const questions = [];
+  globalThis.confirm = (question) => { questions.push(question); return true; };
+  const kit = nas(answers);
+  const dom = new JSDOM("<!doctype html><html>" + PAGE + "</html>");
+  globalThis.document = dom.window.document;
+  globalThis.MutationObserver = dom.window.MutationObserver;
+  globalThis.location = { pathname: "/drive/settings/updates", hostname: "nas.example" };
+  const { errors } = load({ nas: kit });
+  const document = dom.window.document;
+  await settle();
+  assert.equal(action(document).textContent, "Install");
+  click(document);
+  assert.match(questions[0], /Install unas-pro-kit 0\.3\.0\?[\s\S]*verifies the signature/);
+  assert.equal(status(document).textContent, "Updating to 0.3.0…");
+  assert.equal(action(document), null);
+  await settle();
+  assert.deepEqual(kit.sent, [{ method: "POST", path: "ext/kit/update", body: { version: "v0.3.0" }, token: "token-of-the-session" }]);
+  // The first answer is the end of an update before this one: the row keeps waiting.
+  await polls(1);
+  assert.equal(status(document).textContent, "Updating to 0.3.0…");
+  await polls(2);
+  assert.equal(status(document).textContent, "Updated to 0.3.0 · Reload");
+  let reloaded = 0;
+  globalThis.location = { pathname: "/drive/settings/updates", reload: () => { reloaded++; } };
+  click(document);
+  assert.equal(reloaded, 1);
+  assert.deepEqual(errors, []);
+});
+
+test("an update is not asked without an agreement, and a refusal of the NAS is told with a way to try again", async () => {
+  const answers = {
+    "ext/kit/version": NEWER,
+    "POST ext/kit/update": { status: 409, body: { err: { msg: "the update to v0.3.0 is in progress" } } },
+  };
+  let agreed = false;
+  globalThis.confirm = () => agreed;
+  const kit = nas(answers);
+  const { document } = open("/drive/settings/updates", answers);
+  globalThis.fetch = kit.fetch;
+  await settle();
+  click(document);
+  await settle();
+  assert.deepEqual(kit.sent, []);
+  assert.equal(status(document).textContent, "Update Available: 0.3.0 · Install");
+  agreed = true;
+  click(document);
+  await settle();
+  assert.equal(kit.sent.length, 1);
+  assert.equal(status(document).textContent, "Update Failed · Retry");
+  assert.equal(status(document).querySelector("[title]").title, "the update to v0.3.0 is in progress");
+});
+
+test("a page opened during an update tells how far it is, until the update ends", async () => {
+  let reads = 0;
+  const { document } = open("/drive/settings/updates", {
+    "ext/kit/version": NEWER,
+    "ext/kit/update": () => ({ status: 200, body: { version: "v0.3.0", state: reads++ === 0 ? "running" : "failed", error: "not signed", step: "download", at: "2026-12-26T10:00:05Z" } }),
+  });
+  await settle();
+  assert.equal(status(document).textContent, "Updating to 0.3.0…");
+  assert.equal(action(document), null);
+  await polls(1);
+  assert.equal(status(document).textContent, "Update Failed · Retry");
+  assert.equal(status(document).querySelector("[title]").title, "not signed");
 });

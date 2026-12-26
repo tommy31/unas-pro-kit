@@ -73,4 +73,6 @@ docker run --rm -v "$PWD:/repo:ro" golang:1.26 bash /repo/platform/tests/test-pa
 
 ## What the signature covers
 
-The signature proves that the archive was built by the workflow of this repository with the key of its secret. It does not protect against someone who can push a tag to the repository, or change its secrets: such a person gets a signed release. Protect the tags `v*` with a ruleset, and keep the write access to the repository narrow.
+A NAS verifies the signature itself before it installs a release from its Updates page: see [Update the kit](installation.md#update-the-kit). It also refuses sums that name another archive than the one of the release it asked for, so the signed sums of an older release cannot be served in the place of a newer one. After a change of the key, a NAS that still holds the old public key refuses the next releases: `deploy.sh` and `install.sh` bring it the new one.
+
+The signature proves that the archive was built by the workflow of this repository with the key of its secret. It does not protect against someone who can push a tag to the repository, or change its secrets: such a person gets a signed release, which a NAS installs when its owner clicks Install. Protect the tags `v*` with a ruleset, and keep the write access to the repository narrow.

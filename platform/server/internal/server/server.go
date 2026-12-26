@@ -26,6 +26,7 @@ import (
 	"github.com/tommy31/unas-pro-kit/platform/server/internal/snapshot"
 	"github.com/tommy31/unas-pro-kit/platform/server/internal/storage"
 	"github.com/tommy31/unas-pro-kit/platform/server/internal/unifi"
+	"github.com/tommy31/unas-pro-kit/platform/server/internal/update"
 )
 
 // newServer returns an HTTP server of the kit on addr, with its timeouts.
@@ -98,6 +99,7 @@ func assemble(work context.Context, c config.Config) (service, error) {
 	}
 	if c.Releases != "" {
 		s.releases = release.New(c.Version, c.Releases)
+		s.updates = &update.Requests{Releases: s.releases, RequestFile: update.RequestFile, StateFile: update.StateFile, Now: time.Now}
 	}
 	return s, nil
 }

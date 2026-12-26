@@ -20,6 +20,7 @@ import (
 	"github.com/tommy31/unas-pro-kit/platform/server/internal/testkit"
 	"github.com/tommy31/unas-pro-kit/platform/server/internal/unifi"
 	"github.com/tommy31/unas-pro-kit/platform/server/internal/unifi/unifitest"
+	"github.com/tommy31/unas-pro-kit/platform/server/internal/update"
 	"github.com/tommy31/unas-pro-kit/platform/server/internal/web"
 )
 
@@ -125,6 +126,18 @@ func TestServiceServesWhatTheOtherPackagesAnswer(t *testing.T) {
 	defer versioned.Close()
 	if status, got := do(t, versioned, http.MethodGet, release.Route, "", testkit.User); status != http.StatusOK || !strings.Contains(got, `"installed":"v0.3.0"`) {
 		t.Errorf("release: got %d %s, want the installed release", status, got)
+	}
+	if status, got := do(t, versioned, http.MethodGet, update.Route, "", testkit.User); status != http.StatusNotImplemented {
+		t.Errorf("update of a service that leaves no request: got %d %s, want 501", status, got)
+	}
+	svc.updates = &update.Requests{Releases: svc.releases, RequestFile: filepath.Join(t.TempDir(), "request"), StateFile: filepath.Join(t.TempDir(), "state"), Now: time.Now}
+	updating := httptest.NewServer(svc.handler())
+	defer updating.Close()
+	if status, got := do(t, updating, http.MethodGet, update.Route, "", testkit.User); status != http.StatusOK || !strings.Contains(got, `"state":""`) {
+		t.Errorf("update: got %d %s, want no update asked", status, got)
+	}
+	if status, got := do(t, updating, http.MethodPost, update.Route, `{"version":"v0.4.0"}`, testkit.User); status != http.StatusForbidden {
+		t.Errorf("update asked without the token of a change: got %d %s, want 403", status, got)
 	}
 	req, _ := http.NewRequest(http.MethodPost, srv.URL+unifi.NotifyPath, strings.NewReader("{}"))
 	req.Header.Set(unifi.TokenHeader, "wrong")

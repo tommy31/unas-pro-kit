@@ -90,6 +90,31 @@ Reload Drive in the browser: an iSCSI entry appears in its menu. Then reboot the
 
 ## Maintain
 
+### Update the kit
+
+Settings > Updates, in Drive, has a row for unas-pro-kit: the release that runs and, when a newer one is published, **Install**. The service looks for a release every 6 hours.
+
+Install asks for a confirmation, then the NAS:
+
+1. downloads the release from GitHub, over HTTPS: its archive, `SHA256SUMS` and `SHA256SUMS.sig`;
+2. verifies the signature of the sums with `/persistent/unas-kit/release-key.pub`, then the SHA-256 of the archive. A release that is not signed by the key of the releases, that is not newer than the one installed, or that is not the one asked for, is refused and nothing changes;
+3. replaces the files of the kit, keeps those it replaces in `/persistent/unas-kit/previous/`, and runs `install.sh`. The iSCSI targets keep serving; the pages of the kit stop answering for a few seconds;
+4. runs the [health check](#health-check). When `install.sh` fails, or the kit is broken and was not before, the files of the release before come back and `install.sh` runs again.
+
+The row tells how far the update is, then offers to reload the page. When it fails, the reason is the title of "Update Failed", and in the journal:
+
+```bash
+ssh "$NAS" 'cat /run/unas-kit-update.state; journalctl -u unas-kit-update -n 30 --no-pager'
+```
+
+What an update does not do:
+
+- It keeps `settings.env`, the kernel modules and the saved targets as they are. A release that needs new modules is installed by hand: steps 2, 3 and 6.
+- It runs `install.sh` only. With S3 or the secrets vault, run `s3-install.sh` or `secrets-install.sh` afterwards when the notes of the release say so. The binary of the secrets API is not in a release.
+- It installs the latest release only, never a pre-release, and never an older one. To go back by hand, copy the files of `previous/` over those of `/persistent/unas-kit/` and run `install.sh`.
+
+The service that answers the pages cannot install anything: it leaves the name of the release in `/run/unas-kitd/update-request`, and `unas-kit-update.service` does the rest, after its own checks. A NAS installed before this feature needs `deploy.sh` and `install.sh` once more: they bring the key and the units of the update.
+
 ### After an update of Drive
 
 The kit depends on one answer of Drive, on the calls of its iSCSI screens and on its manifest, which names its main script. A new name for that script needs nothing: the nginx rules are applied again when the manifest changes. When an update changes something else, the iSCSI menu or what the kit adds to the screens disappears, or the screens show errors. The targets keep serving. For what the kit adds, the console of the browser names the file concerned: see [Drive interface override](drive-ui.md#how-to-change-it).
