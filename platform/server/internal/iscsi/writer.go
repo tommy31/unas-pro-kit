@@ -2,12 +2,9 @@ package iscsi
 
 import (
 	"context"
-	"crypto/subtle"
 	"encoding/json"
-	"fmt"
 	"log"
 	"net/http"
-	"slices"
 	"sync"
 	"time"
 	"unas-kitd/internal/lio"
@@ -89,16 +86,7 @@ func (wr *writer) handle(do change) http.HandlerFunc {
 
 // authorize accepts a change only from an allowed role with the CSRF token of its session.
 func (wr *writer) authorize(req *http.Request) error {
-	role := req.Header.Get("X-UserRole")
-	if !slices.Contains(wr.roles, role) {
-		return web.Refuse(http.StatusForbidden, "ErrForbidden", fmt.Sprintf("role %.40q may not change the iSCSI configuration", role))
-	}
-	expected, provided := req.Header.Get("X-Expected-Csrf-Token"), req.Header.Get("X-Provided-Csrf-Token")
-	if expected == "" || subtle.ConstantTimeCompare([]byte(expected), []byte(provided)) != 1 {
-		log.Printf("WARNING CSRF check failed on %s %s (expected set: %t, provided set: %t)", req.Method, req.URL.Path, expected != "", provided != "")
-		return web.Refuse(http.StatusForbidden, "ErrForbidden", "missing or wrong CSRF token: reload the page")
-	}
-	return nil
+	return web.AuthorizeChange(req, wr.roles)
 }
 
 // state reads the storage objects and targets of LIO.

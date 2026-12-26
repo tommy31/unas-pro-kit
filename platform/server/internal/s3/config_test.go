@@ -1,4 +1,4 @@
-package iscsi
+package s3_test
 
 import (
 	"os"

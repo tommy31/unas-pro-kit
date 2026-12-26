@@ -4,6 +4,7 @@ package testkit
 
 import (
 	"bytes"
+	"encoding/json"
 	"io"
 	"log"
 	"os"
@@ -136,4 +137,16 @@ func ReadStart(t *testing.T, file string, length int) string {
 		t.Fatal(err)
 	}
 	return string(start)
+}
+
+// ErrCode extracts err.code from a body in the Drive error envelope.
+func ErrCode(t *testing.T, body string) string {
+	t.Helper()
+	var payload struct {
+		Err struct{ Msg, Code string } `json:"err"`
+	}
+	if err := json.Unmarshal([]byte(body), &payload); err != nil {
+		t.Fatalf("body is not the error envelope: %v: %s", err, body)
+	}
+	return payload.Err.Code
 }

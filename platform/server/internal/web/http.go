@@ -3,6 +3,7 @@
 package web
 
 import (
+	"crypto/subtle"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -155,4 +156,18 @@ func RespondError(w http.ResponseWriter, req *http.Request, err error) {
 		return
 	}
 	InternalError(w, "apply the change", err)
+}
+
+// AuthorizeChange accepts a change only from one of the roles, with the CSRF token of its session.
+func AuthorizeChange(req *http.Request, roles []string) error {
+	role := req.Header.Get("X-UserRole")
+	if !slices.Contains(roles, role) {
+		return Refuse(http.StatusForbidden, "ErrForbidden", fmt.Sprintf("role %.40q may not change the iSCSI configuration", role))
+	}
+	expected, provided := req.Header.Get("X-Expected-Csrf-Token"), req.Header.Get("X-Provided-Csrf-Token")
+	if expected == "" || subtle.ConstantTimeCompare([]byte(expected), []byte(provided)) != 1 {
+		log.Printf("WARNING CSRF check failed on %s %s (expected set: %t, provided set: %t)", req.Method, req.URL.Path, expected != "", provided != "")
+		return Refuse(http.StatusForbidden, "ErrForbidden", "missing or wrong CSRF token: reload the page")
+	}
+	return nil
 }

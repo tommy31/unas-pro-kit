@@ -85,7 +85,7 @@ func TestCSINeedsTheToken(t *testing.T) {
 		s := newCSISetup(t)
 		for _, c := range [][2]string{{http.MethodPut, "volumes/" + csiVolume}, {http.MethodGet, "volumes/" + csiVolume}, {http.MethodDelete, "volumes/" + csiVolume}} {
 			status, body := s.call(t, c[0], c[1], volumeBody, authorization)
-			if status != http.StatusUnauthorized || errCode(t, body) != "ErrForbidden" {
+			if status != http.StatusUnauthorized || testkit.ErrCode(t, body) != "ErrForbidden" {
 				t.Errorf("%s %s: got %d %s, want 401", name, c[0], status, body)
 			}
 		}
@@ -117,7 +117,7 @@ func TestCSIPutVolume(t *testing.T) {
 		t.Errorf("repeat: got %d %s, sent %v, want the same answer and no new change", status, body, s.lio.ops)
 	}
 	status, body = s.as(t, http.MethodPut, "volumes/"+csiVolume, `{"sizeBytes":2097152}`)
-	if status != http.StatusConflict || errCode(t, body) != "ErrConflict" || len(s.lio.ops) != 2 {
+	if status != http.StatusConflict || testkit.ErrCode(t, body) != "ErrConflict" || len(s.lio.ops) != 2 {
 		t.Errorf("other size: got %d %s, want 409 and no change", status, body)
 	}
 	if !strings.Contains(s.journal.String(), "INFO applied PUT /csi/v1/volumes/"+csiVolume) {
@@ -155,7 +155,7 @@ func TestCSIPutVolumeRefusals(t *testing.T) {
 func TestCSIPutVolumeFailures(t *testing.T) {
 	s := newCSISetup(t)
 	s.wr.checkDir = func(string) error { return os.ErrNotExist }
-	if status, body := s.as(t, http.MethodPut, "volumes/"+csiVolume, volumeBody); status != http.StatusServiceUnavailable || errCode(t, body) != "ErrUnavailable" {
+	if status, body := s.as(t, http.MethodPut, "volumes/"+csiVolume, volumeBody); status != http.StatusServiceUnavailable || testkit.ErrCode(t, body) != "ErrUnavailable" {
 		t.Errorf("unusable directory: got %d %s, want 503", status, body)
 	}
 
@@ -182,7 +182,7 @@ func TestCSIPutVolumeFailures(t *testing.T) {
 // TestCSIGetVolume checks the answers for a missing volume and a bad name.
 func TestCSIGetVolume(t *testing.T) {
 	s := newCSISetup(t)
-	if status, body := s.as(t, http.MethodGet, "volumes/"+csiVolume, ""); status != http.StatusNotFound || errCode(t, body) != "ErrNotFound" {
+	if status, body := s.as(t, http.MethodGet, "volumes/"+csiVolume, ""); status != http.StatusNotFound || testkit.ErrCode(t, body) != "ErrNotFound" {
 		t.Errorf("missing: got %d %s", status, body)
 	}
 	if status, _ := s.as(t, http.MethodGet, "volumes/vm1", ""); status != http.StatusBadRequest {
@@ -261,7 +261,7 @@ func TestCSIDeleteVolume(t *testing.T) {
 	if got := s.lio.ops[len(s.lio.ops)-2:]; !reflect.DeepEqual(got, []string{"delete_target", "delete_lun"}) || len(s.images(t)) != 0 {
 		t.Errorf("sent %v, images %v, want target then storage object removed and no image", got, s.images(t))
 	}
-	if status, body = s.as(t, http.MethodDelete, "volumes/"+csiVolume, ""); status != http.StatusNotFound || errCode(t, body) != "ErrNotFound" {
+	if status, body = s.as(t, http.MethodDelete, "volumes/"+csiVolume, ""); status != http.StatusNotFound || testkit.ErrCode(t, body) != "ErrNotFound" {
 		t.Errorf("repeat: got %d %s, want 404", status, body)
 	}
 	if status, _ = s.as(t, http.MethodDelete, "volumes/vm1", ""); status != http.StatusBadRequest {

@@ -110,7 +110,7 @@ func TestCreateLUNNeedsAUsableDirectory(t *testing.T) {
 	s := newWriteSetup(t)
 	s.wr.checkDir = func(dir string) error { return errors.New("LUN directory is not mounted") }
 	status, answer := s.send(t, http.MethodPost, "luns", lunBody, nil)
-	if status != http.StatusServiceUnavailable || errCode(t, answer) != "ErrUnavailable" {
+	if status != http.StatusServiceUnavailable || testkit.ErrCode(t, answer) != "ErrUnavailable" {
 		t.Errorf("got %d %s, want 503 ErrUnavailable", status, answer)
 	}
 }
