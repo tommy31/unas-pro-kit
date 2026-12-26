@@ -8,12 +8,13 @@ import (
 	"net/http"
 	"os"
 	"path/filepath"
-	"reflect"
 	"strings"
 	"sync/atomic"
 	"syscall"
 	"testing"
 	"time"
+
+	"github.com/google/go-cmp/cmp"
 
 	"github.com/tommy31/unas-pro-kit/platform/server/internal/lio"
 	"github.com/tommy31/unas-pro-kit/platform/server/internal/lun"
@@ -220,7 +221,7 @@ func TestBackupTaskCopiesTheLUN(t *testing.T) {
 	id := s.task(t, backupBody)
 	s.run(t, id)
 	const stamp = "20261224T120000Z"
-	if got := s.copies(t); !reflect.DeepEqual(got, []string{stamp + ".img", stamp + ".json"}) {
+	if got := s.copies(t); !cmp.Equal(got, []string{stamp + ".img", stamp + ".json"}) {
 		t.Fatalf("shared drive holds %v, want one image and its description", got)
 	}
 	dir := filepath.Join(s.shares, testShare, shareDataDir, "luns", "nightly", "db1")
@@ -261,7 +262,7 @@ func TestBackupKeepsTheLastCopies(t *testing.T) {
 	testkit.Put(t, filepath.Join(s.shares, testShare, shareDataDir, "luns", "nightly", "db1", "notes.txt"), "mine")
 	s.b.Now = func() time.Time { return testkit.FixedNow().Add(time.Minute) }
 	s.run(t, id)
-	if got := s.copies(t); !reflect.DeepEqual(got, []string{"20261224T120100Z.img", "20261224T120100Z.json", "notes.txt"}) {
+	if got := s.copies(t); !cmp.Equal(got, []string{"20261224T120100Z.img", "20261224T120100Z.json", "notes.txt"}) {
 		t.Errorf("shared drive holds %v, want the last copy and the file that is not one", got)
 	}
 }
@@ -770,7 +771,7 @@ func TestRestoreCopyRefusals(t *testing.T) {
 		t.Errorf("restore on a full volume: got %d %s, want 409", status, answer)
 	}
 	s.b.jobs.Wait()
-	if !reflect.DeepEqual(s.images(t), []string{snapshot.Dir, "db1.img"}) || s.restoreOf(t) != nil || len(s.lio.Ops) != 1 {
+	if !cmp.Equal(s.images(t), []string{snapshot.Dir, "db1.img"}) || s.restoreOf(t) != nil || len(s.lio.Ops) != 1 {
 		t.Errorf("a refused restore left %v, told %+v, sent %v", s.images(t), s.restoreOf(t), s.lio.Ops)
 	}
 	status, answer := s.send(t, http.MethodGet, backupCopiesPath+"?share="+testShare+"&folder=luns/nightly", "", nil)
@@ -793,7 +794,7 @@ func TestRestoreCopyFailures(t *testing.T) {
 		if got == nil || got.State != state || !strings.Contains(got.Error, says) {
 			t.Errorf("restore %+v, want %s saying %q", got, state, says)
 		}
-		if !reflect.DeepEqual(s.images(t), []string{snapshot.Dir, "db1.img"}) {
+		if !cmp.Equal(s.images(t), []string{snapshot.Dir, "db1.img"}) {
 			t.Errorf("the restore left %v", s.images(t))
 		}
 	}

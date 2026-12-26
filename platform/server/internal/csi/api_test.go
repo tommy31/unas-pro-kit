@@ -6,9 +6,10 @@ import (
 	"net/http/httptest"
 	"os"
 	"path/filepath"
-	"reflect"
 	"strings"
 	"testing"
+
+	"github.com/google/go-cmp/cmp"
 
 	"github.com/tommy31/unas-pro-kit/platform/server/internal/lio"
 	"github.com/tommy31/unas-pro-kit/platform/server/internal/lun"
@@ -160,11 +161,11 @@ func TestCSIPutVolume(t *testing.T) {
 	if status != http.StatusOK || body != want {
 		t.Fatalf("got %d %s\nwant 200 %s", status, body, want)
 	}
-	if !reflect.DeepEqual(s.lio.Ops, []string{"create_lun", "create_target"}) || !reflect.DeepEqual(s.images(t), []string{csiVolume + ".img"}) {
+	if !cmp.Equal(s.lio.Ops, []string{"create_lun", "create_target"}) || !cmp.Equal(s.images(t), []string{csiVolume + ".img"}) {
 		t.Errorf("sent %v, images %v", s.lio.Ops, s.images(t))
 	}
 	wantTarget := map[string]any{"iqn": csiTarget, "alias": csiVolume, "enabled": true, "backstores": []string{csiVolume}, "initiators": []map[string]string{}}
-	if !reflect.DeepEqual(s.lio.Params, wantTarget) {
+	if !cmp.Equal(s.lio.Params, wantTarget) {
 		t.Errorf("create_target %v\nwant %v", s.lio.Params, wantTarget)
 	}
 	if info, err := os.Stat(filepath.Join(s.lunDir, csiVolume+".img")); err != nil || info.Size() != 1048576 {
@@ -259,7 +260,7 @@ func TestCSIInitiators(t *testing.T) {
 		}
 	}
 	want := map[string]any{"iqn": csiTarget, "initiators": []map[string]string{{"iqn": csiNode, "tag": "linux"}}}
-	if !reflect.DeepEqual(s.lio.Params, want) {
+	if !cmp.Equal(s.lio.Params, want) {
 		t.Errorf("update_target %v\nwant %v", s.lio.Params, want)
 	}
 	s.as(t, http.MethodPut, "volumes/"+csiVolume+"/initiators/"+csiOther, "")
@@ -315,7 +316,7 @@ func TestCSIDeleteVolume(t *testing.T) {
 	if status, body = s.as(t, http.MethodDelete, "volumes/"+csiVolume, ""); status != http.StatusOK || body != "{}" {
 		t.Fatalf("delete: got %d %s", status, body)
 	}
-	if got := s.lio.Ops[len(s.lio.Ops)-2:]; !reflect.DeepEqual(got, []string{"delete_target", "delete_lun"}) || len(s.images(t)) != 0 {
+	if got := s.lio.Ops[len(s.lio.Ops)-2:]; !cmp.Equal(got, []string{"delete_target", "delete_lun"}) || len(s.images(t)) != 0 {
 		t.Errorf("sent %v, images %v, want target then storage object removed and no image", got, s.images(t))
 	}
 	if status, body = s.as(t, http.MethodDelete, "volumes/"+csiVolume, ""); status != http.StatusNotFound || testkit.ErrCode(t, body) != "ErrNotFound" {

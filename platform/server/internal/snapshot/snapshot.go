@@ -143,7 +143,7 @@ func File(b lio.Backstore, snap string) (Image, error) {
 	if !ok {
 		return image, fmt.Errorf("snapshot %s of %s: no block count", snap, b.Name)
 	}
-	image.SizeBytes, image.UsedBytes = info.Size(), int64(stat.Blocks)*512
+	image.SizeBytes, image.UsedBytes = info.Size(), stat.Blocks*512
 	return image, nil
 }
 

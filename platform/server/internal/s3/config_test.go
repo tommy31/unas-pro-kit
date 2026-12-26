@@ -1,6 +1,7 @@
 package s3_test
 
 import (
+	"errors"
 	"os"
 	"path/filepath"
 	"strings"
@@ -39,7 +40,7 @@ func TestSetupStates(t *testing.T) {
 			writeFile(t, filepath.Join(dir, "tls.crt"), "certificate")
 		}
 		_, err := s3.Config{Settings: filepath.Join(dir, "settings.env"), Dir: dir}.Load()
-		if err == nil || (c.want != nil && err != c.want) || !strings.Contains(err.Error(), c.message) {
+		if err == nil || (c.want != nil && !errors.Is(err, c.want)) || !strings.Contains(err.Error(), c.message) {
 			t.Errorf("%s: got %v, want %v %q", c.name, err, c.want, c.message)
 		}
 		if err != nil && strings.Contains(err.Error(), testSecret) {
@@ -62,10 +63,10 @@ func TestSetupReadsTheLastValueAndEveryKeyID(t *testing.T) {
 	if setup.Share != "S3" || len(setup.Hosts) != 2 || strings.Join(setup.KeyIDs, " ") != testKeyID+" "+otherKeyID || setup.Secret != testSecret {
 		t.Errorf("got share %q, hosts %v, key ids %v", setup.Share, setup.Hosts, setup.KeyIDs)
 	}
-	if _, err := (s3.Config{Settings: filepath.Join(t.TempDir(), "none"), Dir: b.cfg.Dir}).Load(); err != s3.ErrNotConfigured {
+	if _, err := (s3.Config{Settings: filepath.Join(t.TempDir(), "none"), Dir: b.cfg.Dir}).Load(); !errors.Is(err, s3.ErrNotConfigured) {
 		t.Errorf("no settings file: got %v", err)
 	}
-	if _, err := (s3.Config{Settings: t.TempDir(), Dir: b.cfg.Dir}).Load(); err == nil || err == s3.ErrNotConfigured {
+	if _, err := (s3.Config{Settings: t.TempDir(), Dir: b.cfg.Dir}).Load(); err == nil || errors.Is(err, s3.ErrNotConfigured) {
 		t.Errorf("settings that cannot be read: got %v", err)
 	}
 	if err := os.Mkdir(filepath.Join(t.TempDir(), "auth.env"), 0o700); err != nil {
@@ -76,7 +77,7 @@ func TestSetupReadsTheLastValueAndEveryKeyID(t *testing.T) {
 		t.Fatal(err)
 	}
 	writeFile(t, filepath.Join(unreadable, "tls.crt"), "certificate")
-	if _, err := (s3.Config{Settings: b.cfg.Settings, Dir: unreadable}).Load(); err == nil || err == s3.ErrNotInstalled {
+	if _, err := (s3.Config{Settings: b.cfg.Settings, Dir: unreadable}).Load(); err == nil || errors.Is(err, s3.ErrNotInstalled) {
 		t.Errorf("key pairs that cannot be read: got %v", err)
 	}
 }

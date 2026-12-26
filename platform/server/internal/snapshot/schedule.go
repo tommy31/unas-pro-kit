@@ -176,7 +176,7 @@ func (s *Service) SetSchedule(id string, in ScheduleSetting) (ScheduleSetting, e
 		return ScheduleSetting{}, err
 	}
 	if in.Enabled {
-		if err := in.Schedule.Check(); err != nil {
+		if err := in.Check(); err != nil {
 			return ScheduleSetting{}, err
 		}
 	}

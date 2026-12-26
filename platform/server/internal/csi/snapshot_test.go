@@ -4,10 +4,11 @@ import (
 	"net/http"
 	"os"
 	"path/filepath"
-	"reflect"
 	"strings"
 	"testing"
 	"time"
+
+	"github.com/google/go-cmp/cmp"
 
 	"github.com/tommy31/unas-pro-kit/platform/server/internal/lio"
 	"github.com/tommy31/unas-pro-kit/platform/server/internal/snapshot"
@@ -66,7 +67,7 @@ func TestCSISnapshot(t *testing.T) {
 	if status, body = s.as(t, http.MethodPut, csiSnapshotPath, ""); status != http.StatusOK || body != want {
 		t.Errorf("repeat: got %d %s, want the snapshot already taken", status, body)
 	}
-	if got := s.snapshotFiles(t, csiVolume); !reflect.DeepEqual(got, []string{csiSnapshotFile}) {
+	if got := s.snapshotFiles(t, csiVolume); !cmp.Equal(got, []string{csiSnapshotFile}) {
 		t.Errorf("snapshots %v, want one, %s", got, csiSnapshotFile)
 	}
 	status, body = s.as(t, http.MethodPut, "volumes/pvc-other/snapshots/"+csiSnapshot, "")
@@ -117,7 +118,7 @@ func TestCSISnapshotInDrive(t *testing.T) {
 	if status != http.StatusConflict || !strings.Contains(body, csiSnapshot) {
 		t.Errorf("delete the LUN in Drive: got %d %s, want 409 naming the snapshot", status, body)
 	}
-	if got := s.snapshotFiles(t, csiVolume); !reflect.DeepEqual(got, []string{csiSnapshotFile}) || len(s.images(t)) != 2 {
+	if got := s.snapshotFiles(t, csiVolume); !cmp.Equal(got, []string{csiSnapshotFile}) || len(s.images(t)) != 2 {
 		t.Errorf("snapshots %v, images %v, want the snapshot of Kubernetes and its LUN kept", got, s.images(t))
 	}
 }
@@ -163,7 +164,7 @@ func TestCSIVolumeFromSnapshot(t *testing.T) {
 	if status != http.StatusOK || !strings.Contains(body, `"name":"`+csiCopy+`","sizeBytes":1048576`) {
 		t.Fatalf("got %d %s", status, body)
 	}
-	if got := s.lio.Ops[len(s.lio.Ops)-2:]; !reflect.DeepEqual(got, []string{"create_lun", "create_target"}) {
+	if got := s.lio.Ops[len(s.lio.Ops)-2:]; !cmp.Equal(got, []string{"create_lun", "create_target"}) {
 		t.Errorf("sent %v, want the storage object then its target", got)
 	}
 	if got := testkit.ReadStart(t, filepath.Join(s.lunDir, csiCopy+".img"), 6); got != "before" {

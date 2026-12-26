@@ -4,9 +4,10 @@ import (
 	"net/http"
 	"os"
 	"path/filepath"
-	"reflect"
 	"strings"
 	"testing"
+
+	"github.com/google/go-cmp/cmp"
 
 	"github.com/tommy31/unas-pro-kit/platform/server/internal/lio"
 	"github.com/tommy31/unas-pro-kit/platform/server/internal/testkit"
@@ -64,7 +65,7 @@ func TestSetCHAP(t *testing.T) {
 		t.Fatalf("enable: got %d %s", status, body)
 	}
 	want := map[string]any{"iqn": testkit.Target, "enabled": true, "userid": "kube", "password": chapSecret}
-	if !reflect.DeepEqual(s.lio.Ops, []string{"set_chap"}) || !reflect.DeepEqual(s.lio.Params, want) {
+	if !cmp.Equal(s.lio.Ops, []string{"set_chap"}) || !cmp.Equal(s.lio.Params, want) {
 		t.Errorf("sent %v %v, want set_chap %v", s.lio.Ops, s.lio.Params, want)
 	}
 	logged := s.journal.String()
@@ -76,7 +77,7 @@ func TestSetCHAP(t *testing.T) {
 	if status != http.StatusOK || body != `{"enabled":false,"username":""}` {
 		t.Fatalf("disable: got %d %s", status, body)
 	}
-	if want := map[string]any{"iqn": testkit.Target, "enabled": false}; !reflect.DeepEqual(s.lio.Params, want) {
+	if want := map[string]any{"iqn": testkit.Target, "enabled": false}; !cmp.Equal(s.lio.Params, want) {
 		t.Errorf("sent %v, want %v", s.lio.Params, want)
 	}
 }

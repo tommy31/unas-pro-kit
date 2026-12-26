@@ -3,8 +3,9 @@ package lio_test
 import (
 	"os"
 	"path/filepath"
-	"reflect"
 	"testing"
+
+	"github.com/google/go-cmp/cmp"
 
 	"github.com/tommy31/unas-pro-kit/platform/server/internal/lio"
 	"github.com/tommy31/unas-pro-kit/platform/server/internal/testkit"
@@ -36,7 +37,7 @@ func TestTargetsReadsPortalGroup(t *testing.T) {
 		Portals: []string{"0.0.0.0:3260"}, Backstores: []string{"vm1"},
 		Initiators: []lio.Initiator{{IQN: testkit.Host, Tag: "linux", Active: false}},
 	}}
-	if !reflect.DeepEqual(targets, want) {
+	if !cmp.Equal(targets, want) {
 		t.Errorf("got %+v\nwant %+v", targets, want)
 	}
 }

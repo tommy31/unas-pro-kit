@@ -125,7 +125,7 @@ func (s service) routes(mux *http.ServeMux) {
 func (s service) handler() http.Handler {
 	mux := http.NewServeMux()
 	s.routes(mux)
-	var handler http.Handler = web.RequireUser(web.RequireRole(s.readRoles, mux))
+	handler := web.RequireUser(web.RequireRole(s.readRoles, mux))
 	if s.alarms == nil {
 		return handler
 	}

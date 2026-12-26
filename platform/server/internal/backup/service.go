@@ -236,7 +236,7 @@ func (b *Service) checkTask(t backupTask) (string, error) {
 	if !backupNamePattern.MatchString(t.Name) {
 		return "", web.BadRequest("name: 1 to 63 letters, digits, spaces, '_', '.' or '-', starting with a letter or digit")
 	}
-	if err := t.Schedule.Check(); err != nil {
+	if err := t.Check(); err != nil {
 		return "", err
 	}
 	if _, err := b.folder(t.Share, t.Folder); err != nil {

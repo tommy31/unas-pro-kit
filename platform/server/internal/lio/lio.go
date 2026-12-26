@@ -123,7 +123,7 @@ func readBackstore(dir string) (Backstore, error) {
 	if !ok {
 		return b, fmt.Errorf("image file %s: no block count", b.File)
 	}
-	b.SizeBytes, b.UsedBytes = info.Size(), int64(stat.Blocks)*512
+	b.SizeBytes, b.UsedBytes = info.Size(), stat.Blocks*512
 	return b, nil
 }
 

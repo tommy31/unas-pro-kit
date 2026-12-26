@@ -6,10 +6,11 @@ import (
 	"net/http"
 	"os"
 	"path/filepath"
-	"reflect"
 	"strings"
 	"testing"
 	"time"
+
+	"github.com/google/go-cmp/cmp"
 
 	"github.com/tommy31/unas-pro-kit/platform/server/internal/storage"
 	"github.com/tommy31/unas-pro-kit/platform/server/internal/testkit"
@@ -179,7 +180,7 @@ func TestScheduledSnapshots(t *testing.T) {
 				t.Fatalf("snapshot by hand: %d %s", status, answer)
 			}
 		}
-		if got := s.tick(t, step.instant); !reflect.DeepEqual(got, step.want) {
+		if got := s.tick(t, step.instant); !cmp.Equal(got, step.want) {
 			t.Errorf("at %s: snapshots are %v, want %v", step.instant, got, step.want)
 		}
 	}
@@ -222,7 +223,7 @@ func TestMissedInstantsAreCaughtUpOnce(t *testing.T) {
 	if status, answer := s.send(t, http.MethodPatch, schedulePath, daily, nil); status != http.StatusOK {
 		t.Fatalf("set: %d %s", status, answer)
 	}
-	if got := s.tick(t, "12-27 09:00:00"); !reflect.DeepEqual(got, []string{"20261227T090000Z-auto"}) {
+	if got := s.tick(t, "12-27 09:00:00"); !cmp.Equal(got, []string{"20261227T090000Z-auto"}) {
 		t.Errorf("after three missed days: snapshots are %v, want one", got)
 	}
 	s.snapshots.attempts = nil

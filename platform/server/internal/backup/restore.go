@@ -94,7 +94,7 @@ func copiesIn(data, dir, lun string) ([]backupCopyJSON, error) {
 		if err != nil || !ok {
 			continue
 		}
-		list = append(list, backupCopyJSON{Lun: lun, Copy: e.Name(), TakenAt: taken, SizeBytes: info.Size(), UsedBytes: int64(stat.Blocks) * 512})
+		list = append(list, backupCopyJSON{Lun: lun, Copy: e.Name(), TakenAt: taken, SizeBytes: info.Size(), UsedBytes: stat.Blocks * 512})
 	}
 	sort.Slice(list, func(i, j int) bool { return list[i].Copy < list[j].Copy })
 	return list, nil
@@ -175,7 +175,7 @@ func (b *Service) copySource(in copyRestoreRequest) (copySource, error) {
 			return copySource{}, web.Conflict("the description of this copy does not match its image: %s", path)
 		}
 	}
-	return copySource{image: image, side: side, usedBytes: int64(stat.Blocks) * 512}, nil
+	return copySource{image: image, side: side, usedBytes: stat.Blocks * 512}, nil
 }
 
 // deleteCopy answers POST /ext/backup-copies/delete: one copy is deleted from
