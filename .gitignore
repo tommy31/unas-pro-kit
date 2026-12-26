@@ -6,3 +6,6 @@ __pycache__/
 .DS_Store
 # Settings of one NAS: copied from platform/nas/settings.env.example and filled in locally.
 platform/nas/settings.env
+# What `make cover` and `make build` leave in platform/server.
+platform/server/coverage.out
+platform/server/unas-kitd

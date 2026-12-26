@@ -61,8 +61,15 @@ jobs:
       - name: Vet
         run: go vet ./...
 
-      - name: Run staticcheck
-        run: go run honnef.co/go/tools/cmd/staticcheck@v0.8.2 ./...
+      # golangci-lint is built here with the Go of go.mod: a release binary built
+      # with an older Go refuses the module. Its configuration is .golangci.yml.
+      - name: Lint
+        run: |
+          go install github.com/golangci/golangci-lint/v2/cmd/golangci-lint@v2.16.0
+          "$(go env GOPATH)/bin/golangci-lint" run ./...
+
+      - name: Check that go.mod is tidy
+        run: go mod tidy -diff
 
       - name: Test with the race detector and coverage
         run: go test -race -covermode=atomic -coverpkg=./... -coverprofile=coverage.out ./...

@@ -14,7 +14,11 @@ import (
 )
 
 const (
-	APIPrefix    = "/api/v2/iscsi/"
+	// DrivePrefix is the path of the iSCSI API of Drive, which the kit
+	// serves in its place: nginx sends there what the Drive pages call, so
+	// the routes of every subject of the kit start with it, S3 and backups included.
+	DrivePrefix = "/api/v2/iscsi/"
+	// MaxBodyBytes is the size a request body may not exceed.
 	MaxBodyBytes = 64 << 10
 )
 

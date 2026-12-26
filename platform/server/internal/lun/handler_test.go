@@ -6,10 +6,11 @@ import (
 	"net/http"
 	"os"
 	"path/filepath"
-	"reflect"
 	"strings"
 	"syscall"
 	"testing"
+
+	"github.com/google/go-cmp/cmp"
 
 	"github.com/tommy31/unas-pro-kit/platform/server/internal/hostgroup"
 	"github.com/tommy31/unas-pro-kit/platform/server/internal/lio"
@@ -40,7 +41,7 @@ func TestToLUNReportsThickCachedAndInUse(t *testing.T) {
 	if lun.ProvisionType != "thick" || lun.DataSync != "disabled" {
 		t.Errorf("got %s/%s, want thick/disabled", lun.ProvisionType, lun.DataSync)
 	}
-	if !reflect.DeepEqual(lun.ActiveHostInitiators, []string{testkit.Host}) || len(lun.HostGroupIDs) != 1 {
+	if !cmp.Equal(lun.ActiveHostInitiators, []string{testkit.Host}) || len(lun.HostGroupIDs) != 1 {
 		t.Errorf("unexpected mapping %+v", lun)
 	}
 }
@@ -60,7 +61,7 @@ func TestCreateLUN(t *testing.T) {
 	if lun.ID != "serial-db1" || lun.Name != "db1" || lun.Quota != 1 || lun.ProvisionType != "thin" || lun.DataSync != "disabled" {
 		t.Errorf("unexpected answer %s", answer)
 	}
-	if !reflect.DeepEqual(lun.HostGroupIDs, []string{hostgroup.ID(testkit.Target)}) {
+	if !cmp.Equal(lun.HostGroupIDs, []string{hostgroup.ID(testkit.Target)}) {
 		t.Errorf("LUN not mapped: %s", answer)
 	}
 	file := filepath.Join(s.lunDir, "db1.img")
@@ -72,7 +73,7 @@ func TestCreateLUN(t *testing.T) {
 		t.Errorf("image size %d mode %o blocks %d, want sparse 1e9 bytes mode 600", info.Size(), info.Mode().Perm(), info.Sys().(*syscall.Stat_t).Blocks)
 	}
 	want := map[string]any{"name": "db1", "file": file, "size": int64(1e9), "write_back": true, "targets": []string{testkit.Target}}
-	if !reflect.DeepEqual(s.lio.Ops, []string{"create_lun"}) || !reflect.DeepEqual(s.lio.Params, want) {
+	if !cmp.Equal(s.lio.Ops, []string{"create_lun"}) || !cmp.Equal(s.lio.Params, want) {
 		t.Errorf("sent %v %v\nwant create_lun %v", s.lio.Ops, s.lio.Params, want)
 	}
 	if logged := s.journal.String(); !strings.Contains(logged, "level=INFO msg=applied method=POST path=/api/v2/iscsi/luns user="+testkit.User) || strings.Contains(logged, "db1") {
@@ -140,12 +141,12 @@ func TestCreateLUNKeepsImageStillUsedByLIO(t *testing.T) {
 	s := newSetup(t)
 	s.lio.FailAfter = "create_lun"
 	status, answer := s.send(t, http.MethodPost, "luns", lunBody, nil)
-	if status != http.StatusInternalServerError || !reflect.DeepEqual(s.images(t), []string{"db1.img"}) {
+	if status != http.StatusInternalServerError || !cmp.Equal(s.images(t), []string{"db1.img"}) {
 		t.Errorf("got %d %s with images %v, want 500 and the image kept", status, answer, s.images(t))
 	}
 	os.RemoveAll(filepath.Join(s.lio.Root, "core", "fileio_9", "db1", "wwn"))
 	s.luns.DiscardImage(filepath.Join(s.lunDir, "db1.img"))
-	if !reflect.DeepEqual(s.images(t), []string{"db1.img"}) {
+	if !cmp.Equal(s.images(t), []string{"db1.img"}) {
 		t.Errorf("image removed while the LIO state was unreadable: %v", s.images(t))
 	}
 }
@@ -159,7 +160,7 @@ func TestUpdateLUN(t *testing.T) {
 	if status != http.StatusOK || !strings.Contains(answer, `"hostGroupIds":["`+lab+`"]`) {
 		t.Fatalf("got %d %s", status, answer)
 	}
-	if want := map[string]any{"name": "vm1", "targets": []string{groupTarget}}; !reflect.DeepEqual(s.lio.Params, want) {
+	if want := map[string]any{"name": "vm1", "targets": []string{groupTarget}}; !cmp.Equal(s.lio.Params, want) {
 		t.Errorf("sent %v, want %v", s.lio.Params, want)
 	}
 }
@@ -205,10 +206,10 @@ func TestDeleteLUN(t *testing.T) {
 	if status != http.StatusOK || answer != "{}" || len(s.images(t)) != 0 {
 		t.Errorf("got %d %s with images %v, want 200 {} and none", status, answer, s.images(t))
 	}
-	if !reflect.DeepEqual(s.lio.Ops, []string{"create_lun", "delete_lun"}) {
+	if !cmp.Equal(s.lio.Ops, []string{"create_lun", "delete_lun"}) {
 		t.Errorf("sent %v", s.lio.Ops)
 	}
-	if !reflect.DeepEqual(s.snapshots.removed, []string{"db1"}) || !reflect.DeepEqual(s.snapshots.dropped, []string{"serial-db1"}) {
+	if !cmp.Equal(s.snapshots.removed, []string{"db1"}) || !cmp.Equal(s.snapshots.dropped, []string{"serial-db1"}) {
 		t.Errorf("snapshots removed for %v, schedule dropped for %v, want db1 and its identifier", s.snapshots.removed, s.snapshots.dropped)
 	}
 }

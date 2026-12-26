@@ -12,13 +12,13 @@ import (
 
 // Routes of the snapshots, all added by the kit to the API of Drive.
 const (
-	Route           = web.APIPrefix + "ext/luns/{id}/snapshots"
+	Route           = web.DrivePrefix + "ext/luns/{id}/snapshots"
 	oneRoute        = Route + "/{snap}"
 	restoreRoute    = oneRoute + "/restore"
 	revertRoute     = oneRoute + "/revert"
-	UsageRoute      = web.APIPrefix + "ext/luns/{id}/snapshot-usage"
-	ScheduleRoute   = web.APIPrefix + "ext/luns/{id}/snapshot-schedule"
-	BeforeStopRoute = web.APIPrefix + "ext/snapshots/before-stop"
+	UsageRoute      = web.DrivePrefix + "ext/luns/{id}/snapshot-usage"
+	ScheduleRoute   = web.DrivePrefix + "ext/luns/{id}/snapshot-schedule"
+	BeforeStopRoute = web.DrivePrefix + "ext/snapshots/before-stop"
 )
 
 // timeout bounds the answer to one snapshot call: a clone is quick, but it
@@ -70,29 +70,31 @@ func (h Handler) onSnapshot(do func(snap string) web.Change) http.HandlerFunc {
 	})
 }
 
-// read answers what a read found: a refusal as it is, any other failure as a 500.
-func read[T any](w http.ResponseWriter, req *http.Request, what string, doc T, err error) {
-	var refused *web.Refusal
-	switch {
-	case errors.As(err, &refused):
-		web.RespondError(w, req, err)
-	case err != nil:
-		web.InternalError(w, what, err)
-	default:
-		web.WriteJSON(w, http.StatusOK, doc)
+// found answers what a read found: a refusal as it is, any other failure as a 500.
+func found[T any](what string, doc T, err error) http.HandlerFunc {
+	return func(w http.ResponseWriter, req *http.Request) {
+		var refused *web.Refusal
+		switch {
+		case errors.As(err, &refused):
+			web.RespondError(w, req, err)
+		case err != nil:
+			web.InternalError(w, what, err)
+		default:
+			web.WriteJSON(w, http.StatusOK, doc)
+		}
 	}
 }
 
 // list answers GET /ext/luns/{id}/snapshots.
 func (h Handler) list(w http.ResponseWriter, req *http.Request) {
 	list, err := h.Snapshots.List(req.PathValue("id"))
-	read(w, req, "list snapshots", map[string][]Snapshot{"snapshots": list}, err)
+	found("list snapshots", map[string][]Snapshot{"snapshots": list}, err)(w, req)
 }
 
 // usage answers GET /ext/luns/{id}/snapshot-usage.
 func (h Handler) usage(w http.ResponseWriter, req *http.Request) {
 	usage, err := h.Snapshots.Measure(req.Context(), req.PathValue("id"))
-	read(w, req, "measure the snapshots", usage, err)
+	found("measure the snapshots", usage, err)(w, req)
 }
 
 // getSchedule answers GET /ext/luns/{id}/snapshot-schedule. It reads under

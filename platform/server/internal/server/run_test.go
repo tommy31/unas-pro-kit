@@ -95,7 +95,7 @@ func TestDriveStaysReadOnlyWhenOnlyCSIWrites(t *testing.T) {
 	c.WriteRoles, c.CSIAddr = "", "127.0.0.1:16091"
 	s := setupOf(t, c)
 	srv := s.srv
-	req, err := http.NewRequest(http.MethodPost, srv.URL+web.APIPrefix+"luns", strings.NewReader(lunBody))
+	req, err := http.NewRequest(http.MethodPost, srv.URL+web.DrivePrefix+"luns", strings.NewReader(lunBody))
 	if err != nil {
 		t.Fatal(err)
 	}

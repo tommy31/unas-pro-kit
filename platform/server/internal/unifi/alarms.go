@@ -103,11 +103,6 @@ func NewNotifier(agent, core, addr, marker string) (*Notifier, error) {
 	}, nil
 }
 
-// call sends one request as the kit: see callAs.
-func (n *Notifier) call(ctx context.Context, method, url string, in, out any) error {
-	return n.callAs(ctx, alarmSource, alarmCall{method: method, url: url, in: in, out: out})
-}
-
 // alarmCall is one request to UniFi OS: in is its JSON body, out takes the
 // answer; both may be nil.
 type alarmCall struct {
@@ -175,7 +170,7 @@ func (n *Notifier) manifest() map[string]any {
 			"headers": []map[string]string{{"name": TokenHeader, "value": n.Token}},
 		}},
 		"scope":  map[string]any{"type": "object", "properties": map[string]any{}},
-		"config": map[string]any{"reset_url": "/proxy/drive" + web.APIPrefix + "ext/alarms/reset"},
+		"config": map[string]any{"reset_url": "/proxy/drive" + web.DrivePrefix + "ext/alarms/reset"},
 	}
 }
 
@@ -185,7 +180,7 @@ func (n *Notifier) manifest() map[string]any {
 // deleted since is not created again, and a trigger a newer kit adds gets
 // its alarm.
 func (n *Notifier) Declare(ctx context.Context) error {
-	if err := n.call(ctx, http.MethodPost, n.agent+"/api/v1/alarms/manifest", n.manifest(), nil); err != nil {
+	if err := n.callAs(ctx, alarmSource, alarmCall{method: http.MethodPost, url: n.agent + "/api/v1/alarms/manifest", in: n.manifest(), out: nil}); err != nil {
 		return err
 	}
 	raw, err := os.ReadFile(n.Marker)
@@ -222,7 +217,7 @@ func (n *Notifier) Declare(ctx context.Context) error {
 // owner returns the user of UniFi OS who owns the NAS.
 func (n *Notifier) owner(ctx context.Context) (string, error) {
 	var users []coreUser
-	if err := n.call(ctx, http.MethodGet, n.core+"/api/users", nil, &users); err != nil {
+	if err := n.callAs(ctx, alarmSource, alarmCall{method: http.MethodGet, url: n.core + "/api/users", in: nil, out: &users}); err != nil {
 		return "", err
 	}
 	for _, u := range users {
@@ -275,7 +270,7 @@ func (n *Notifier) Raise(id, body string) {
 		defer n.Pending.Done()
 		ctx, cancel := context.WithTimeout(context.Background(), alarmCallTimeout)
 		defer cancel()
-		if err := n.call(ctx, http.MethodPost, n.agent+"/api/v1/alarms/events", []alarmEvent{event}, nil); err != nil {
+		if err := n.callAs(ctx, alarmSource, alarmCall{method: http.MethodPost, url: n.agent + "/api/v1/alarms/events", in: []alarmEvent{event}, out: nil}); err != nil {
 			slog.Warn("alarm not sent to UniFi OS", "alarm", id, "err", err)
 		}
 	}()
@@ -312,7 +307,7 @@ func (n *Notifier) Notify(w http.ResponseWriter, req *http.Request) {
 // push sends one event to the UniFi mobile app of these users of UniFi OS.
 func (n *Notifier) push(ctx context.Context, userIDs []string, event alarmEvent) error {
 	var users []coreUser
-	if err := n.call(ctx, http.MethodGet, n.core+"/api/users", nil, &users); err != nil {
+	if err := n.callAs(ctx, alarmSource, alarmCall{method: http.MethodGet, url: n.core + "/api/users", in: nil, out: &users}); err != nil {
 		return err
 	}
 	accounts := []string{}
@@ -325,7 +320,7 @@ func (n *Notifier) push(ctx context.Context, userIDs []string, event alarmEvent)
 		return nil
 	}
 	message := map[string]any{"title": event.Title, "body": event.Body, "type": "notification", "sound": "default", "attributes": map[string]any{}}
-	if err := n.call(ctx, http.MethodPost, n.core+"/api/cloud/notification", map[string]any{"ssoIds": accounts, "app": alarmPushApp, "message": message}, nil); err != nil {
+	if err := n.callAs(ctx, alarmSource, alarmCall{method: http.MethodPost, url: n.core + "/api/cloud/notification", in: map[string]any{"ssoIds": accounts, "app": alarmPushApp, "message": message}, out: nil}); err != nil {
 		return err
 	}
 	slog.Info("push sent to UniFi OS", "title", event.Title, "users", len(accounts))

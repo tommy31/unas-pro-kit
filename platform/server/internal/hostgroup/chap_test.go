@@ -4,9 +4,10 @@ import (
 	"net/http"
 	"os"
 	"path/filepath"
-	"reflect"
 	"strings"
 	"testing"
+
+	"github.com/google/go-cmp/cmp"
 
 	"github.com/tommy31/unas-pro-kit/platform/server/internal/lio"
 	"github.com/tommy31/unas-pro-kit/platform/server/internal/testkit"
@@ -25,18 +26,18 @@ func chapPath() string { return "ext/host-groups/" + ID(testkit.Target) + "/chap
 func TestGetCHAP(t *testing.T) {
 	root := testkit.FakeLIO(t)
 	h := readOnly(t, root)
-	status, body := testkit.Call(t, h, http.MethodGet, web.APIPrefix+chapPath(), "", nil)
+	status, body := testkit.Call(t, h, http.MethodGet, web.DrivePrefix+chapPath(), "", nil)
 	if status != http.StatusOK || body != `{"enabled":false,"username":""}` {
 		t.Errorf("CHAP off: got %d %s", status, body)
 	}
 	tpg := filepath.Join(root, "iscsi", testkit.Target, lio.PortalGroup)
 	testkit.Put(t, filepath.Join(tpg, "attrib", "authentication"), "1")
 	testkit.Put(t, filepath.Join(tpg, "auth", "userid"), "kube")
-	status, body = testkit.Call(t, h, http.MethodGet, web.APIPrefix+chapPath(), "", nil)
+	status, body = testkit.Call(t, h, http.MethodGet, web.DrivePrefix+chapPath(), "", nil)
 	if status != http.StatusOK || body != `{"enabled":true,"username":"kube"}` {
 		t.Errorf("CHAP on: got %d %s", status, body)
 	}
-	status, body = testkit.Call(t, h, http.MethodGet, web.APIPrefix+"ext/host-groups/0000000000000000/chap", "", nil)
+	status, body = testkit.Call(t, h, http.MethodGet, web.DrivePrefix+"ext/host-groups/0000000000000000/chap", "", nil)
 	if status != http.StatusNotFound || testkit.ErrCode(t, body) != "ErrNotFound" {
 		t.Errorf("unknown group: got %d %s", status, body)
 	}
@@ -50,7 +51,7 @@ func TestGetCHAPAnswers500WhenStateIsUnreadable(t *testing.T) {
 			t.Fatal(err)
 		}
 		h := readOnly(t, root)
-		if status, body := testkit.Call(t, h, http.MethodGet, web.APIPrefix+chapPath(), "", nil); status != http.StatusInternalServerError {
+		if status, body := testkit.Call(t, h, http.MethodGet, web.DrivePrefix+chapPath(), "", nil); status != http.StatusInternalServerError {
 			t.Errorf("%s missing: got %d %s, want 500", missing, status, body)
 		}
 	}
@@ -64,11 +65,11 @@ func TestSetCHAP(t *testing.T) {
 		t.Fatalf("enable: got %d %s", status, body)
 	}
 	want := map[string]any{"iqn": testkit.Target, "enabled": true, "userid": "kube", "password": chapSecret}
-	if !reflect.DeepEqual(s.lio.Ops, []string{"set_chap"}) || !reflect.DeepEqual(s.lio.Params, want) {
+	if !cmp.Equal(s.lio.Ops, []string{"set_chap"}) || !cmp.Equal(s.lio.Params, want) {
 		t.Errorf("sent %v %v, want set_chap %v", s.lio.Ops, s.lio.Params, want)
 	}
 	logged := s.journal.String()
-	if strings.Contains(logged, chapSecret) || !strings.Contains(logged, "level=INFO msg=applied method=PATCH path="+web.APIPrefix+chapPath()+" user="+testkit.User) {
+	if strings.Contains(logged, chapSecret) || !strings.Contains(logged, "level=INFO msg=applied method=PATCH path="+web.DrivePrefix+chapPath()+" user="+testkit.User) {
 		t.Errorf("the journal must name the change and its user, and never hold the secret: %s", logged)
 	}
 
@@ -76,7 +77,7 @@ func TestSetCHAP(t *testing.T) {
 	if status != http.StatusOK || body != `{"enabled":false,"username":""}` {
 		t.Fatalf("disable: got %d %s", status, body)
 	}
-	if want := map[string]any{"iqn": testkit.Target, "enabled": false}; !reflect.DeepEqual(s.lio.Params, want) {
+	if want := map[string]any{"iqn": testkit.Target, "enabled": false}; !cmp.Equal(s.lio.Params, want) {
 		t.Errorf("sent %v, want %v", s.lio.Params, want)
 	}
 }
@@ -133,7 +134,7 @@ func TestSetCHAPFailuresAreNotHidden(t *testing.T) {
 func TestReadOnlyServiceNeverLogsTheSecret(t *testing.T) {
 	h := readOnly(t, testkit.FakeLIO(t))
 	logged := testkit.CaptureJournal(t)
-	status, body := testkit.Call(t, h, http.MethodPatch, web.APIPrefix+chapPath(), chapOn, nil)
+	status, body := testkit.Call(t, h, http.MethodPatch, web.DrivePrefix+chapPath(), chapOn, nil)
 	if status != http.StatusNotImplemented || testkit.ErrCode(t, body) != "ErrNotImplemented" || strings.Contains(logged.String(), chapSecret) {
 		t.Errorf("got %d %s, journal %q, want 501 and no secret logged", status, body, logged.String())
 	}

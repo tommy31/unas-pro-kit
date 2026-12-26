@@ -28,11 +28,11 @@ import (
 )
 
 const (
-	backupTasksRoute   = web.APIPrefix + "ext/backup-tasks"
+	backupTasksRoute   = web.DrivePrefix + "ext/backup-tasks"
 	backupTaskRoute    = backupTasksRoute + "/{id}"
-	backupSharesRoute  = web.APIPrefix + "ext/backup-destinations"
-	backupFoldersRoute = web.APIPrefix + "ext/backup-folders"
-	backupCopiesRoute  = web.APIPrefix + "ext/backup-copies"
+	backupSharesRoute  = web.DrivePrefix + "ext/backup-destinations"
+	backupFoldersRoute = web.DrivePrefix + "ext/backup-folders"
+	backupCopiesRoute  = web.DrivePrefix + "ext/backup-copies"
 	backupTasksFile    = ".backup-tasks.json"
 	backupSidecarExt   = ".json"
 	backupPartialExt   = ".partial"
@@ -236,7 +236,7 @@ func (b *Service) checkTask(t backupTask) (string, error) {
 	if !backupNamePattern.MatchString(t.Name) {
 		return "", web.BadRequest("name: 1 to 63 letters, digits, spaces, '_', '.' or '-', starting with a letter or digit")
 	}
-	if err := t.Schedule.Check(); err != nil {
+	if err := t.Check(); err != nil {
 		return "", err
 	}
 	if _, err := b.folder(t.Share, t.Folder); err != nil {

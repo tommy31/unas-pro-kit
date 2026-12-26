@@ -116,7 +116,7 @@ func (s service) routes(mux *http.ServeMux) {
 		page.Authorize = func(req *http.Request) error { return web.AuthorizeChange(req, s.writeRoles) }
 	}
 	page.Routes(mux)
-	mux.HandleFunc(web.APIPrefix, web.NotImplemented)
+	mux.HandleFunc(web.DrivePrefix, web.NotImplemented)
 }
 
 // handler is what the server of Drive serves: the routes, for a user with
@@ -125,7 +125,7 @@ func (s service) routes(mux *http.ServeMux) {
 func (s service) handler() http.Handler {
 	mux := http.NewServeMux()
 	s.routes(mux)
-	var handler http.Handler = web.RequireUser(web.RequireRole(s.readRoles, mux))
+	handler := web.RequireUser(web.RequireRole(s.readRoles, mux))
 	if s.alarms == nil {
 		return handler
 	}

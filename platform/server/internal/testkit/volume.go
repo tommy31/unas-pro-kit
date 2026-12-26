@@ -28,7 +28,7 @@ func freeBytes(dir string) (int64, error) {
 	if err := syscall.Statfs(dir, &stat); err != nil {
 		return 0, err
 	}
-	return int64(stat.Bavail) * int64(stat.Bsize), nil
+	return int64(stat.Bavail) * stat.Bsize, nil
 }
 
 // totalBytes returns the size of the volume that holds dir.
@@ -37,5 +37,5 @@ func totalBytes(dir string) (int64, error) {
 	if err := syscall.Statfs(dir, &stat); err != nil {
 		return 0, err
 	}
-	return int64(stat.Blocks) * int64(stat.Bsize), nil
+	return int64(stat.Blocks) * stat.Bsize, nil
 }

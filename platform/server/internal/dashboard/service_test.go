@@ -8,10 +8,11 @@ import (
 	"net/http"
 	"os"
 	"path/filepath"
-	"reflect"
 	"strings"
 	"testing"
 	"time"
+
+	"github.com/google/go-cmp/cmp"
 
 	"github.com/tommy31/unas-pro-kit/platform/server/internal/lio"
 	"github.com/tommy31/unas-pro-kit/platform/server/internal/snapshot"
@@ -109,7 +110,7 @@ func TestThroughputSamples(t *testing.T) {
 	s.step(t, SampleEvery)
 	// The mean of the readings of :10, :15 and :25, then the point in progress.
 	want := []throughput.Point{{At: "2026-12-24T12:00:00Z", ReadBytesPerSecond: 333, WriteBytesPerSecond: 100}, {At: "2026-12-24T12:00:30Z", ReadBytesPerSecond: 0, WriteBytesPerSecond: 0}}
-	if got := s.m.history["1h"].Recent(s.at); !reflect.DeepEqual(got, want) {
+	if got := s.m.history["1h"].Recent(s.at); !cmp.Equal(got, want) {
 		t.Errorf("got %v, want %v", got, want)
 	}
 }
@@ -195,7 +196,7 @@ func TestThroughputHistoryKept(t *testing.T) {
 		if span.Name != "1w" { // the hour of the week is still in progress
 			want = append(want, throughput.Point{At: "2026-12-24T12:00:00Z", ReadBytesPerSecond: 1000, WriteBytesPerSecond: 500})
 		}
-		if got := kept[span.Name].Recent(s.at); !reflect.DeepEqual(got, want) {
+		if got := kept[span.Name].Recent(s.at); !cmp.Equal(got, want) {
 			t.Errorf("%s: got %v, want %v", span.Name, got, want)
 		}
 	}

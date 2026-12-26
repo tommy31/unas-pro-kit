@@ -5,10 +5,11 @@ import (
 	"net/http"
 	"os"
 	"path/filepath"
-	"reflect"
 	"strings"
 	"testing"
 	"time"
+
+	"github.com/google/go-cmp/cmp"
 
 	"github.com/tommy31/unas-pro-kit/platform/server/internal/hostgroup"
 	"github.com/tommy31/unas-pro-kit/platform/server/internal/lio"
@@ -58,13 +59,13 @@ func TestSnapshotThenRestore(t *testing.T) {
 	if got := testkit.ReadStart(t, image, 6); got != "after!" {
 		t.Errorf("original LUN holds %q after the restore, want it untouched", got)
 	}
-	if !reflect.DeepEqual(s.lio.Ops, []string{"create_lun", "create_lun"}) {
+	if !cmp.Equal(s.lio.Ops, []string{"create_lun", "create_lun"}) {
 		t.Errorf("sent %v", s.lio.Ops)
 	}
 	if s.lio.Params["write_back"] != true || s.lio.Params["size"] != int64(1000000000) {
 		t.Errorf("restored with %v, want the cache setting and the size of the original", s.lio.Params)
 	}
-	if !strings.Contains(s.journal.String(), "level=INFO msg=applied method=POST path="+web.APIPrefix+snapshotsPath+" user=") {
+	if !strings.Contains(s.journal.String(), "level=INFO msg=applied method=POST path="+web.DrivePrefix+snapshotsPath+" user=") {
 		t.Errorf("snapshot missing from the journal: %s", s.journal.String())
 	}
 }
@@ -101,7 +102,7 @@ func TestSnapshotRefusals(t *testing.T) {
 			t.Errorf("%s: got %d %s, want %d", c.name, status, answer, c.status)
 		}
 	}
-	if !reflect.DeepEqual(s.lio.Ops, []string{"create_lun"}) || !reflect.DeepEqual(s.images(t), []string{Dir, "db1.img"}) {
+	if !cmp.Equal(s.lio.Ops, []string{"create_lun"}) || !cmp.Equal(s.images(t), []string{Dir, "db1.img"}) {
 		t.Errorf("a refused call changed something: %v %v", s.lio.Ops, s.images(t))
 	}
 	if status, answer := s.send(t, http.MethodGet, snapshotsPath, "", nil); strings.Count(answer, `"id"`) != 1 {
@@ -130,7 +131,7 @@ func TestSnapshotNeedsRoom(t *testing.T) {
 	if status, _ := s.send(t, http.MethodPost, snapshotsPath+"/"+testSnapshot+"/restore", restoreBody, nil); status != http.StatusInternalServerError {
 		t.Errorf("unreadable free space: got %d, want 500", status)
 	}
-	if !reflect.DeepEqual(s.images(t), []string{Dir, "db1.img"}) {
+	if !cmp.Equal(s.images(t), []string{Dir, "db1.img"}) {
 		t.Errorf("a refused restore left an image: %v", s.images(t))
 	}
 }
@@ -155,7 +156,7 @@ func TestRestoreLeavesNoImageOnFailure(t *testing.T) {
 	if status, _ := s.send(t, http.MethodPost, "ext/luns/serial-db1/snapshots", "", nil); status != http.StatusInternalServerError {
 		t.Errorf("snapshot that cannot be copied: got %d, want 500", status)
 	}
-	if !reflect.DeepEqual(s.images(t), []string{Dir, "db1.img"}) {
+	if !cmp.Equal(s.images(t), []string{Dir, "db1.img"}) {
 		t.Errorf("a failed restore left an image: %v", s.images(t))
 	}
 }
@@ -173,12 +174,12 @@ func TestSnapshotsAreListedWithoutWrites(t *testing.T) {
 		testkit.Put(t, filepath.Join(dir, name), "data")
 	}
 	h := readOnly(t, root, storage.FileExtents)
-	path := web.APIPrefix + "ext/luns/" + testkit.Serial + "/snapshots"
+	path := web.DrivePrefix + "ext/luns/" + testkit.Serial + "/snapshots"
 	want := `{"snapshots":[{"id":"` + testSnapshot + `","createdAt":"2026-12-24T12:00:00Z","sizeBytes":5,"scheduled":false}]}`
 	if status, answer := testkit.Call(t, h, http.MethodGet, path, "", nil); status != http.StatusOK || answer != want {
 		t.Errorf("list: got %d %s, want 200 %s", status, answer, want)
 	}
-	if status, _ := testkit.Call(t, h, http.MethodGet, web.APIPrefix+"ext/luns/nope/snapshots", "", nil); status != http.StatusNotFound {
+	if status, _ := testkit.Call(t, h, http.MethodGet, web.DrivePrefix+"ext/luns/nope/snapshots", "", nil); status != http.StatusNotFound {
 		t.Errorf("unknown LUN: got %d, want 404", status)
 	}
 	if err := os.Chmod(dir, 0); err != nil {
@@ -225,7 +226,7 @@ func TestRevertPutsTheLUNBack(t *testing.T) {
 	if got := testkit.ReadStart(t, filepath.Join(s.lunDir, Dir, "db1", kept+".img"), 6); got != "after!" {
 		t.Errorf("snapshot kept holds %q, want what the LUN held before the revert", got)
 	}
-	if !reflect.DeepEqual(s.lio.Ops, []string{"create_lun"}) {
+	if !cmp.Equal(s.lio.Ops, []string{"create_lun"}) {
 		t.Errorf("sent %v, want no change to LIO", s.lio.Ops)
 	}
 	if status, answer := s.send(t, http.MethodGet, "luns", "", nil); !strings.Contains(answer, `"id":"serial-db1"`) || !strings.Contains(answer, hostgroup.ID(testkit.Target)) {
@@ -316,7 +317,7 @@ func TestSnapshotBeforeStop(t *testing.T) {
 		names = append(names, e.Name())
 	}
 	want := []string{testSnapshot + ".img", "20261224T120200Z-stop.img", "20261224T120300Z-stop.img", "20261224T120400Z-stop.img"}
-	if !reflect.DeepEqual(names, want) {
+	if !cmp.Equal(names, want) {
 		t.Errorf("snapshots %v, want the one taken by hand and the last three stops %v", names, want)
 	}
 	if _, answer := s.send(t, http.MethodGet, snapshotsPath, "", nil); !strings.Contains(answer, `"id":"20261224T120400Z-stop","createdAt":"2026-12-24T12:04:00Z","sizeBytes":1000000000,"scheduled":false,"beforeStop":true`) {

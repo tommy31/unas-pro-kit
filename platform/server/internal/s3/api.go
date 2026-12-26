@@ -28,7 +28,7 @@ import (
 // needs no right on them, and what the page creates is created by rclone, like
 // what any S3 client creates.
 const (
-	s3Route = web.APIPrefix + "ext/s3/"
+	s3Route = web.DrivePrefix + "ext/s3/"
 
 	// A bucket is measured for this long at most; the page then says that there is more.
 	s3UsageBudget  = 5 * time.Second

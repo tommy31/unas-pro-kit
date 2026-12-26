@@ -26,13 +26,13 @@ func TestAnswersOfTheS3ServerBecomeRefusals(t *testing.T) {
 		"BucketNotEmpty": http.StatusConflict, "InvalidBucketName": http.StatusBadRequest, "AccessDenied": http.StatusBadGateway,
 	}
 	for code, status := range cases {
-		refused, isRefusal := s3.RefusalOf(&smithy.GenericAPIError{Code: code}).(*web.Refusal)
-		if !isRefusal || refused.Status != status {
+		var refused *web.Refusal
+		if !errors.As(s3.RefusalOf(&smithy.GenericAPIError{Code: code}), &refused) || refused.Status != status {
 			t.Errorf("%s: got %+v, want %d", code, refused, status)
 		}
 	}
-	stopped, isRefusal := s3.RefusalOf(fmt.Errorf("dial: %w", syscall.ECONNREFUSED)).(*web.Refusal)
-	if !isRefusal || stopped.Code != "ErrS3Stopped" {
+	var stopped *web.Refusal
+	if !errors.As(s3.RefusalOf(fmt.Errorf("dial: %w", syscall.ECONNREFUSED)), &stopped) || stopped.Code != "ErrS3Stopped" {
 		t.Errorf("a server that does not listen: got %+v", stopped)
 	}
 	var refused *web.Refusal

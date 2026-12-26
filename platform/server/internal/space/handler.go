@@ -7,7 +7,7 @@ import (
 )
 
 // Route is where the pages read the space of the volumes.
-const Route = web.APIPrefix + "ext/space"
+const Route = web.DrivePrefix + "ext/space"
 
 // Handler serves the space of the volumes to the pages.
 type Handler struct{ Space *Service }

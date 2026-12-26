@@ -7,10 +7,11 @@ import (
 	"errors"
 	"os"
 	"path/filepath"
-	"reflect"
 	"strings"
 	"syscall"
 	"testing"
+
+	"github.com/google/go-cmp/cmp"
 
 	"github.com/tommy31/unas-pro-kit/platform/server/internal/testkit"
 )
@@ -48,7 +49,7 @@ func TestParseExtents(t *testing.T) {
 	}, nil)
 	found, last, err := parseExtents(answer, 4)
 	want := []Extent{{1 << 30, 1 << 20, 1 << 19}, {2 << 30, 8 << 20, 8 << 20}}
-	if err != nil || last != 4<<20 || !reflect.DeepEqual(found, want) {
+	if err != nil || last != 4<<20 || !cmp.Equal(found, want) {
 		t.Errorf("got %v, last %d (%v), want %v, last %d", found, last, err, want, 4<<20)
 	}
 	if _, _, err := parseExtents(answer[:len(answer)-1], 4); err == nil {
@@ -77,7 +78,7 @@ func TestMeasureOwn(t *testing.T) {
 	}
 	for _, c := range cases {
 		together, alone := MeasureOwn(c.held, 2)
-		if together != c.together || !reflect.DeepEqual(alone, c.alone) {
+		if together != c.together || !cmp.Equal(alone, c.alone) {
 			t.Errorf("%s: got %d together and %v alone, want %d and %v", c.name, together, alone, c.together, c.alone)
 		}
 	}

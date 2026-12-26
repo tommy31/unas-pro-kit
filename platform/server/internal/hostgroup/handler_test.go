@@ -3,10 +3,11 @@ package hostgroup
 import (
 	"net"
 	"net/http"
-	"reflect"
 	"slices"
 	"strings"
 	"testing"
+
+	"github.com/google/go-cmp/cmp"
 
 	"github.com/tommy31/unas-pro-kit/platform/server/internal/lio"
 	"github.com/tommy31/unas-pro-kit/platform/server/internal/testkit"
@@ -36,7 +37,7 @@ func TestPortalInterfaces(t *testing.T) {
 		{[]string{"172.16.0.1:3260", "not-a-portal", "host:3260"}, []string{}},
 	}
 	for _, c := range cases {
-		if got := portalInterfaces(c.portals, nics); !reflect.DeepEqual(got, c.want) {
+		if got := portalInterfaces(c.portals, nics); !cmp.Equal(got, c.want) {
 			t.Errorf("portalInterfaces(%v) = %v, want %v", c.portals, got, c.want)
 		}
 	}
@@ -68,7 +69,7 @@ func TestCreateHostGroup(t *testing.T) {
 		"iqn": groupTarget, "alias": "Lab", "enabled": true, "backstores": []string{"vm1"},
 		"initiators": []map[string]string{{"iqn": "iqn.2026-12.lan.lab:h1", "tag": "linux"}},
 	}
-	if !reflect.DeepEqual(s.lio.Ops, []string{"create_target"}) || !reflect.DeepEqual(s.lio.Params, want) {
+	if !cmp.Equal(s.lio.Ops, []string{"create_target"}) || !cmp.Equal(s.lio.Params, want) {
 		t.Errorf("sent %v %v\nwant create_target %v", s.lio.Ops, s.lio.Params, want)
 	}
 }
@@ -114,7 +115,7 @@ func TestUpdateHostGroup(t *testing.T) {
 		"iqn": testkit.Target, "alias": "Lab 2", "backstores": []string{"vm1", "db1"},
 		"initiators": []map[string]string{{"iqn": testkit.Host, "tag": "linux"}, {"iqn": secondHost, "tag": "macos"}},
 	}
-	if !reflect.DeepEqual(s.lio.Params, want) {
+	if !cmp.Equal(s.lio.Params, want) {
 		t.Errorf("sent %v\nwant %v", s.lio.Params, want)
 	}
 	targets, err := lio.Reader{Root: s.lio.Root}.Targets()
@@ -133,7 +134,7 @@ func TestUpdateHostGroupSwitch(t *testing.T) {
 	if status != http.StatusOK || !strings.Contains(answer, `"enabled":false`) {
 		t.Fatalf("got %d %s", status, answer)
 	}
-	if want := map[string]any{"iqn": testkit.Target, "enabled": false}; !reflect.DeepEqual(s.lio.Params, want) {
+	if want := map[string]any{"iqn": testkit.Target, "enabled": false}; !cmp.Equal(s.lio.Params, want) {
 		t.Errorf("sent %v, want %v", s.lio.Params, want)
 	}
 }
@@ -175,7 +176,7 @@ func TestUpdateHostGroupRefusals(t *testing.T) {
 			t.Errorf("%s: got %d %s, want %d", c.name, status, answer, c.want)
 		}
 	}
-	if !reflect.DeepEqual(s.lio.Ops, []string{"create_target"}) {
+	if !cmp.Equal(s.lio.Ops, []string{"create_target"}) {
 		t.Errorf("a refused patch reached LIO: %v", s.lio.Ops)
 	}
 }
@@ -216,7 +217,7 @@ func TestDeleteHostGroup(t *testing.T) {
 		t.Errorf("got %d %s, want 200 {}", status, answer)
 	}
 	want := map[string]any{"iqn": testkit.Target}
-	if !reflect.DeepEqual(s.lio.Ops, []string{"delete_target"}) || !reflect.DeepEqual(s.lio.Params, want) {
+	if !cmp.Equal(s.lio.Ops, []string{"delete_target"}) || !cmp.Equal(s.lio.Params, want) {
 		t.Errorf("sent %v %v", s.lio.Ops, s.lio.Params)
 	}
 }
