@@ -325,25 +325,3 @@ func (n *notifier) push(ctx context.Context, userIDs []string, event alarmEvent)
 	log.Printf("INFO push %q sent to %d user(s) of UniFi OS", event.Title, len(accounts))
 	return nil
 }
-
-// watchSpace raises an alarm when the volume of the LUNs goes under a
-// threshold of the reserve: once per change, not at every look.
-func (wr *writer) watchSpace() {
-	space, err := wr.space(wr.lunDir)
-	if err != nil {
-		log.Printf("ERROR free space of the LUN volume: %v", err)
-		return
-	}
-	rank := map[string]int{spaceOK: 0, spaceLow: 1, spaceBlocked: 2}
-	worse := rank[space.State] > rank[wr.spaceState]
-	wr.spaceState = space.State
-	if !worse {
-		return
-	}
-	free := fmt.Sprintf("%.1f GB free of %.1f GB", float64(space.FreeBytes)/bytesPerGB, float64(space.TotalBytes)/bytesPerGB)
-	if space.State == spaceBlocked {
-		wr.alarms.raise(alarmVolumeFull, fmt.Sprintf("%s: snapshots and backups are refused under %d%% free.", free, space.BlockPercent))
-		return
-	}
-	wr.alarms.raise(alarmVolumeLow, fmt.Sprintf("%s: snapshots and backups stop under %d%% free.", free, space.BlockPercent))
-}

@@ -1,0 +1,227 @@
+package main
+
+import (
+	"encoding/json"
+	"errors"
+	"net/http"
+	"os"
+	"path/filepath"
+	"reflect"
+	"strings"
+	"syscall"
+	"testing"
+)
+
+// TestListLUNs checks the document the Drive UI receives for the LUN table.
+func TestListLUNs(t *testing.T) {
+	srv, _ := testServer(t, fakeLIO(t), oneNIC)
+	status, body := do(t, srv, http.MethodGet, "/api/v2/iscsi/luns", "", testUser)
+	want := `{"luns":[{"id":"` + testSerial + `","name":"vm1","storagePoolId":"` + testPool + `",` +
+		`"quota":0.001048576,"backstoreUsage":0,"provisionType":"thin","dataSync":"standard",` +
+		`"compressionLevel":"disabled","hostGroupIds":["` + hostGroupID(testTarget) + `"],"activeHostInitiators":[]}]}`
+	if status != http.StatusOK || body != want {
+		t.Errorf("got %d\n%s\nwant 200\n%s", status, body, want)
+	}
+}
+
+// TestToLUNReportsThickCachedAndInUse checks the derived fields of a LUN.
+func TestToLUNReportsThickCachedAndInUse(t *testing.T) {
+	b := backstore{Name: "vm1", Serial: testSerial, SizeBytes: 10, UsedBytes: 10, WriteCache: true}
+	targets := []target{
+		{IQN: testTarget, Backstores: []string{"vm1"}, Initiators: []initiator{{IQN: testHost, Active: true}}},
+		{IQN: "iqn.other:x", Backstores: []string{"vm2"}, Initiators: []initiator{{IQN: "iqn.other:host", Active: true}}},
+	}
+	lun := toLUN(b, targets, testPool)
+	if lun.ProvisionType != "thick" || lun.DataSync != "disabled" {
+		t.Errorf("got %s/%s, want thick/disabled", lun.ProvisionType, lun.DataSync)
+	}
+	if !reflect.DeepEqual(lun.ActiveHostInitiators, []string{testHost}) || len(lun.HostGroupIDs) != 1 {
+		t.Errorf("unexpected mapping %+v", lun)
+	}
+}
+
+// TestCreateLUN checks the image, the change sent to LIO, the answer and the line of the journal.
+func TestCreateLUN(t *testing.T) {
+	s := newWriteSetup(t)
+	body := strings.Replace(lunBody, `"hostGroupIds":[]`, `"hostGroupIds":["`+hostGroupID(testTarget)+`"]`, 1)
+	status, answer := s.send(t, http.MethodPost, "luns", body, nil)
+	if status != http.StatusOK {
+		t.Fatalf("got %d %s, want 200", status, answer)
+	}
+	var lun lunJSON
+	if err := json.Unmarshal([]byte(answer), &lun); err != nil {
+		t.Fatal(err)
+	}
+	if lun.ID != "serial-db1" || lun.Name != "db1" || lun.Quota != 1 || lun.ProvisionType != "thin" || lun.DataSync != "disabled" {
+		t.Errorf("unexpected answer %s", answer)
+	}
+	if !reflect.DeepEqual(lun.HostGroupIDs, []string{hostGroupID(testTarget)}) {
+		t.Errorf("LUN not mapped: %s", answer)
+	}
+	file := filepath.Join(s.lunDir, "db1.img")
+	info, err := os.Stat(file)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if info.Size() != 1e9 || info.Mode().Perm() != 0o600 || info.Sys().(*syscall.Stat_t).Blocks != 0 {
+		t.Errorf("image size %d mode %o blocks %d, want sparse 1e9 bytes mode 600", info.Size(), info.Mode().Perm(), info.Sys().(*syscall.Stat_t).Blocks)
+	}
+	want := map[string]any{"name": "db1", "file": file, "size": int64(1e9), "write_back": true, "targets": []string{testTarget}}
+	if !reflect.DeepEqual(s.lio.ops, []string{"create_lun"}) || !reflect.DeepEqual(s.lio.params, want) {
+		t.Errorf("sent %v %v\nwant create_lun %v", s.lio.ops, s.lio.params, want)
+	}
+	if logged := s.journal.String(); !strings.Contains(logged, `INFO applied POST /api/v2/iscsi/luns user="`+testUser+`"`) || strings.Contains(logged, "db1") {
+		t.Errorf("the journal must name the change and its user, without the body: %s", logged)
+	}
+}
+
+// TestCreateLUNRefusals checks that a bad request changes nothing.
+func TestCreateLUNRefusals(t *testing.T) {
+	cases := []struct {
+		name, old, replacement string
+		status                 int
+	}{
+		{"bad name", `"name":"db1"`, `"name":"../etc"`, http.StatusBadRequest},
+		{"name type", `"name":"db1"`, `"name":5`, http.StatusBadRequest},
+		{"existing name", `"name":"db1"`, `"name":"vm1"`, http.StatusConflict},
+		{"other pool", testPool, "other-pool", http.StatusBadRequest},
+		{"provisioning", `"thin"`, `"zvol"`, http.StatusBadRequest},
+		{"sync", `"disabled"`, `"always"`, http.StatusBadRequest},
+		{"too small", `"quota":1`, `"quota":0.5`, http.StatusBadRequest},
+		{"too large", `"quota":1`, `"quota":900000`, http.StatusBadRequest},
+		{"unknown host group", `"hostGroupIds":[]`, `"hostGroupIds":["nope"]`, http.StatusBadRequest},
+	}
+	for _, c := range cases {
+		s := newWriteSetup(t)
+		status, answer := s.send(t, http.MethodPost, "luns", strings.Replace(lunBody, c.old, c.replacement, 1), nil)
+		if status != c.status {
+			t.Errorf("%s: got %d %s, want %d", c.name, status, answer, c.status)
+		}
+		if len(s.lio.ops) != 0 || len(s.images(t)) != 0 {
+			t.Errorf("%s: refused request changed something: %v %v", c.name, s.lio.ops, s.images(t))
+		}
+	}
+}
+
+// TestCreateLUNNeedsAUsableDirectory checks the refusal when the LUN volume is not ready.
+func TestCreateLUNNeedsAUsableDirectory(t *testing.T) {
+	s := newWriteSetup(t)
+	s.wr.checkDir = func(dir string) error { return errors.New("LUN directory is not mounted") }
+	status, answer := s.send(t, http.MethodPost, "luns", lunBody, nil)
+	if status != http.StatusServiceUnavailable || errCode(t, answer) != "ErrUnavailable" {
+		t.Errorf("got %d %s, want 503 ErrUnavailable", status, answer)
+	}
+}
+
+// TestCreateLUNLeavesNoImageOnFailure checks the clean-up when LIO refuses, and the refusal of an existing image.
+func TestCreateLUNLeavesNoImageOnFailure(t *testing.T) {
+	s := newWriteSetup(t)
+	s.lio.fail = "create_lun"
+	status, answer := s.send(t, http.MethodPost, "luns", lunBody, nil)
+	if status != http.StatusInternalServerError || len(s.images(t)) != 0 {
+		t.Errorf("got %d %s with images %v, want 500 and none", status, answer, s.images(t))
+	}
+	s.lio.fail = ""
+	put(t, filepath.Join(s.lunDir, "db1.img"), "someone else's data")
+	status, _ = s.send(t, http.MethodPost, "luns", lunBody, nil)
+	raw, _ := os.ReadFile(filepath.Join(s.lunDir, "db1.img"))
+	if status != http.StatusConflict || !strings.Contains(string(raw), "someone else") {
+		t.Errorf("got %d, existing image now %q, want 409 and the image untouched", status, raw)
+	}
+}
+
+// TestCreateLUNKeepsImageStillUsedByLIO checks that a failed creation never removes an image LIO still holds.
+func TestCreateLUNKeepsImageStillUsedByLIO(t *testing.T) {
+	s := newWriteSetup(t)
+	s.lio.failAfter = "create_lun"
+	status, answer := s.send(t, http.MethodPost, "luns", lunBody, nil)
+	if status != http.StatusInternalServerError || !reflect.DeepEqual(s.images(t), []string{"db1.img"}) {
+		t.Errorf("got %d %s with images %v, want 500 and the image kept", status, answer, s.images(t))
+	}
+	os.RemoveAll(filepath.Join(s.lio.root, "core", "fileio_9", "db1", "wwn"))
+	s.wr.discardImage(filepath.Join(s.lunDir, "db1.img"))
+	if !reflect.DeepEqual(s.images(t), []string{"db1.img"}) {
+		t.Errorf("image removed while the LIO state was unreadable: %v", s.images(t))
+	}
+}
+
+// TestUpdateLUN checks that a LUN moves to the host groups asked for.
+func TestUpdateLUN(t *testing.T) {
+	s := newWriteSetup(t)
+	if status, answer := s.send(t, http.MethodPost, "host-groups", groupBody, nil); status != http.StatusOK {
+		t.Fatalf("create: %d %s", status, answer)
+	}
+	lab := hostGroupID(groupTarget)
+	status, answer := s.send(t, http.MethodPatch, "luns/"+testSerial, `{"hostGroupIds":["`+lab+`","`+lab+`"]}`, nil)
+	if status != http.StatusOK || !strings.Contains(answer, `"hostGroupIds":["`+lab+`"]`) {
+		t.Fatalf("got %d %s", status, answer)
+	}
+	if want := map[string]any{"name": "vm1", "targets": []string{groupTarget}}; !reflect.DeepEqual(s.lio.params, want) {
+		t.Errorf("sent %v, want %v", s.lio.params, want)
+	}
+}
+
+// TestUpdateLUNRefusals checks that what is fixed at creation cannot be patched.
+func TestUpdateLUNRefusals(t *testing.T) {
+	s := newWriteSetup(t)
+	cases := []struct {
+		name, path, body string
+		want             int
+	}{
+		{"unknown LUN", "luns/nope", `{"hostGroupIds":[]}`, http.StatusNotFound},
+		{"wrong type", "luns/" + testSerial, `{"hostGroupIds":"all"}`, http.StatusBadRequest},
+		{"rename", "luns/" + testSerial, `{"name":"other"}`, http.StatusBadRequest},
+		{"resize", "luns/" + testSerial, `{"quota":20}`, http.StatusBadRequest},
+		{"provisioning", "luns/" + testSerial, `{"provisionType":"thick"}`, http.StatusBadRequest},
+		{"sync", "luns/" + testSerial, `{"dataSync":"disabled"}`, http.StatusBadRequest},
+		{"unknown group", "luns/" + testSerial, `{"hostGroupIds":["nope"]}`, http.StatusBadRequest},
+	}
+	for _, c := range cases {
+		if status, answer := s.send(t, http.MethodPatch, c.path, c.body, nil); status != c.want {
+			t.Errorf("%s: got %d %s, want %d", c.name, status, answer, c.want)
+		}
+	}
+	if len(s.lio.ops) != 0 {
+		t.Errorf("a refused patch reached LIO: %v", s.lio.ops)
+	}
+}
+
+// TestDeleteLUN checks removal of a LUN and its image, and every refusal.
+func TestDeleteLUN(t *testing.T) {
+	s := newWriteSetup(t)
+	if status, answer := s.send(t, http.MethodPost, "luns", lunBody, nil); status != http.StatusOK {
+		t.Fatalf("create: %d %s", status, answer)
+	}
+	if status, _ := s.send(t, http.MethodDelete, "luns/unknown", "", nil); status != http.StatusNotFound {
+		t.Errorf("unknown LUN: got %d, want 404", status)
+	}
+	if status, answer := s.send(t, http.MethodDelete, "luns/"+testSerial, "", nil); status != http.StatusConflict || !strings.Contains(answer, "outside") {
+		t.Errorf("image outside the LUN directory: got %d %s, want 409", status, answer)
+	}
+	status, answer := s.send(t, http.MethodDelete, "luns/serial-db1", "", nil)
+	if status != http.StatusOK || answer != "{}" || len(s.images(t)) != 0 {
+		t.Errorf("got %d %s with images %v, want 200 {} and none", status, answer, s.images(t))
+	}
+	if !reflect.DeepEqual(s.lio.ops, []string{"create_lun", "delete_lun"}) {
+		t.Errorf("sent %v", s.lio.ops)
+	}
+}
+
+// TestDeleteRefusedWhileInUse checks that nothing with an open session is removed.
+func TestDeleteRefusedWhileInUse(t *testing.T) {
+	s := newWriteSetup(t)
+	body := strings.Replace(lunBody, `"hostGroupIds":[]`, `"hostGroupIds":["`+hostGroupID(testTarget)+`"]`, 1)
+	if status, answer := s.send(t, http.MethodPost, "luns", body, nil); status != http.StatusOK {
+		t.Fatalf("create: %d %s", status, answer)
+	}
+	put(t, filepath.Join(s.lio.root, "iscsi", testTarget, portalGroup, "acls", testHost, "info"), "InitiatorName: "+testHost)
+	for _, path := range []string{"luns/serial-db1", "host-groups/" + hostGroupID(testTarget)} {
+		status, answer := s.send(t, http.MethodDelete, path, "", nil)
+		if status != http.StatusConflict || !strings.Contains(answer, testHost) {
+			t.Errorf("%s: got %d %s, want 409 naming the host", path, status, answer)
+		}
+	}
+	if len(s.lio.ops) != 1 || len(s.images(t)) != 1 {
+		t.Errorf("something in use was removed: %v %v", s.lio.ops, s.images(t))
+	}
+}
