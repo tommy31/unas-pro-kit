@@ -135,7 +135,7 @@ func (s *Service) Status() Status {
 	}
 	at := s.latest.PublishedAt
 	status.Latest, status.URL, status.PublishedAt = s.latest.Tag, s.latest.Page, &at
-	status.UpdateAvailable = newer(s.latest.Tag, s.Installed)
+	status.UpdateAvailable = Newer(s.latest.Tag, s.Installed)
 	return status
 }
 
@@ -156,9 +156,9 @@ func numbers(version string) ([3]int, bool) {
 	return found, true
 }
 
-// newer reports whether the release latest comes after the one installed.
+// Newer reports whether the release latest comes after the one installed.
 // A build that names no release, as a development build, is never behind.
-func newer(latest, installed string) bool {
+func Newer(latest, installed string) bool {
 	a, ok := numbers(latest)
 	b, known := numbers(installed)
 	if !ok || !known {
