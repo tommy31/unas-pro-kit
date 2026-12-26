@@ -327,10 +327,11 @@ check "data reserved to the vault user" owned "$STORE/data" unas-bao 700
 check "the vault wrote its data in the pool" bash -c "[ -n \"\$(ls -A $STORE/data)\" ]"
 check "no data on the persistent partition" test ! -e "$VAULT/data"
 check "no temporary mount of the pool left" bash -c "! ls -d /run/unas-secrets-top.* 2> /dev/null | grep -q . && [ \"\$(findmnt -rn -S $LOOP -o TARGET | wc -l)\" -eq 2 ]"
-check "key and certificate of the vault user, open to the group of the Secrets API only" bash -c "[ \"\$(stat -c '%U %G %a' $VAULT)\" = 'unas-bao unas-secrets 750' ]"
-check "key of the vault: 32 bytes, read by the Secrets API for the backup, by no one else" bash -c "[ \"\$(stat -c '%U %G %a %s' $VAULT/unseal.key)\" = 'unas-bao unas-secrets 640 32' ]"
+check "directory of the key and the certificate written by root alone" bash -c "[ \"\$(stat -c '%U %G %a' $VAULT)\" = 'root root 755' ]"
+check "key of the vault: 32 bytes, read by the vault and by the Secrets API for the backup, written by no one" bash -c "[ \"\$(stat -c '%U %G %a %s' $VAULT/unseal.key)\" = 'unas-bao unas-secrets 440 32' ]"
+check "the vault user cannot replace the key" bash -c "! setpriv --reuid=unas-bao --regid=unas-bao --clear-groups mv $VAULT/unseal.key $VAULT/moved 2> /dev/null && [ -e $VAULT/unseal.key ]"
 check "restore directory reserved to the Secrets API" owned "$SECRETS/restore" unas-secrets 700
-check "private key of the certificate reserved to the vault user" owned "$VAULT/tls.key" unas-bao 600
+check "private key of the certificate reserved to the vault user" owned "$VAULT/tls.key" unas-bao 400
 check "recovery key and root token reserved to root" owned "$SECRETS/init.json" root 600
 check "token of the Secrets API reserved to its user" owned "$SECRETS/secretsd-token" unas-secrets 600
 check "units installed" bash -c "for unit in unas-bao.service unas-secretsd.service unas-secrets-restore.path unas-secrets-restore.service; do cmp -s $NAS/units/\$unit $UNITDIR/\$unit || exit 1; done"
@@ -436,6 +437,16 @@ run_install
 check "key put back by hand: exit status 0" succeeded
 check "secret found again" [ "$(as_api kv get -mount=kv -field=value demo)" = kept ]
 
+echo "== a link in the place of a file of the vault"
+echo untouched > /run/victim && chmod 0600 /run/victim
+mv "$VAULT/unseal.key" /run/key.real && ln -s /run/victim "$VAULT/unseal.key"
+run_install
+check "stops, names the link" failed_with "unseal.key is a symbolic link"
+check "the file behind the link keeps its owner and its mode" owned /run/victim root 600
+mv -f /run/key.real "$VAULT/unseal.key"
+run_install
+check "link removed: exit status 0" succeeded
+
 echo "== restore refused while the vault has its key"
 upload_backup /run/key.moved "$SECRETS/secretsd-token"
 run_restore
@@ -491,7 +502,7 @@ echo "== the backup of this vault"
 upload_backup /run/key.moved /run/token.kept
 run_restore
 check "exit status 0" succeeded
-check "key in place, for the vault and the backup" bash -c "cmp -s /run/key.moved $VAULT/unseal.key && [ \"\$(stat -c '%U %G %a' $VAULT/unseal.key)\" = 'unas-bao unas-secrets 640' ]"
+check "key in place, for the vault and the backup" bash -c "cmp -s /run/key.moved $VAULT/unseal.key && [ \"\$(stat -c '%U %G %a' $VAULT/unseal.key)\" = 'unas-bao unas-secrets 440' ]"
 check "token in place, reserved to the Secrets API" bash -c "cmp -s /run/token.kept $SECRETS/secretsd-token && [ \"\$(stat -c '%U %a' $SECRETS/secretsd-token)\" = 'unas-secrets 600' ]"
 check "uploaded file removed, nothing left aside" bash -c "[ -z \"\$(ls -A $SECRETS/restore)\" ] && ! ls $SECRETS/*.former $SECRETS/*.new $VAULT/*.new 2> /dev/null | grep -q ."
 check "vault open" "$BAO" status

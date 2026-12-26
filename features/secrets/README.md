@@ -152,7 +152,7 @@ kubectl -n external-secrets get secretstore,externalsecret
 | back up the key | Secrets page, group "Vault", "Download Backup". The file `unas-secrets-backup.json` holds the key that opens the vault and the token of the Secrets API. It does not change over time: one download is enough, until the token is replaced |
 | back up the secrets | on the NAS, with the root token as above: `bao operator raft snapshot save /persistent/unas-secrets/backup.snap`. Keep the snapshot off the NAS, with the backup file of the key: the snapshot cannot be opened without that key |
 | bring the key back after the loss of the persistent partition | install the kit again, run `deploy.sh`, then `secrets-install.sh`: it finds the vault of the pool, creates no key, leaves the vault stopped and says so. Reload Drive: the Secrets page shows "Vault Locked" and a file field. Choose `unas-secrets-backup.json` and press "Restore": the NAS checks the file, puts the key and the token back, and starts the vault, within a minute. A file made from another vault is refused and nothing of it is kept. To follow it: `journalctl -u unas-secrets-restore` |
-| bring the key back by hand | write the 32 bytes of the key to `/persistent/unas-secrets/vault/unseal.key` (owner `unas-bao`, group `unas-secrets`, mode 640), put `init.json` back in `/persistent/unas-secrets/`, then run `secrets-install.sh`: it creates a new token for the Secrets API |
+| bring the key back by hand | write the 32 bytes of the key to `/persistent/unas-secrets/vault/unseal.key` (owner `unas-bao`, group `unas-secrets`, mode 440), put `init.json` back in `/persistent/unas-secrets/`, then run `secrets-install.sh`: it creates a new token for the Secrets API |
 | replace the token of the Secrets API | put `init.json` back in `/persistent/unas-secrets/`, remove `secretsd-token` there, run `secrets-install.sh` again, then take `init.json` away again. The old token stays valid until it is revoked with `bao token revoke` |
 | change the names, or renew the certificate after ten years | remove `tls.crt` and `tls.key` from `/persistent/unas-secrets/vault/`, run `secrets-install.sh` again, give the new certificate to every client |
 | update OpenBao | change `BAO_VERSION` and `BAO_SHA256` in `features/secrets/nas/secrets-install.sh` to those of the new release (`checksums.txt` of its release page), then run `deploy.sh` and `secrets-install.sh` again |
@@ -200,7 +200,7 @@ On the NAS:
 | `/persistent/unas-secrets/bin/` | `bao` and `unas-secretsd` |
 | `/persistent/unas-secrets/bao.hcl` | configuration of the vault, written by `secrets-install.sh` |
 | storage pool | the subvolume `@secrets`, mounted on `/mnt/secrets`; the data of the vault are in `data/`, reserved to `unas-bao` |
-| `/persistent/unas-secrets/vault/` | of `unas-bao`: the key that opens the data (`unseal.key`, also read by `unas-secrets` for the backup), the certificate and its key |
+| `/persistent/unas-secrets/vault/` | written by root alone: the key that opens the data (`unseal.key`, read by `unas-bao` and, for the backup, by `unas-secrets`), the certificate, and its key (read by `unas-bao`) |
 | `/persistent/unas-secrets/restore/` | reserved to `unas-secrets`: where an uploaded backup waits, a few seconds, for `unas-secrets-restore.service` |
 | `/persistent/unas-secrets/init.json` | recovery key and root token, until moved away |
 | `/persistent/unas-secrets/secretsd-token` | token of the Secrets API, reserved to `unas-secrets` |

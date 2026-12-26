@@ -336,11 +336,25 @@ check_key() {
     [ -s "$SEAL_KEY" ] || WAITING=yes
 }
 
+# Give a file of the vault, when it exists, its owner, its group and its mode. A symbolic link is refused:
+# root must never change the owner or the mode of the file a link points to.
+give() {
+    local path=$1 owner=$2 mode=$3
+    if [ -L "$path" ]; then
+        fail "$path is a symbolic link; the files of the vault are regular files: move it away, then run again"
+    fi
+    [ -e "$path" ] || return 0
+    chown -h "$owner" "$path"
+    chmod "$mode" "$path"
+}
+
 # Create the key of the vault, its certificate and its configuration. What exists is kept.
 install_vault_files() {
     # Every file created below is reserved to its owner.
     umask 077
-    install -d -m 0750 "$VAULT"
+    # The directory stays to root: the users that read its files can then neither replace one nor add one.
+    [ ! -L "$VAULT" ] || fail "$VAULT is a symbolic link; it must be a directory: move it away, then run again"
+    install -d -m 0755 -o root -g root "$VAULT"
     if [ "$WAITING" = no ] && [ ! -e "$SEAL_KEY" ]; then
         openssl rand -out "$SEAL_KEY" 32 || fail "openssl could not draw the key of the vault"
         log "key of the vault created: $SEAL_KEY"
@@ -350,13 +364,11 @@ install_vault_files() {
     fi
     write_config
     # A firmware update may give the user another number: the files follow the name.
-    chown -R "$VAULT_USER:$VAULT_USER" "$VAULT" "$DATA"
-    # The Secrets API reads the key, and nothing else of the vault, to give it in a backup.
-    chgrp "$API_USER" "$VAULT"
-    if [ -e "$SEAL_KEY" ]; then
-        chgrp "$API_USER" "$SEAL_KEY"
-        chmod 0640 "$SEAL_KEY"
-    fi
+    chown -hR "$VAULT_USER:$VAULT_USER" "$DATA"
+    # The vault reads its key; the Secrets API reads it too, and nothing else of the vault, to give it in a backup.
+    give "$SEAL_KEY" "$VAULT_USER:$API_USER" 0440
+    give "$CERT" root:root 0644
+    give "$KEY" "$VAULT_USER:$VAULT_USER" 0400
     install -d -m 0700 -o "$API_USER" -g "$API_USER" "$RESTORE"
 }
 
@@ -456,7 +468,7 @@ wait_for_backup() {
     systemctl stop "$VAULT_UNIT"
     start_api
     log "the subvolume $SUBVOLUME holds a vault and its key $SEAL_KEY is missing: no key was created and the vault is stopped"
-    log "reload Drive, open its Secrets page and upload the backup file of this vault; or put the key back from your copy (owner $VAULT_USER, group $API_USER, mode 640), then run again"
+    log "reload Drive, open its Secrets page and upload the backup file of this vault; or put the key back from your copy (owner $VAULT_USER, group $API_USER, mode 440), then run again"
 }
 
 # Check everything, then create what is missing, start the vault, prepare it and start the Secrets API.
@@ -483,7 +495,7 @@ main() {
     wait_until_open
     [ -e "$TOKEN" ] || configure_vault
     # A firmware update may give the user another number: the file follows the name.
-    chown "$API_USER:$API_USER" "$TOKEN"
+    give "$TOKEN" "$API_USER:$API_USER" 0600
     start_api
     log "vault and Secrets API started; reload Drive and open its Secrets page"
     [ ! -e "$INIT" ] || log "move $INIT to a safe place off the NAS: it holds the recovery key and the root token of the vault"
