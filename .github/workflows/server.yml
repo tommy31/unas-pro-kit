@@ -1,0 +1,103 @@
+name: server
+
+# Checks of unas-kitd, the service of the kit on the NAS. Runs on pull requests
+# and pushes to main that touch it.
+on:
+  pull_request:
+    paths:
+      - "platform/server/**"
+      - ".github/workflows/server.yml"
+  push:
+    branches: [main]
+    paths:
+      - "platform/server/**"
+      - ".github/workflows/server.yml"
+
+permissions:
+  contents: read
+
+# A new push replaces the checks still running on the same pull request. Runs on
+# main are never cancelled: each commit keeps its own result.
+concurrency:
+  group: ${{ github.workflow }}-${{ github.event_name == 'pull_request' && github.event.pull_request.number || github.sha }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+jobs:
+  # Proves the service is gofmt-clean, vet-clean, staticcheck-clean, race-free
+  # and covered by at least 85 % of its statements.
+  go:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    defaults:
+      run:
+        working-directory: platform/server
+    env:
+      # Floor of the statement coverage. A change that lowers it below must add tests.
+      COVERAGE_MIN: "85"
+    steps:
+      - name: Check out the repository
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      # The service has no dependency, so no go.sum to key a cache on.
+      - name: Set up Go
+        uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version-file: platform/server/go.mod
+          check-latest: true
+          cache: false
+
+      - name: Check formatting
+        run: |
+          unformatted="$(gofmt -l .)"
+          if [ -n "$unformatted" ]; then
+            echo "not gofmt-formatted:" >&2
+            echo "$unformatted" >&2
+            exit 1
+          fi
+
+      - name: Vet
+        run: go vet ./...
+
+      - name: Run staticcheck
+        run: go run honnef.co/go/tools/cmd/staticcheck@v0.8.2 ./...
+
+      - name: Test with the race detector and coverage
+        run: go test -race -covermode=atomic -coverprofile=coverage.out ./...
+
+      - name: Enforce the coverage floor
+        run: |
+          total="$(go tool cover -func=coverage.out | awk '/^total:/ {print $NF}')"
+          echo "total coverage: ${total}"
+          awk -v t="${total%\%}" -v min="$COVERAGE_MIN" 'BEGIN { exit !(t + 0 >= min + 0) }' || {
+            echo "coverage ${total} is below ${COVERAGE_MIN}%" >&2
+            exit 1
+          }
+
+      # The service builds for the NAS only: this proves the cross-compilation still works.
+      - name: Build for the NAS
+        run: CGO_ENABLED=0 GOOS=linux GOARCH=arm64 go build -trimpath -o /dev/null .
+
+  # Proves no known vulnerability reaches a function the service calls, in the Go toolchain.
+  vulncheck:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    defaults:
+      run:
+        working-directory: platform/server
+    steps:
+      - name: Check out the repository
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Set up Go
+        uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version-file: platform/server/go.mod
+          check-latest: true
+          cache: false
+
+      - name: Scan the reachable code
+        run: go run golang.org/x/vuln/cmd/govulncheck@v1.11.0 ./...
