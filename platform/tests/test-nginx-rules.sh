@@ -153,7 +153,10 @@ import http.server
 import threading
 
 ANSWERS = {
-    18081: {"/api/v1/systems/info": (200, "application/json", '{"features":{"lunAndHostGroupManagement":{"supported":false,"reason":"btrfs"}}}')},
+    18081: {
+        "/api/v1/systems/info": (200, "application/json", '{"features":{"lunAndHostGroupManagement":{"supported":false,"reason":"btrfs"}}}'),
+        "/api/v2/systems/log-definitions": (200, "application/json", '{"types":{"hotSpare":"Hot Spare","iscsi":"iSCSI","scrubbing":"Data Scrubbing"},"categoryTypes":{"activity":["userAccess","userAndDriveManagement","fileActivity"],"settings":["backups"]}}'),
+    },
     16090: {"/api/v2/iscsi/luns": (200, "application/json", '{"luns":[]}')},
     16091: {"/csi/v1/volumes/pvc-check": (401, "application/json", '{"error":"missing token"}')},
 }
@@ -213,6 +216,8 @@ check "the override cannot be asked for directly" answers 404 "/$OVERRIDE"
 check "the address of a page of the kit is left to Drive" answers 200 /drive/s3
 check "iSCSI screens shown: the answer of Drive is rewritten" answers_with /proxy/drive/api/v1/systems/info '"lunAndHostGroupManagement":{"supported":true,"reason":"btrfs"}'
 check "calls of the iSCSI screens reach unas-kitd" answers_with /proxy/drive/api/v2/iscsi/luns '{"luns":[]}'
+check "System Logs: the iSCSI events are named as the file events are" answers_with /proxy/drive/api/v2/systems/log-definitions '"hotSpare":"Hot Spare","iscsi":"iSCSI Activity","scrubbing":"Data Scrubbing"'
+check "System Logs: the iSCSI events can be filtered" answers_with /proxy/drive/api/v2/systems/log-definitions '"activity":["userAccess","userAndDriveManagement","fileActivity","iscsi"],"settings":["backups"]'
 check "volume API not published" answers 404 /unas-iscsi/csi/v1/volumes/pvc-check
 
 echo "== volume API on"

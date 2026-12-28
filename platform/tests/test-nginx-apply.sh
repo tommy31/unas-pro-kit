@@ -9,7 +9,7 @@ set -uo pipefail
 
 REPO=$(cd "$(dirname "$0")/../.." && pwd)
 NAS=$REPO/platform/nas
-SCREENS="shared-runnable-iscsi-flag.conf shared-runnable-iscsi-api.conf"
+SCREENS="shared-runnable-iscsi-flag.conf shared-runnable-iscsi-api.conf shared-runnable-iscsi-logs.conf"
 EXTENSION_RULE=shared-runnable-kit-override.conf
 OVERRIDE=unas-kit-override.js
 EXTENSION="$EXTENSION_RULE $OVERRIDE"

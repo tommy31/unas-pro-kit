@@ -18,7 +18,7 @@ STATE=/run/unas-kit-nginx.state
 MANIFEST=/usr/share/unifi-drive/config/config.json
 DRIVE_UI=/usr/share/unifi-drive/ui
 SERVICE=unas-kitd.service
-SCREENS_RULES="shared-runnable-iscsi-flag.conf shared-runnable-iscsi-api.conf"
+SCREENS_RULES="shared-runnable-iscsi-flag.conf shared-runnable-iscsi-api.conf shared-runnable-iscsi-logs.conf"
 EXTENSION_RULE=shared-runnable-kit-override.conf
 # The script platform/ui/build.js made. Copied next to the rules: the nginx workers serve it, and they cannot read BASE.
 EXTENSION_OVERRIDE=unas-kit-override.js

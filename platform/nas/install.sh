@@ -18,7 +18,7 @@ STATE_FILES="throughput.json versions.json"
 # Written by hand to open the volume API for Kubernetes: it repeats the command of the service.
 CSI_DROPIN=$UNITDIR/unas-kitd.service.d/10-csi.conf
 # What nginx-apply.sh installs: the rules, and the interface override that the extension rule serves.
-NGINX_FILES="shared-runnable-iscsi-flag.conf shared-runnable-iscsi-api.conf shared-runnable-kit-override.conf shared-runnable-iscsi-csi.conf"
+NGINX_FILES="shared-runnable-iscsi-flag.conf shared-runnable-iscsi-api.conf shared-runnable-iscsi-logs.conf shared-runnable-kit-override.conf shared-runnable-iscsi-csi.conf"
 UI_FILES="unas-kit-override.js unas-kit-override.js.sha256"
 # Written by nginx-apply.sh: which rules nginx runs with.
 NGINX_STATE=/run/unas-kit-nginx.state
