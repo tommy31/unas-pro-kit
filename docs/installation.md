@@ -115,7 +115,7 @@ What an update does not do:
 
 - It keeps `settings.env`, the kernel modules and the saved targets as they are. A release that needs new modules is installed by hand: steps 2, 3 and 6.
 - It runs `install.sh` only. With S3 or the secrets vault, run `s3-install.sh` or `secrets-install.sh` afterwards when the notes of the release say so. A release brings the binary of the Secrets API to `/persistent/unas-kit/ui/`; the vault keeps running the one `secrets-install.sh` copied, until that script runs again.
-- It installs the latest release only, never a pre-release, and never an older one. To go back by hand, copy the files of `previous/` over those of `/persistent/unas-kit/` and run `install.sh`.
+- It installs the latest release only, never a pre-release. The only older release it installs is the one before, when its owner asks: see [Go back to the release before](#go-back-to-the-release-before).
 
 The service that answers the pages cannot install anything: it leaves the name of the release in `/run/unas-kitd/update-request`, and `unas-kit-update.service` does the rest, after its own checks.
 
@@ -126,6 +126,20 @@ Which release a NAS runs decides how it gets the next one:
 | v0.3.0 or older | `deploy.sh` and `install.sh` once more: they bring the key and the units of the update |
 | v0.3.1 | `deploy.sh` and `install.sh` once more: its row cuts the link of the update, which cannot be clicked |
 | v0.3.2 or newer | the link **Update to** |
+
+### Go back to the release before
+
+When an update replaced a release, the row of unas-pro-kit has a link **Revert Options**. It opens a panel with the release that runs and the release before it, and **Revert Now** goes back to that one.
+
+The way back is an update to an older release, with the same steps: the NAS downloads the release before from GitHub, verifies its signature and the SHA-256 of its archive, replaces the files, runs `install.sh` and the health check, and puts the newer release back when the older one does not install or breaks the kit. The files of `previous/` are not installed: they only name the release.
+
+What limits it:
+
+- One step only. The release is the one the last update replaced, which that update named in `/persistent/unas-kit/previous/VERSION`. After a way back, the row offers the update again, not a second step back.
+- The page does not choose the release. Its request names none: `unas-kit-update.service` reads the release before itself, in a file the service of the pages cannot write. Only the role `owner` asks for it.
+- Not before v0.3.3, the first release whose archive lists its files, and only to a published release: a build copied with `deploy.sh` is not one the kit goes back to.
+- An older release does not get the fixes of the newer one, security fixes included. It may also not read what the newer one wrote: the notes of a release say so when it is the case. The LUNs and their images are not touched.
+- It needs GitHub, as an update does.
 
 ### What a version leaves behind
 
