@@ -62,9 +62,10 @@ CHECK
 
 # Put the key and the token of the backup in place, for the users that read them. The former token is kept aside.
 install_files() {
-    chown "$VAULT_USER:$API_USER" "$SEAL_KEY.new"
-    chmod 0640 "$SEAL_KEY.new"
-    chown "$API_USER:$API_USER" "$TOKEN.new"
+    # Both files were just created by root, in directories only root writes to; -h keeps a link from being followed all the same.
+    chown -h "$VAULT_USER:$API_USER" "$SEAL_KEY.new"
+    chmod 0440 "$SEAL_KEY.new"
+    chown -h "$API_USER:$API_USER" "$TOKEN.new"
     if [ -e "$TOKEN" ]; then
         mv -f "$TOKEN" "$FORMER_TOKEN"
     fi
