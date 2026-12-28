@@ -67,6 +67,7 @@ test("the state has one line for each file of pages/ and drive/, in the order of
     "drive/layout/SideNav override true",
     "portal/updates/KitVersionRow portal true",
     "portal/updates/RevertPanel piece true",
+    "portal/updates/UpdatePrompt piece true",
   ]);
   assert.deepEqual({ installed: state.installed, waiting: state.waiting, error: state.error }, { installed: true, waiting: false, error: "" });
 });
@@ -90,7 +91,7 @@ test("a Drive that never runs leaves React as it is", () => {
   const { state, errors } = load({ chunks: null });
   assert.deepEqual({ installed: state.installed, waiting: state.waiting, error: state.error }, { installed: false, waiting: true, error: "" });
   assert.equal(React.createElement, ORIGINAL.createElement);
-  assert.deepEqual(Object.values(state.files).map((file) => file.on), new Array(57).fill(false));
+  assert.deepEqual(Object.values(state.files).map((file) => file.on), new Array(58).fill(false));
   assert.deepEqual(errors, []);
 });
 

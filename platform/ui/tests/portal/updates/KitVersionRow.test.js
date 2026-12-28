@@ -22,7 +22,7 @@ const PAGE = '<body id="portal-body"><div class="table-wrapper"><table class="ta
   cell("auto-whitespace-column", "") +
   "</tr></tbody></table></div></body>";
 
-const KEPT = ["document", "MutationObserver", "location", "confirm"].map((name) => [name, Object.getOwnPropertyDescriptor(globalThis, name)]);
+const KEPT = ["document", "MutationObserver", "location"].map((name) => [name, Object.getOwnPropertyDescriptor(globalThis, name)]);
 afterEach(() => {
   for (const [name, descriptor] of KEPT) {
     if (descriptor) Object.defineProperty(globalThis, name, descriptor);
@@ -109,6 +109,10 @@ test("another page, or a page without the row of Drive, is left as it is", async
   assert.equal(bare.file.hits, 0);
 });
 
+const PROMPT = '[data-unas-kit="portal/updates/UpdatePrompt"]';
+// Presses a button of the bubble that asks before an update.
+const answer = (document, text) => Array.from(document.querySelectorAll(PROMPT + " button")).find((found) => found.textContent === text)
+  .dispatchEvent(new document.defaultView.Event("click", { bubbles: true, cancelable: true }));
 const NEWER = { status: 200, body: { installed: "v0.2.0", latest: "v0.3.0", url: "https://github.com/tommy31/unas-pro-kit/releases/tag/v0.3.0", updateAvailable: true } };
 const status = (document) => document.querySelector(MARK + ' td[data-column-id="statusData"]');
 const action = (document) => status(document).querySelector('a[role="button"]');
@@ -129,8 +133,6 @@ test("Install asks the NAS for the latest release once the person agreed, and th
     "POST ext/kit/update": (body) => ({ status: 200, body: { version: body.version, state: "running", step: "asked", at: "2026-12-26T10:00:00Z" } }),
   };
   told.done = { version: "v0.3.0", state: "done", at: "2026-12-26T10:00:20Z" };
-  const questions = [];
-  globalThis.confirm = (question) => { questions.push(question); return true; };
   const kit = nas(answers);
   const dom = new JSDOM("<!doctype html><html>" + PAGE + "</html>");
   globalThis.document = dom.window.document;
@@ -141,7 +143,16 @@ test("Install asks the NAS for the latest release once the person agreed, and th
   await settle();
   assert.equal(action(document).textContent, "Update to 0.3.0");
   click(document);
-  assert.match(questions[0], /Install unas-pro-kit 0\.3\.0\?[\s\S]*verifies the signature[\s\S]*Release notes: https:\/\/github\.com\/tommy31\/unas-pro-kit\/releases\/tag\/v0\.3\.0$/);
+  // The question is a bubble of the page, under the link: nothing is asked of the NAS before "Proceed".
+  const prompt = document.querySelector(PROMPT);
+  assert.equal(prompt.getAttribute("role"), "dialog");
+  assert.equal(prompt.textContent, "Update unas-pro-kit to 0.3.0✕The NAS verifies the signature of the release before it installs it. The iSCSI targets keep serving. " +
+    "The pages of the kit stop answering for a few seconds. Release NotesCancelProceed");
+  assert.equal(prompt.querySelector("a").href, "https://github.com/tommy31/unas-pro-kit/releases/tag/v0.3.0");
+  assert.equal(status(document).textContent, "Update to 0.3.0");
+  assert.deepEqual(kit.sent, []);
+  answer(document, "Proceed");
+  assert.equal(document.querySelector(PROMPT), null);
   assert.equal(status(document).textContent, "Updating…");
   assert.equal(action(document), null);
   await settle();
@@ -164,18 +175,27 @@ test("an update is not asked without an agreement, and a refusal of the NAS is t
     "ext/kit/version": NEWER,
     "POST ext/kit/update": { status: 409, body: { err: { msg: "the update to v0.3.0 is in progress" } } },
   };
-  let agreed = false;
-  globalThis.confirm = () => agreed;
   const kit = nas(answers);
   const { document } = open("/drive/settings/updates", answers);
   globalThis.fetch = kit.fetch;
   await settle();
+  // Each way to say no closes the bubble and asks nothing of the NAS.
   click(document);
+  answer(document, "Cancel");
+  click(document);
+  answer(document, "✕");
+  click(document);
+  document.dispatchEvent(new document.defaultView.KeyboardEvent("keydown", { key: "Escape" }));
+  click(document);
+  document.body.dispatchEvent(new document.defaultView.Event("mousedown", { bubbles: true }));
+  assert.equal(document.querySelector(PROMPT), null);
+  click(document);
+  click(document);
+  assert.equal(document.querySelectorAll(PROMPT).length, 1);
   await settle();
   assert.deepEqual(kit.sent, []);
   assert.equal(status(document).textContent, "Update to 0.3.0");
-  agreed = true;
-  click(document);
+  answer(document, "Proceed");
   await settle();
   assert.equal(kit.sent.length, 1);
   assert.equal(status(document).textContent, "Retry Update");

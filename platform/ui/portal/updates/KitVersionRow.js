@@ -63,7 +63,8 @@ kit.portal("portal/updates/KitVersionRow", function (portal) {
     return { action: "Update to " + numbersOf(answer.latest), act: install, title: "Install the release " + numbersOf(answer.latest) + " of unas-pro-kit" };
   }
 
-  // Returns a link of the status column that makes the row do something.
+  // Returns a link of the status column that makes the row do something. What it does gets the
+  // link itself too: a question is asked under the link that was clicked.
   function linkOf(document, text, target) {
     var link = document.createElement("a");
     link.textContent = text;
@@ -71,7 +72,7 @@ kit.portal("portal/updates/KitVersionRow", function (portal) {
     link.setAttribute("role", "button");
     link.addEventListener("click", function (event) {
       event.preventDefault();
-      target(document);
+      target(document, link);
     });
     return link;
   }
@@ -171,15 +172,23 @@ kit.portal("portal/updates/KitVersionRow", function (portal) {
     setTimeout(look, POLL_MS);
   }
 
-  // Asks the NAS to install the latest release, once the person agreed. The NAS refuses any other
-  // release, and one whose signature it cannot verify.
-  function install(document) {
+  // Asks the person, under the link, whether to install the latest release: what the update does,
+  // and where its notes are.
+  function install(document, link) {
     var version = status && status.latest;
     if (!version) return;
-    var notes = String(status.url || "").indexOf(RELEASES) === 0 ? "\n\nRelease notes: " + status.url : "";
-    var question = "Install unas-pro-kit " + numbersOf(version) + "?\n\nThe NAS verifies the signature of the release first. " +
-      "The iSCSI targets keep serving. The pages of the kit stop answering for a few seconds." + notes;
-    if (!window.confirm(question)) return;
+    portal.use("portal/updates/UpdatePrompt").open(document, link, {
+      title: "Update unas-pro-kit to " + numbersOf(version),
+      text: "The NAS verifies the signature of the release before it installs it. The iSCSI targets keep serving. " +
+        "The pages of the kit stop answering for a few seconds.",
+      notes: String(status.url || "").indexOf(RELEASES) === 0 ? status.url : "",
+      proceed: function () { installNow(document, version); },
+    });
+  }
+
+  // Asks the NAS to install the latest release, once the person agreed. The NAS refuses any other
+  // release, and one whose signature it cannot verify.
+  function installNow(document, version) {
     update = { version: version, state: "running" };
     refresh(document);
     portal.api.send("POST", "ext/kit/update", { version: version }).then(function (answer) {
