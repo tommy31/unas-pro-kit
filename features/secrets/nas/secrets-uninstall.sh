@@ -19,6 +19,8 @@ MOUNT_UNIT=mnt-secrets.mount
 UNITS="unas-secrets-restore.path unas-secretsd.service unas-bao.service"
 # Started by the path unit above, never enabled: it is only stopped and removed.
 RESTORE_UNIT=unas-secrets-restore.service
+# Set by main: the units an older version installed and that this script no longer names.
+LEFT_UNITS=
 NGINX_UNIT=unas-kit-nginx.service
 USERS="unas-secrets unas-bao"
 # What secrets-install.sh creates outside the directory of the vault, and that only --delete-data removes.
@@ -58,7 +60,7 @@ remove_units() {
         rm -f -- "$UNITDIR/$RESTORE_UNIT"
         removed=yes
     fi
-    for unit in $UNITS; do
+    for unit in $UNITS $LEFT_UNITS; do
         [ -e "$UNITDIR/$unit" ] || continue
         systemctl disable --now "$unit" || fail "cannot stop $unit; nothing more was removed, check: systemctl status $unit"
         rm -f -- "$UNITDIR/$unit"
@@ -146,12 +148,21 @@ main() {
         *) fail "usage: secrets-uninstall.sh --keep-data | --delete-data" ;;
     esac
     [ "$(id -u)" -eq 0 ] || fail "must run as root"
+    # The units an older version installed for the vault, and that this script no longer names, are
+    # stopped and removed with the others.
+    if [ -r "$BASE/kit-installed.sh" ]; then
+        # shellcheck source=platform/nas/kit-installed.sh
+        . "$BASE/kit-installed.sh"
+        # shellcheck disable=SC2086
+        LEFT_UNITS=$(units_unknown secrets $UNITS "$RESTORE_UNIT" "$MOUNT_UNIT") || exit 1
+    fi
     if [ "$MODE" = --delete-data ]; then
         check_storage
     fi
     trap release_top EXIT
 
     remove_units
+    rm -f -- "$BASE/installed-units.secrets"
     unmount_storage
     withdraw_nginx_rule
     remove_programs

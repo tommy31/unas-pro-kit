@@ -37,6 +37,14 @@ fail() { echo "unas-kit: ERROR: $*" >&2; exit 1; }
 setting() { sed -n "s/^$1=//p" "$SETTINGS" | tail -n 1; }
 
 [ "$(id -u)" -eq 0 ] || fail "must run as root"
+[ -r "$BASE/kit-installed.sh" ] || fail "missing $BASE/kit-installed.sh; copy the files again with deploy.sh"
+# shellcheck source=platform/nas/kit-installed.sh
+. "$BASE/kit-installed.sh"
+[ -r "$BASE/ui/MANIFEST" ] || fail "missing $BASE/ui/MANIFEST, the list of the files of this version; copy the files again with deploy.sh"
+# A list that names anything but a file or a unit of the kit stops here, before anything changes.
+files_listed "$BASE/ui/MANIFEST" > /dev/null
+files_listed "$BASE/MANIFEST.installed" > /dev/null
+units_recorded platform > /dev/null
 [ -r "$SETTINGS" ] || fail "missing $SETTINGS; copy settings.env.example to settings.env and set POOL_UUID"
 POOL_UUID=$(setting POOL_UUID)
 [[ "$POOL_UUID" =~ ^[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}$ ]] \
@@ -66,6 +74,9 @@ for unit in $UNITS 10-unas-iscsi.conf; do
     [ -r "$BASE/units/$unit" ] || fail "missing $BASE/units/$unit"
 done
 
+# What the version before had and this one no longer has goes first: its files here, its units below.
+remove_files_left
+
 # The units are templates: the pool identifier is written into them here.
 for unit in $UNITS; do
     sed "s/@POOL_UUID@/$POOL_UUID/g" "$BASE/units/$unit" | install -m 0644 /dev/stdin "$UNITDIR/$unit"
@@ -93,7 +104,12 @@ if [ -e "$CSI_DROPIN" ]; then
     sed -i "s#$BASE/ui/throughput.json#$BASE/state/throughput.json#" "$CSI_DROPIN"
 fi
 
+# shellcheck disable=SC2086
+remove_units_left platform $UNITS
 systemctl daemon-reload
+# shellcheck disable=SC2086
+record_units platform $UNITS
+record_files
 # shellcheck disable=SC2086
 systemctl enable $STARTED $RESTARTED
 # shellcheck disable=SC2086

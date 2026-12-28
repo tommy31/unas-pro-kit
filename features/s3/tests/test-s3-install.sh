@@ -45,6 +45,7 @@ new_case() {
     BIN=$ROOT/bin
     mkdir -p "$BASE/units" "$UNITDIR" "$DATA" "$STATE" "$BIN"
     cp "$NAS/units/$UNIT" "$BASE/units/"
+    cp "$NAS/../../../platform/nas/kit-installed.sh" "$BASE/"
     write_settings s3 9000 192.168.1.106,unas.lan
     : > "$CALLS"
     touch "$STATE/mounted" "$STATE/drive-user" "$STATE/writable" "$STATE/server-up" "$STATE/listeners"
@@ -148,6 +149,7 @@ check "copy under test writes nowhere outside its root" confined
 run_install
 check "exit status 0" succeeded
 check "credentials directory reserved to root" has_mode "$S3DIR" 700
+check "the unit installed is kept in the list of the S3 server" test "$(cat "$BASE/installed-units.s3")" = "$UNIT"
 check "private key readable by root only" has_mode "$S3DIR/tls.key" 600
 check "key pairs readable by root only" has_mode "$S3DIR/auth.env" 600
 check "private key is the one of the certificate" key_matches_certificate

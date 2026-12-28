@@ -363,7 +363,9 @@ install_vault_files() {
 # Copy the units to systemd, make them start at boot, and start the watch of the restore directory.
 install_units() {
     install -m 0644 "$BASE/units/$VAULT_UNIT" "$BASE/units/$API_UNIT" "$BASE/units/$RESTORE_PATH_UNIT" "$BASE/units/$RESTORE_UNIT" "$UNITDIR/"
+    remove_units_left secrets "$MOUNT_UNIT" "$VAULT_UNIT" "$API_UNIT" "$RESTORE_PATH_UNIT" "$RESTORE_UNIT"
     systemctl daemon-reload
+    record_units secrets "$MOUNT_UNIT" "$VAULT_UNIT" "$API_UNIT" "$RESTORE_PATH_UNIT" "$RESTORE_UNIT"
     systemctl enable "$VAULT_UNIT" "$API_UNIT" "$RESTORE_PATH_UNIT"
     systemctl start "$RESTORE_PATH_UNIT" || fail "cannot watch $RESTORE for an uploaded backup; check: systemctl status $RESTORE_PATH_UNIT"
 }
@@ -463,6 +465,10 @@ wait_for_backup() {
 main() {
     [ $# -eq 0 ] || fail "usage: secrets-install.sh (no argument)"
     [ "$(id -u)" -eq 0 ] || fail "must run as root"
+    [ -r "$BASE/kit-installed.sh" ] || fail "missing $BASE/kit-installed.sh; copy the files again with deploy.sh"
+    # shellcheck source=platform/nas/kit-installed.sh
+    . "$BASE/kit-installed.sh"
+    units_recorded secrets > /dev/null
     check_settings
     check_system
     check_certificate
