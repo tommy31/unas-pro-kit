@@ -61,15 +61,26 @@ func pack(t *testing.T, members ...member) []byte {
 
 // releaseOf returns the members of a release of the kit, as package.sh makes it.
 func releaseOf(version string) []member {
-	return []member{
-		{name: "install.sh", body: "install " + version, mode: 0o755},
-		{name: "added.sh", body: "added " + version, mode: 0o755},
-		{name: "ui/", kind: tar.TypeDir, mode: 0o755},
-		{name: "ui/unas-kitd", body: "binary " + version, mode: 0o755},
-		{name: "units/unas-kitd.service", body: "unit " + version, mode: 0o644},
-		{name: "nginx/shared-runnable-iscsi-api.conf", body: "rule " + version, mode: 0o644},
-		{name: VersionFile, body: version + "\n", mode: 0o644},
+	return withManifest(
+		member{name: "install.sh", body: "install " + version, mode: 0o755},
+		member{name: "added.sh", body: "added " + version, mode: 0o755},
+		member{name: "ui/", kind: tar.TypeDir, mode: 0o755},
+		member{name: "ui/unas-kitd", body: "binary " + version, mode: 0o755},
+		member{name: "units/unas-kitd.service", body: "unit " + version, mode: 0o644},
+		member{name: "nginx/shared-runnable-iscsi-api.conf", body: "rule " + version, mode: 0o644},
+		member{name: VersionFile, body: version + "\n", mode: 0o644},
+	)
+}
+
+// withManifest returns the members with the manifest that lists their files, and itself.
+func withManifest(members ...member) []member {
+	names := []string{ManifestFile}
+	for _, m := range members {
+		if m.kind == 0 {
+			names = append(names, m.name)
+		}
 	}
+	return append(members, member{name: ManifestFile, body: strings.Join(names, "\n") + "\n", mode: 0o644})
 }
 
 // publisher serves the files of releases over HTTPS, signed with its key.
@@ -198,7 +209,7 @@ func (n *nas) untouched(t *testing.T) {
 	t.Helper()
 	for name, want := range map[string]string{
 		"install.sh": "install v0.3.0", "ui/unas-kitd": "binary v0.3.0", "settings.env": "POOL_UUID=1",
-		"added.sh": "<none>", "units/unas-kitd.service": "<none>", VersionFile: "<none>",
+		"added.sh": "<none>", "units/unas-kitd.service": "<none>", VersionFile: "<none>", ManifestFile: "<none>",
 	} {
 		if got := read(t, filepath.Join(n.dir, name)); got != want {
 			t.Errorf("%s holds %q, want %q", name, got, want)
@@ -523,5 +534,129 @@ func TestOfNASReadsThePublishedReleases(t *testing.T) {
 	}
 	if err := u.Healthy(ctx); err == nil {
 		t.Error("the health check of a NAS ran in a test")
+	}
+}
+
+// plain returns the files of a release without a manifest.
+func plain(version string) []member {
+	return []member{
+		{name: "install.sh", body: "install " + version, mode: 0o755},
+		{name: VersionFile, body: version + "\n", mode: 0o644},
+	}
+}
+
+// TestRunRefusesAReleaseWhoseManifestIsNotItsFiles checks that a release
+// says exactly which files it holds: the release after it removes by that list.
+func TestRunRefusesAReleaseWhoseManifestIsNotItsFiles(t *testing.T) {
+	manifest := func(names ...string) member {
+		return member{name: ManifestFile, body: strings.Join(names, "\n") + "\n", mode: 0o644}
+	}
+	cases := []struct {
+		name    string
+		members []member
+		want    string
+	}{
+		{"no manifest", plain("v0.4.0"), "has no manifest"},
+		{"a file the manifest does not list", append(plain("v0.4.0"), manifest("install.sh", ManifestFile)), "holds VERSION, which its manifest does not list"},
+		{"a file the manifest lists and the archive lacks", append(plain("v0.4.0"), manifest("install.sh", VersionFile, ManifestFile, "ghost.sh")), "lists files the archive does not hold"},
+		{"the settings of the NAS in the manifest", append(plain("v0.4.0"), manifest("install.sh", VersionFile, ManifestFile, "settings.env")), "not a file of the kit"},
+		{"a name that climbs in the manifest", append(plain("v0.4.0"), manifest("install.sh", VersionFile, ManifestFile, "../x.sh")), "not a file of the kit"},
+		{"a file listed twice", append(plain("v0.4.0"), manifest("install.sh", VersionFile, ManifestFile, "install.sh")), "lists install.sh twice"},
+		{"an empty manifest", append(plain("v0.4.0"), member{name: ManifestFile, mode: 0o644}), "not a file of the kit"},
+	}
+	for _, c := range cases {
+		t.Run(c.name, func(t *testing.T) {
+			p := newPublisher(t)
+			p.publish("v0.4.0", pack(t, c.members...))
+			n := newNAS(t, p)
+			err := n.updater.Run(context.Background(), "v0.4.0")
+			if err == nil || !strings.Contains(err.Error(), c.want) {
+				t.Fatalf("got %v, want a refusal with %q", err, c.want)
+			}
+			n.untouched(t)
+			if len(n.installs) != 0 {
+				t.Errorf("install.sh ran %d times, want none", len(n.installs))
+			}
+		})
+	}
+}
+
+// leavesOld gives the kit of a NAS a manifest and a file the release
+// v0.4.0 no longer has, and makes its install.sh remove that file, as the
+// real one does.
+func leavesOld(t *testing.T, n *nas) {
+	t.Helper()
+	write(t, filepath.Join(n.dir, "old.sh"), "old v0.3.0")
+	write(t, filepath.Join(n.dir, filepath.FromSlash(ManifestFile)), "install.sh\nold.sh\nremoved-before.sh\nui/unas-kitd\n"+ManifestFile+"\n")
+	install := n.updater.Install
+	n.updater.Install = func(ctx context.Context) error {
+		if read(t, filepath.Join(n.dir, "install.sh")) == "install v0.4.0" {
+			if err := os.Remove(filepath.Join(n.dir, "old.sh")); err != nil {
+				t.Error(err)
+			}
+		}
+		return install(ctx)
+	}
+}
+
+// TestRunKeepsWhatAReleaseLeaves checks that a file the release no longer
+// lists is kept before its installation removes it, and is put back when
+// the release is taken back.
+func TestRunKeepsWhatAReleaseLeaves(t *testing.T) {
+	p := newPublisher(t)
+	p.publish("v0.4.0", pack(t, releaseOf("v0.4.0")...))
+	n := newNAS(t, p)
+	leavesOld(t, n)
+	if err := n.updater.Run(context.Background(), "v0.4.0"); err != nil {
+		t.Fatal(err)
+	}
+	for name, want := range map[string]string{"old.sh": "<none>", "previous/old.sh": "old v0.3.0", "previous/removed-before.sh": "<none>"} {
+		if got := read(t, filepath.Join(n.dir, name)); got != want {
+			t.Errorf("%s holds %q, want %q", name, got, want)
+		}
+	}
+	if got := read(t, filepath.Join(n.dir, filepath.FromSlash(ManifestFile))); !strings.Contains(got, "added.sh") || strings.Contains(got, "old.sh") {
+		t.Errorf("the manifest in place is %q, want the one of v0.4.0", got)
+	}
+
+	back := newNAS(t, p)
+	leavesOld(t, back)
+	back.installErr = []error{errors.New("exit status 1")}
+	err := back.updater.Run(context.Background(), "v0.4.0")
+	if err == nil || !strings.Contains(err.Error(), "v0.3.0 is back in place") {
+		t.Fatalf("got %v, want the release taken back", err)
+	}
+	for name, want := range map[string]string{"old.sh": "old v0.3.0", "install.sh": "install v0.3.0", "added.sh": "<none>"} {
+		if got := read(t, filepath.Join(back.dir, name)); got != want {
+			t.Errorf("after the way back, %s holds %q, want %q", name, got, want)
+		}
+	}
+	if got := read(t, filepath.Join(back.dir, filepath.FromSlash(ManifestFile))); !strings.Contains(got, "old.sh") {
+		t.Errorf("after the way back, the manifest is %q, want the one of v0.3.0", got)
+	}
+}
+
+// TestRunRefusesAKitWhoseManifestCannotBeUsed checks that a manifest in
+// place that names something else than files of the kit stops the update
+// before anything changes: nothing is removed by such a list.
+func TestRunRefusesAKitWhoseManifestCannotBeUsed(t *testing.T) {
+	p := newPublisher(t)
+	p.publish("v0.4.0", pack(t, releaseOf("v0.4.0")...))
+	for name, body := range map[string]string{
+		"a name outside the kit": "install.sh\n../../etc/passwd\n",
+		"the settings":           "install.sh\nsettings.env\n",
+		"a manifest too long":    strings.Repeat("a.sh\n", maxManifestBytes/5+1),
+	} {
+		t.Run(name, func(t *testing.T) {
+			n := newNAS(t, p)
+			write(t, filepath.Join(n.dir, filepath.FromSlash(ManifestFile)), body)
+			err := n.updater.Run(context.Background(), "v0.4.0")
+			if err == nil || !strings.Contains(err.Error(), "the manifest of the kit installed cannot be used") {
+				t.Fatalf("got %v, want a refusal of the manifest", err)
+			}
+			if got := read(t, filepath.Join(n.dir, "install.sh")); got != "install v0.3.0" || len(n.installs) != 0 {
+				t.Errorf("install.sh holds %q and ran %d times, want the kit as it was", got, len(n.installs))
+			}
+		})
 	}
 }

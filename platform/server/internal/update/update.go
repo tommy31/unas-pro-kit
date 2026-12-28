@@ -153,7 +153,22 @@ func (u *Updater) update(ctx context.Context, version string) error {
 	if err := unpacked(packed, files, version); err != nil {
 		return err
 	}
-	return u.install(ctx, version, files)
+	names, err := listed(files)
+	if err != nil {
+		return err
+	}
+	gone, err := leaving(u.Dir, names)
+	if err != nil {
+		return err
+	}
+	return u.install(ctx, version, payload{files: files, gone: gone})
+}
+
+// payload is an unpacked release ready to install: where its files are, and
+// the files of the kit installed that it no longer lists.
+type payload struct {
+	files string
+	gone  []string
 }
 
 // emptyDir makes dir new and private, without what an update before left.
@@ -216,7 +231,7 @@ func unpacked(packed, files, version string) error {
 
 // install puts the files of a release in place and installs them. A release
 // that does not install, or that breaks a kit that was not broken, is taken back.
-func (u *Updater) install(ctx context.Context, version, files string) error {
+func (u *Updater) install(ctx context.Context, version string, next payload) error {
 	previous := filepath.Join(u.Dir, previousDir)
 	if err := emptyDir(previous); err != nil {
 		return err
@@ -224,7 +239,10 @@ func (u *Updater) install(ctx context.Context, version, files string) error {
 	brokenBefore := u.Healthy(ctx) != nil
 	u.tell(State{Version: version, State: Running, Step: "install"})
 	placed := &swap{dir: u.Dir, previous: previous}
-	if err := placed.apply(files); err != nil {
+	if err := placed.keep(next.gone); err != nil {
+		return err
+	}
+	if err := placed.apply(next.files); err != nil {
 		return u.takeBack(ctx, version, placed, err)
 	}
 	if err := u.Install(ctx); err != nil {
