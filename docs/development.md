@@ -21,6 +21,7 @@ The sources are in [platform/server](../platform/server). It is one Go module, `
 | `internal/release` | the release installed and the latest one published |
 | `internal/update` | the update to a published release: download, signature, unpacking, installation and the way back. Run by `unas-kit-update.service`, not by the service |
 | `internal/unifi` | the alarms and push notifications of UniFi OS |
+| `internal/drivelog` | the System Logs of Drive: what a change did to LIO, as rows of the database of Drive |
 | `internal/lio` | reads of LIO in configfs, changes through the rtslib helper, the lock every change takes |
 | `internal/storage` | btrfs: reflink, extents, free space, atomic writes |
 | `internal/web` | what every route shares: the checks of the caller, the JSON answers, the refusals |
