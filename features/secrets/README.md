@@ -207,7 +207,7 @@ On the NAS:
 | `/etc/systemd/system/` | `mnt-secrets.mount`, `unas-bao.service`, `unas-secretsd.service`, `unas-secrets-restore.path`, `unas-secrets-restore.service` |
 | `/persistent/unas-kit/` | `secrets-install.sh`, `secrets-uninstall.sh`, `secrets-restore.sh` (run by `unas-secrets-restore.service`) |
 | `/data/unifi-core/config/http/` | `shared-runnable-secrets-api.conf`, put back by `unas-kit-nginx.service` at each start of nginx |
-| network | `127.0.0.1:8200` and `127.0.0.1:8201` (vault), `127.0.0.1:16092` (Secrets API); with `SECRETS_HOSTS`, one HTTPS port on the first address |
+| network | `127.0.0.1:8200` and `127.0.0.1:8201` (vault), `127.0.0.1:16092` (Secrets API); with `SECRETS_HOSTS`, one HTTPS port on the first address, and `127.0.0.1:8202` (cluster port of that listener, kept off the network) |
 
 Settings, in `platform/nas/settings.env`:
 
