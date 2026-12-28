@@ -9,6 +9,7 @@ A UNAS Pro with one btrfs storage pool, on these versions. Anything else is not 
 | UniFi OS | UniFi Drive | Kernel |
 |---|---|---|
 | 6.0.20 | 4.6.4, 4.7.13 | `5.10.216-alpine-unas` |
+| 6.1.12 | 4.7.13 | `5.10.216-alpine-unas` |
 
 ## Requirements
 
@@ -198,15 +199,16 @@ It prints the firmware, the line of the kernel, whether Ubiquiti now builds LIO 
 
 The script reads the kernel only. It does not tell whether the pages of Drive, its database or the nginx of UniFi OS changed: the health check tells that after the update.
 
-Read in the image of UniFi OS 6.1.12 (`UNASPRO.al324.v6.1.12.8afe4c5.261217.2049`), not yet tried on a NAS:
+Read in the image of UniFi OS 6.1.12 (`UNASPRO.al324.v6.1.12.8afe4c5.261217.2049`), then seen on a NAS updated from 6.0.20:
 
 - Kernel `5.10.216-alpine-unas`, built again by the same compiler. Two options added, `CONFIG_WQ_WATCHDOG` and `CONFIG_DEBUG_NOTIFIERS`. No `CONFIG_MODVERSIONS`, no `CONFIG_MODULE_SIG`, and LIO still absent: the modules of the kit are needed, and load.
 - `unifi-core` 6.1.43, `unifi-drive` 4.6.8, older than the 4.7.13 a NAS on 6.0.20 can run. `nginx`, `postgresql-14` and `python3` keep their versions.
+- The update kept Drive 4.7.13: UniFi OS puts back the newer package it keeps in `/persistent/dpkg`.
 - Drive 4.6.8 holds the nine iSCSI events of System Logs with the same sentences, and the table `system_events`.
 
 ### After a firmware update
 
-Seen on UniFi OS 6.0.20: a firmware update keeps `/etc`, so the units of the kit, and `/persistent`; it removes the packages installed since, so `targetcli-fb`, and no target is restored at the next boot. UniFi OS installs its updates by itself, weekly by default: turn that off in its settings to choose when. Run the health check first: it names the steps to redo.
+Seen on UniFi OS 6.0.20 and on the update to 6.1.12: a firmware update keeps `/etc`, so the units of the kit and the saved targets, and `/persistent`; it removes the packages installed since, so `targetcli-fb`, and no target is restored at the next boot. The LIO modules, the service, S3 and the vault start by themselves. UniFi OS installs its updates by itself, weekly by default: turn that off in its settings to choose when. Run the health check first: it names the steps to redo.
 
 1. Run the `uname -r` of step 2. If the kernel release changed, adapt `KVER` and `LOCALVER` in `features/iscsi/modules/build.sh`, then redo steps 2, 3 and 6. The old modules refuse to load on another kernel.
 2. Redo steps 7 and 9. `install.sh` brings back the saved targets.
