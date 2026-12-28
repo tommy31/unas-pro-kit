@@ -141,6 +141,9 @@ Tests, in disposable containers, from the root of the repository:
 # The LIO helper
 docker run --rm -v "$PWD/features/iscsi:/iscsi:ro" debian:trixie bash -c 'apt-get update -qq && apt-get install -y -qq --no-install-recommends python3 >/dev/null && cd /tmp && cp /iscsi/nas/ui/lio_apply.py /iscsi/tests/test_lio_apply.py . && python3 -m unittest -q test_lio_apply'
 
+# The reader of firmware images
+python3 -m unittest discover -s features/iscsi/tests -p "test_firmware_check.py"
+
 # create-lun-storage.sh, against a real btrfs pool on a loop device
 docker run --rm --privileged -v "$PWD:/repo:ro" debian:trixie bash /repo/features/iscsi/tests/test-create-lun-storage.sh
 ```

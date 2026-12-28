@@ -177,6 +177,33 @@ Before the targets are restored at a boot, `unas-kitd -check-images` reads the s
 
 Three minutes after each start, the service runs the checks, writes what is not ok in its journal, and sends the push "unas-pro-kit Needs Attention" to the owner. A version of UniFi OS or of Drive that changed since the last start is told once, as a warning.
 
+### Before a firmware update
+
+The LIO modules of the kit are built for one kernel release. `features/iscsi/modules/firmware_check.py` reads the firmware image before the NAS installs it, and tells whether they still load. It runs on the workstation, with `python3` alone, and changes nothing.
+
+1. On the NAS, `/data/unifi-core/config/firmware.yaml` names the update UniFi OS knows of: its `url`, its `sha256_checksum`, the version of Drive it holds. Download the image on the workstation and compare its SHA-256.
+2. Run the script. `--config` is the kernel configuration copied from the NAS at step 2; `--release` is the kernel release the modules were built for, `5.10.216-alpine-unas` by default.
+
+```bash
+python3 features/iscsi/modules/firmware_check.py UNASPRO-6.1.12.bin --config from-unas/config.gz
+```
+
+It prints the firmware, the line of the kernel, whether Ubiquiti now builds LIO itself, the packages the kit leans on, the kernel options that changed, and a verdict.
+
+| Exit status | Meaning | What to do |
+|---|---|---|
+| 0 | the modules of the kit load on this kernel | update, then follow "After a firmware update" |
+| 1 | another kernel release, or a kernel that refuses a module built elsewhere | build the modules for it first: steps 2, 3 and 6 |
+| 2 | the image cannot be read | do not conclude: check the file and its SHA-256 |
+
+The script reads the kernel only. It does not tell whether the pages of Drive, its database or the nginx of UniFi OS changed: the health check tells that after the update.
+
+Read in the image of UniFi OS 6.1.12 (`UNASPRO.al324.v6.1.12.8afe4c5.261217.2049`), not yet tried on a NAS:
+
+- Kernel `5.10.216-alpine-unas`, built again by the same compiler. Two options added, `CONFIG_WQ_WATCHDOG` and `CONFIG_DEBUG_NOTIFIERS`. No `CONFIG_MODVERSIONS`, no `CONFIG_MODULE_SIG`, and LIO still absent: the modules of the kit are needed, and load.
+- `unifi-core` 6.1.43, `unifi-drive` 4.6.8, older than the 4.7.13 a NAS on 6.0.20 can run. `nginx`, `postgresql-14` and `python3` keep their versions.
+- Drive 4.6.8 holds the nine iSCSI events of System Logs with the same sentences, and the table `system_events`.
+
 ### After a firmware update
 
 Seen on UniFi OS 6.0.20: a firmware update keeps `/etc`, so the units of the kit, and `/persistent`; it removes the packages installed since, so `targetcli-fb`, and no target is restored at the next boot. UniFi OS installs its updates by itself, weekly by default: turn that off in its settings to choose when. Run the health check first: it names the steps to redo.
