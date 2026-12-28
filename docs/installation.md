@@ -228,6 +228,24 @@ Seen on UniFi OS 6.0.20 and on the update to 6.1.12: a firmware update keeps `/e
 2. Redo steps 7 and 9. `install.sh` brings back the saved targets.
 3. With S3 or the secrets vault, run `s3-install.sh` or `secrets-install.sh` again: each keeps what it created.
 
+Step 2 is done by the NAS itself when it can be. `install.sh` keeps the packages of the LIO command line in `/persistent/unas-kit/packages`, with their sums, and enables `unas-kit-repair.service`. At each boot that unit does nothing while `targetctl` is there. After a firmware update it waits for the Drive volume, loads the modules, installs the packages kept with `dpkg`, without the network, then runs `install.sh`: the targets come back a few minutes after the reboot.
+
+| What the repair meets | What it does |
+|---|---|
+| no modules for the running kernel | stops: build them, step 1 above |
+| no packages kept, or one that no longer matches its sum | stops, and names the `apt-get` command of step 7 |
+| the Drive volume not mounted after five minutes | stops before it installs anything |
+| `dpkg` refuses the packages, as after a firmware on another Debian | stops: step 7, with the network |
+
+Its result is in the journal, and it runs by hand the same way:
+
+```bash
+journalctl -u unas-kit-repair.service -b --no-pager
+bash /persistent/unas-kit/kit-repair.sh
+```
+
+A repair that stopped leaves the check `lio-tools` failing: the service sends its push "unas-pro-kit Needs Attention" three minutes after the start. The repair does not run `s3-install.sh` nor `secrets-install.sh`: seen on the update to UniFi OS 6.1.12, S3 and the vault start by themselves. The sums guard against a damaged file, not against someone who can write in `/persistent/unas-kit`, which only root can.
+
 ### Recovery
 
 If the Drive volume is not mounted after a reboot, keep the iSCSI stack from starting and reboot. The LUN images and the saved targets stay on disk.

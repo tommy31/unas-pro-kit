@@ -8,7 +8,7 @@ set -uo pipefail
 REPO=$(cd "$(dirname "$0")/../.." && pwd)
 NAS=$REPO/platform/nas
 UUID=11111111-2222-3333-4444-555555555555
-UNITS="unas-iscsi-modules.service mnt-iscsi.mount unas-iscsi-backup.path unas-iscsi-backup.service unas-kitd.service unas-kit-nginx.service unas-kit-drive-watch.path unas-kit-drive-watch.service unas-kit-stop-snapshot.service unas-kit-update.path unas-kit-update.service"
+UNITS="unas-iscsi-modules.service mnt-iscsi.mount unas-iscsi-backup.path unas-iscsi-backup.service unas-kitd.service unas-kit-nginx.service unas-kit-drive-watch.path unas-kit-drive-watch.service unas-kit-stop-snapshot.service unas-kit-update.path unas-kit-update.service unas-kit-repair.service"
 failures=0
 
 # Report one expectation and count it when it fails.
@@ -59,8 +59,16 @@ new_case() {
     echo "$UUID" > "$STATE/fs-uuid"
     printf '#!/bin/sh\ncat "%s/fs-uuid"\n' "$STATE" > "$BIN/findmnt"
     printf '#!/bin/sh\necho "ID 256 gen 10 top level 5 path <FS_TREE>/@unifi"\nif [ -e "%s/iscsi-subvolume" ]; then echo "ID 758 gen 10 top level 5 path <FS_TREE>/@iscsi"; fi\n' "$STATE" > "$BIN/btrfs"
+    # dpkg and apt: two LIO packages installed, the first with its file in the cache of apt, the
+    # second to download. A package file here is a text file holding its version.
+    mkdir -p "$ROOT/var/cache/apt/archives"
+    echo "1:2.1.53-1.3" > "$ROOT/var/cache/apt/archives/targetcli-fb_1%3a2.1.53-1.3_all.deb"
+    echo "0.9-old" > "$ROOT/var/cache/apt/archives/targetcli-fb_0.9-old_all.deb"
+    printf '#!/bin/sh\ncase "$3" in targetcli-fb) printf 1:2.1.53-1.3;; python3-six) printf 1.17.0-1;; *) exit 1;; esac\n' > "$BIN/dpkg-query"
+    printf '#!/bin/sh\ncat "$2"\n' > "$BIN/dpkg-deb"
+    printf '#!/bin/sh\necho "$*" >> "%s/apt.calls"\n[ ! -e "%s/no-network" ] || exit 100\nname=${3%%%%=*}; echo "${3#*=}" > "${name}_${3#*=}_all.deb"\n' "$ROOT" "$STATE" > "$BIN/apt-get"
     chmod 755 "$BIN"/*
-    sed -e "s#/persistent/#$ROOT/persistent/#g" -e "s#/etc/#$ROOT/etc/#g" \
+    sed -e "s#/persistent/#$ROOT/persistent/#g" -e "s#/etc/#$ROOT/etc/#g" -e "s#=/var/cache/#=$ROOT/var/cache/#g" \
         -e "s#/mnt/iscsi#$ROOT/mnt/iscsi#g" -e "s#=/volume/#=$ROOT/volume/#g" \
         "$NAS/install.sh" > "$ROOT/install.sh"
 }
@@ -72,7 +80,7 @@ run_install() {
 }
 
 # Tell whether no command of the copy under test names a system path outside its root.
-confined() { ! grep -qE "(^|[ =\"'])/(persistent|etc|mnt|volume)(/|\$| )" < <(grep -v '^ *#' "$ROOT/install.sh"); }
+confined() { ! grep -qE "(^|[ =\"'])/(persistent|etc|mnt|volume|var)(/|\$| )" < <(grep -v '^ *#' "$ROOT/install.sh"); }
 
 # Tell whether the script succeeded.
 succeeded() { [ "$STATUS" -eq 0 ]; }
@@ -121,9 +129,32 @@ check "LUN mount point created" test -d "$ROOT/mnt/iscsi"
 check "rtslib directory mode 700" has_mode "$RTSLIB" 700
 check "rtslib backup directory mode 700" has_mode "$RTSLIB/backup" 700
 check "systemd reloaded" called "daemon-reload"
-check "eight units enabled" called "enable unas-iscsi-modules.service unas-iscsi-backup.path unas-kit-drive-watch.path rtslib-fb-targetctl.service unas-kit-stop-snapshot.service unas-kit-update.path unas-kitd.service unas-kit-nginx.service"
+check "nine units enabled" called "enable unas-iscsi-modules.service unas-iscsi-backup.path unas-kit-drive-watch.path rtslib-fb-targetctl.service unas-kit-stop-snapshot.service unas-kit-update.path unas-kitd.service unas-kit-nginx.service unas-kit-repair.service"
 check "modules, the three watches, target restore and the snapshot at a stop started" called "start unas-iscsi-modules.service unas-iscsi-backup.path unas-kit-drive-watch.path rtslib-fb-targetctl.service unas-kit-stop-snapshot.service unas-kit-update.path"
 check "the update is left to its watch" never_called "unas-kit-update.service"
+check "the repair is left to the boot" never_called "^(start|restart) .*unas-kit-repair.service"
+check "the package in the cache of apt is kept, at the version installed" grep -qx "1:2.1.53-1.3" "$BASE/packages/targetcli-fb_1%3a2.1.53-1.3_all.deb"
+check "the package absent from the cache is downloaded, at the version installed" grep -qx "download -qq python3-six=1.17.0-1" "$ROOT/apt.calls"
+check "two packages kept, not the older file nor a package not installed" test "$(ls "$BASE/packages" | grep -c '\.deb$')" = 2
+check "the sums of the packages kept are right" sh -c "cd '$BASE/packages' && sha256sum --quiet -c SHA256SUMS"
+check "no work directory left" test -z "$(ls -d "$BASE"/packages.new.* 2>/dev/null)"
+
+echo "== install again without the network: the packages already kept are enough"
+: > "$ROOT/apt.calls"
+touch "$STATE/no-network"
+run_install
+check "exit status 0" succeeded
+check "nothing downloaded" test ! -s "$ROOT/apt.calls"
+check "the two packages are still kept" test "$(ls "$BASE/packages" | grep -c '\.deb$')" = 2
+
+echo "== first install without the network: installed, with a warning"
+new_case
+touch "$STATE/no-network"
+run_install
+check "exit status 0" succeeded
+check "the warning names the step to redo by hand" grep -q "WARNING: could not keep the packages.*step 7" "$ROOT/output"
+check "no half-filled directory of packages" test ! -e "$BASE/packages"
+check "no work directory left" test -z "$(ls -d "$BASE"/packages.new.* 2>/dev/null)"
 check "the service may write its state, and no longer next to its binary" grep -qx "ReadWritePaths=/persistent/unas-kit/state /mnt/iscsi /sys/kernel/config /etc/rtslib-fb-target" "$UNITDIR/unas-kitd.service"
 check "state directory of the service created, mode 700" has_mode "$BASE/state" 700
 check "a service with no state to move is not stopped" never_called "^stop "
