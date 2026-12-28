@@ -11,7 +11,7 @@ SETTINGS=$BASE/settings.env
 UNITDIR=/etc/systemd/system
 DROPIN_DIR=$UNITDIR/rtslib-fb-targetctl.service.d
 SAVECONFIG=/etc/rtslib-fb-target/saveconfig.json
-UNITS="unas-iscsi-modules.service mnt-iscsi.mount unas-iscsi-backup.path unas-iscsi-backup.service unas-kitd.service unas-kit-nginx.service unas-kit-drive-watch.path unas-kit-drive-watch.service unas-kit-stop-snapshot.service unas-kit-update.path unas-kit-update.service"
+UNITS="unas-iscsi-modules.service mnt-iscsi.mount unas-iscsi-backup.path unas-iscsi-backup.service unas-kitd.service unas-kit-nginx.service unas-kit-drive-watch.path unas-kit-drive-watch.service unas-kit-stop-snapshot.service unas-kit-update.path unas-kit-update.service unas-kit-repair.service"
 # What the service writes for itself, in the only directory of the kit it may write in. Before, these
 # files were next to its binary.
 STATE_FILES="throughput.json versions.json"
@@ -29,12 +29,54 @@ NGINX_STATE=/run/unas-kit-nginx.state
 STARTED="unas-iscsi-modules.service unas-iscsi-backup.path unas-kit-drive-watch.path rtslib-fb-targetctl.service unas-kit-stop-snapshot.service unas-kit-update.path"
 # Stateless: restarted so that a new binary or new nginx rules take effect.
 RESTARTED="unas-kitd.service unas-kit-nginx.service"
+# Enabled, never started here: it runs at boot, when a firmware update removed the LIO command line.
+AT_BOOT="unas-kit-repair.service"
+# The LIO command line and what it needs that the firmware does not hold: a firmware update removes
+# them. Their files are kept here for kit-repair.sh, which installs them again without the network.
+LIO_PACKAGES="targetcli-fb python3-rtslib-fb python3-configshell-fb python3-six python3-pyparsing python3-pyudev"
+PACKAGES=$BASE/packages
+APT_CACHE=/var/cache/apt/archives
+DOWNLOAD_TIMEOUT=120
 
 # Print an error with its remediation and stop.
 fail() { echo "unas-kit: ERROR: $*" >&2; exit 1; }
 
 # Print the value of one setting, read without executing the settings file.
 setting() { sed -n "s/^$1=//p" "$SETTINGS" | tail -n 1; }
+
+# Print the file of a package at this version, among those already kept or in the cache of apt.
+package_file() {
+    local file
+    for file in "$PACKAGES/$1"_*.deb "$APT_CACHE/$1"_*.deb; do
+        [ -f "$file" ] || continue
+        if [ "$(dpkg-deb -f "$file" Version)" = "$2" ]; then
+            printf '%s\n' "$file"
+            return 0
+        fi
+    done
+    return 1
+}
+
+# Keep the file of each LIO package installed, at its version, with its sum. A package of the list
+# that is not installed is one the firmware does not need. The directory is replaced only when every
+# file is there. Without it, a firmware update needs the steps by hand: that is a warning, not a stop,
+# because an install must also succeed when the NAS has no network.
+keep_packages() {
+    local work name version file
+    work=$(mktemp -d "$BASE/packages.new.XXXXXX") || return 1
+    for name in $LIO_PACKAGES; do
+        version=$(dpkg-query -W -f='${Version}' "$name" 2>/dev/null) || continue
+        [ -n "$version" ] || continue
+        if file=$(package_file "$name" "$version"); then
+            cp "$file" "$work/" || { rm -rf -- "$work"; return 1; }
+        else
+            (cd "$work" && timeout "$DOWNLOAD_TIMEOUT" apt-get download -qq "$name=$version") || { rm -rf -- "$work"; return 1; }
+        fi
+    done
+    (cd "$work" && sha256sum -- *.deb > SHA256SUMS) || { rm -rf -- "$work"; return 1; }
+    rm -rf -- "$PACKAGES"
+    mv "$work" "$PACKAGES"
+}
 
 [ "$(id -u)" -eq 0 ] || fail "must run as root"
 [ -r "$BASE/kit-installed.sh" ] || fail "missing $BASE/kit-installed.sh; copy the files again with deploy.sh"
@@ -111,7 +153,7 @@ systemctl daemon-reload
 record_units platform $UNITS
 record_files
 # shellcheck disable=SC2086
-systemctl enable $STARTED $RESTARTED
+systemctl enable $STARTED $RESTARTED $AT_BOOT
 # shellcheck disable=SC2086
 systemctl start $STARTED
 systemctl restart unas-kitd.service
@@ -121,4 +163,9 @@ fi
 # Last: its rules lead to the service restarted above, and its failure leaves the rest installed.
 systemctl restart unas-kit-nginx.service \
     || fail "installed, but nginx runs without some rules of the kit; see $NGINX_STATE and: journalctl -u unas-kit-nginx.service"
+if keep_packages; then
+    echo "unas-kit: kept the packages of the LIO command line in $PACKAGES, for the repair after a firmware update"
+else
+    echo "unas-kit: WARNING: could not keep the packages of the LIO command line in $PACKAGES; after a firmware update, run step 7 of docs/installation.md by hand. With the network, run this script again." >&2
+fi
 echo "unas-kit: installed. At boot, rtslib-fb-targetctl.service restores the targets and unas-kit-nginx.service puts the nginx rules back."

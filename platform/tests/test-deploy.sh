@@ -8,7 +8,7 @@ set -uo pipefail
 REPO=$(cd "$(dirname "$0")/../.." && pwd)
 BASE=/persistent/unas-kit
 KERNEL=$(uname -r)
-SCRIPTS="install.sh load-modules.sh nginx-apply.sh create-lun-storage.sh uninstall.sh s3-install.sh s3-uninstall.sh secrets-install.sh secrets-restore.sh secrets-uninstall.sh"
+SCRIPTS="install.sh kit-repair.sh load-modules.sh nginx-apply.sh create-lun-storage.sh uninstall.sh s3-install.sh s3-uninstall.sh secrets-install.sh secrets-restore.sh secrets-uninstall.sh"
 failures=0
 
 # Report one expectation and count it when it fails.

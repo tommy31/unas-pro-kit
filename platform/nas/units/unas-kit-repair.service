@@ -1,0 +1,20 @@
+# After a firmware update of UniFi OS the LIO command line is gone, and no target is restored. This
+# runs at each boot, does nothing while targetctl is there, and otherwise installs the packages the
+# kit kept in /persistent. It waits for the restore of Ubiquiti's own packages, which holds the lock
+# of dpkg after a firmware update. install.sh enables this unit and never starts it.
+[Unit]
+Description=Bring the iSCSI targets back after a firmware update
+ConditionPathExists=!/usr/bin/targetctl
+ConditionPathExists=/persistent/unas-kit/kit-repair.sh
+RequiresMountsFor=/persistent
+Wants=unas-iscsi-modules.service
+After=usd.service ubnt-dpkg-restore.service unas-iscsi-modules.service
+
+[Service]
+Type=oneshot
+ExecStart=/bin/bash /persistent/unas-kit/kit-repair.sh
+TimeoutStartSec=20min
+SyslogIdentifier=unas-kit
+
+[Install]
+WantedBy=multi-user.target

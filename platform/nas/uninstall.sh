@@ -27,7 +27,7 @@ NGINX_STATE=/run/unas-kit-nginx.state
 # Written by an update asked from the Updates page: how far it went.
 UPDATE_STATE=/run/unas-kit-update.state
 # The watch of the updates comes first: once it is stopped, no update starts during the removal.
-UNITS="unas-kit-update.path unas-kit-update.service unas-kit-stop-snapshot.service unas-kit-drive-watch.service unas-kitd.service unas-iscsi-backup.path unas-iscsi-backup.service unas-iscsi-modules.service"
+UNITS="unas-kit-repair.service unas-kit-update.path unas-kit-update.service unas-kit-stop-snapshot.service unas-kit-drive-watch.service unas-kitd.service unas-iscsi-backup.path unas-iscsi-backup.service unas-iscsi-modules.service"
 # Unloaded in this order: each module is used by the ones before it.
 MODULES="iscsi_target_mod target_core_file target_core_iblock target_core_mod"
 PACKAGES="targetcli-fb python3-rtslib-fb python3-configshell-fb python3-pyparsing python3-pyudev python3-six"
