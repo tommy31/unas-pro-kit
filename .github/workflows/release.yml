@@ -60,6 +60,16 @@ jobs:
           mkdir -p "$GITHUB_WORKSPACE/out/ui"
           CGO_ENABLED=0 GOOS=linux GOARCH=arm64 go build -trimpath -ldflags="-s -w -X main.version=$TAG" -o "$GITHUB_WORKSPACE/out/ui/unas-kitd" ./cmd/unas-kitd
 
+      # The module of the Secrets API has no dependency, so no go.sum to cache.
+      - name: Test the Secrets API
+        working-directory: features/secrets/server
+        run: go test ./...
+
+      # The same command as features/secrets/README.md.
+      - name: Build the Secrets API for the NAS
+        working-directory: features/secrets/server
+        run: CGO_ENABLED=0 GOOS=linux GOARCH=arm64 go build -trimpath -ldflags="-s -w" -o "$GITHUB_WORKSPACE/out/ui/unas-secretsd" .
+
       - name: Build the interface override
         run: docker run --rm -v "$PWD:/repo" node:22-alpine node /repo/platform/ui/build.js
 

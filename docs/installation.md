@@ -112,7 +112,7 @@ What it removes is told in [What a version leaves behind](#what-a-version-leaves
 What an update does not do:
 
 - It keeps `settings.env`, the kernel modules and the saved targets as they are. A release that needs new modules is installed by hand: steps 2, 3 and 6.
-- It runs `install.sh` only. With S3 or the secrets vault, run `s3-install.sh` or `secrets-install.sh` afterwards when the notes of the release say so. The binary of the secrets API is not in a release.
+- It runs `install.sh` only. With S3 or the secrets vault, run `s3-install.sh` or `secrets-install.sh` afterwards when the notes of the release say so. A release brings the binary of the Secrets API to `/persistent/unas-kit/ui/`; the vault keeps running the one `secrets-install.sh` copied, until that script runs again.
 - It installs the latest release only, never a pre-release, and never an older one. To go back by hand, copy the files of `previous/` over those of `/persistent/unas-kit/` and run `install.sh`.
 
 The service that answers the pages cannot install anything: it leaves the name of the release in `/run/unas-kitd/update-request`, and `unas-kit-update.service` does the rest, after its own checks. A NAS installed before this feature needs `deploy.sh` and `install.sh` once more: they bring the key and the units of the update.

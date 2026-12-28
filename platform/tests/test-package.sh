@@ -28,7 +28,8 @@ new_case() {
     cp -R "$REPO/platform" "$REPO/features" "$TREE/"
     printf 'POOL_UUID=11111111-2222-3333-4444-555555555555\n' > "$TREE/platform/nas/settings.env"
     printf '#!/bin/sh\n' > "$TREE/out/ui/unas-kitd"
-    chmod 755 "$TREE/out/ui/unas-kitd"
+    printf '#!/bin/sh\n' > "$TREE/out/ui/unas-secretsd"
+    chmod 755 "$TREE/out/ui/unas-kitd" "$TREE/out/ui/unas-secretsd"
     echo "// override" > "$TREE/out/ui/unas-kit-override.js"
     (cd "$TREE/out/ui" && sha256sum unas-kit-override.js > unas-kit-override.js.sha256)
     OUT=$TREE/out/release
@@ -55,6 +56,8 @@ check "the scripts are at the root" holds install.sh
 check "the units are in units/" holds units/unas-kitd.service
 check "the nginx rules are in nginx/" holds nginx/shared-runnable-iscsi-api.conf
 check "the service binary is in ui/" holds ui/unas-kitd
+check "the binary of the Secrets API is in ui/" holds ui/unas-secretsd
+check "the manifest lists the binary of the Secrets API" bash -c "tar -xzOf '$OUT/unas-pro-kit-v1.2.3.tar.gz' ui/MANIFEST | grep -qx ui/unas-secretsd"
 check "the interface override and its mark are in ui/" holds ui/unas-kit-override.js.sha256
 check "the helper of LIO is in ui/" holds ui/lio_apply.py
 check "the key that verifies the next release is at the root" holds release-key.pub
@@ -89,6 +92,9 @@ check "a version with a path is refused" refuses "must look like" "v1.2.3/../x"
 mv "$TREE/out/ui/unas-kitd" "$TREE/out/ui/unas-kitd.away"
 check "a missing service binary is refused" refuses "missing out/ui/unas-kitd" v1.2.3
 mv "$TREE/out/ui/unas-kitd.away" "$TREE/out/ui/unas-kitd"
+mv "$TREE/out/ui/unas-secretsd" "$TREE/out/ui/unas-secretsd.away"
+check "a missing binary of the Secrets API is refused" refuses "missing out/ui/unas-secretsd" v1.2.3
+mv "$TREE/out/ui/unas-secretsd.away" "$TREE/out/ui/unas-secretsd"
 echo "// changed" > "$TREE/out/ui/unas-kit-override.js"
 check "an override that does not match its mark is refused" refuses "does not match its mark" v1.2.3
 
