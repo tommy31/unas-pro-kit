@@ -147,7 +147,7 @@ The nginx rules need no list: nginx empties their directory each time it starts,
 
 ### After an update of Drive
 
-The kit depends on one answer of Drive, on the calls of its iSCSI screens and on its manifest, which names its main script. A new name for that script needs nothing: the nginx rules are applied again when the manifest changes. When an update changes something else, the iSCSI menu or what the kit adds to the screens disappears, or the screens show errors. The targets keep serving. For what the kit adds, the console of the browser names the file concerned: see [Drive interface override](drive-ui.md#how-to-change-it).
+The kit depends on two answers of Drive, on the calls of its iSCSI screens, on the table of its System Logs and on its manifest, which names its main script. A new name for that script needs nothing: the nginx rules are applied again when the manifest changes. When an update changes something else, the iSCSI menu or what the kit adds to the screens disappears, or the screens show errors. The targets keep serving. For what the kit adds, the console of the browser names the file concerned: see [Drive interface override](drive-ui.md#how-to-change-it).
 
 `/run/unas-kit-nginx.state` holds one line per group of rules (`screens`, `extension`, `kubernetes`, `secrets`):
 
@@ -163,7 +163,7 @@ With a group `refused` or `failed`, `unas-kit-nginx.service` is failed: `journal
 
 ### Health check
 
-`unas-kitd` checks what an update of UniFi OS or of Drive can break: the LIO modules against the running kernel, LIO loaded, the package `targetcli-fb`, the volume of the LUNs, every saved LUN served with its image, the nginx rules, and the versions of UniFi OS and of Drive against those the kit was tried with.
+`unas-kitd` checks what an update of UniFi OS or of Drive can break: the LIO modules against the running kernel, LIO loaded, the package `targetcli-fb`, the volume of the LUNs, every saved LUN served with its image, the nginx rules, the versions of UniFi OS and of Drive against those the kit was tried with, and, once a LUN or a host group has changed, that Drive still shows the iSCSI events of its System Logs as the kit writes them.
 
 ```bash
 ssh "$NAS" '/persistent/unas-kit/ui/unas-kitd -check'

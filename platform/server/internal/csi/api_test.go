@@ -1,6 +1,8 @@
 package csi
 
 import (
+	"context"
+	"encoding/json"
 	"io"
 	"net/http"
 	"net/http/httptest"
@@ -396,5 +398,28 @@ func TestLoadToken(t *testing.T) {
 		if _, err := LoadToken(path); err == nil {
 			t.Errorf("%s: LoadToken returned no error", name)
 		}
+	}
+}
+
+// TestCSIWatch checks that a watched change of the driver is seen before it
+// runs, and told applied only when it was.
+func TestCSIWatch(t *testing.T) {
+	s := newCSISetup(t)
+	var seen []string
+	api := API{LIO: s.store, Watch: func() func() {
+		seen = append(seen, "before")
+		return func() { seen = append(seen, "applied") }
+	}}
+	for _, fail := range []bool{false, true} {
+		handler := api.handle(func(context.Context, *http.Request, json.RawMessage) (any, error) {
+			if fail {
+				return nil, web.Conflict("volume in use")
+			}
+			return struct{}{}, nil
+		})
+		handler(httptest.NewRecorder(), httptest.NewRequest(http.MethodPut, "/volumes/v", strings.NewReader(`{}`)))
+	}
+	if got := strings.Join(seen, ", "); got != "before, applied, before" {
+		t.Errorf("got %s, want the second change, refused, never told applied", got)
 	}
 }

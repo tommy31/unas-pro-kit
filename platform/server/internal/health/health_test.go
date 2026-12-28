@@ -242,3 +242,19 @@ func TestOfNAS(t *testing.T) {
 		t.Errorf("got %+v", h)
 	}
 }
+
+// TestHealthTellsTheSystemLogs checks the check of the System Logs of Drive:
+// there only when the kit writes to them, a warning when Drive changed them.
+func TestHealthTellsTheSystemLogs(t *testing.T) {
+	h := healthyNAS(t)
+	h.SystemLogs = func() error { return nil }
+	checks := h.Report()
+	if len(checks) != 8 || health.Worst(checks) != health.OK {
+		t.Fatalf("got %+v, want eight checks, all ok", checks)
+	}
+	h.SystemLogs = func() error { return errors.New("LunRemovedV1 reads otherwise") }
+	checks = h.Report()
+	if health.Worst(checks) != health.Warning || !strings.Contains(health.Summary(checks), "LunRemovedV1 reads otherwise") {
+		t.Errorf("got %s: %s, want a warning that says why", health.Worst(checks), health.Summary(checks))
+	}
+}

@@ -19,6 +19,9 @@ type Changes struct {
 	Roles []string
 	// Lock keeps two changes apart: a change checks the state and applies under it.
 	Lock sync.Locker
+	// Watch, when it is set, is called before a change, under the lock, and
+	// returns what to call once the change is applied.
+	Watch func(req *http.Request) (applied func())
 }
 
 // Authorize accepts a change only from an allowed role with the CSRF token of its session.
@@ -41,11 +44,16 @@ func (c Changes) Handle(do Change) http.HandlerFunc {
 		}
 		c.Lock.Lock()
 		defer c.Lock.Unlock()
+		applied := func() {}
+		if c.Watch != nil {
+			applied = c.Watch(req)
+		}
 		result, err := do(req.Context(), req.PathValue("id"), body)
 		if err != nil {
 			RespondError(w, req, err)
 			return
 		}
+		applied()
 		slog.Info("applied", "method", req.Method, "path", req.URL.Path, "user", Clip(req.Header.Get("X-UserId"), 64))
 		WriteJSON(w, http.StatusOK, result)
 	}

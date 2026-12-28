@@ -85,11 +85,27 @@ type Checker struct {
 	CheckDir func(dir string) error
 	// Changed tells the versions that changed between the last start and this one.
 	Changed []string
+	// SystemLogs, when it is set, returns why the kit no longer writes to
+	// the System Logs of Drive, or nil.
+	SystemLogs func() error
 }
 
 // Report runs every check.
 func (h Checker) Report() []healthCheck {
-	return []healthCheck{h.modules(), h.lio(), h.tools(), h.volume(), h.Targets(), h.nginx(), h.Versions()}
+	checks := []healthCheck{h.modules(), h.lio(), h.tools(), h.volume(), h.Targets(), h.nginx(), h.Versions()}
+	if h.SystemLogs != nil {
+		checks = append(checks, h.systemLogs())
+	}
+	return checks
+}
+
+// systemLogs tells whether Drive still shows the iSCSI events as the kit
+// writes them. The LUNs do not depend on it.
+func (h Checker) systemLogs() healthCheck {
+	if err := h.SystemLogs(); err != nil {
+		return healthCheck{ID: "system-logs", State: Warning, Detail: err.Error(), Remedy: "Update the kit: this version of Drive changed its System Logs. Nothing else is affected."}
+	}
+	return healthCheck{ID: "system-logs", State: OK, Detail: "the changes of LUNs and host groups go to the System Logs of Drive"}
 }
 
 // Worst returns the state of a report: broken, warning or ok.
