@@ -92,16 +92,16 @@ Reload Drive in the browser: an iSCSI entry appears in its menu. Then reboot the
 
 ### Update the kit
 
-Settings > Updates, in Drive, has a row for unas-pro-kit: the release that runs and, when a newer one is published, **Install**. The service looks for a release every 6 hours.
+Settings > Updates, in Drive, has a row for unas-pro-kit: the release that runs and, when a newer one is published, a link **Update to** with its version. The service looks for a release every 6 hours.
 
-Install asks for a confirmation, then the NAS:
+The link asks for a confirmation, which gives the address of the release notes, then the NAS:
 
 1. downloads the release from GitHub, over HTTPS: its archive, `SHA256SUMS` and `SHA256SUMS.sig`;
 2. verifies the signature of the sums with `/persistent/unas-kit/release-key.pub`, then the SHA-256 of the archive. A release that is not signed by the key of the releases, that is not newer than the one installed, or that is not the one asked for, is refused and nothing changes;
 3. replaces the files of the kit, keeps those it replaces in `/persistent/unas-kit/previous/`, and runs `install.sh`. The iSCSI targets keep serving; the pages of the kit stop answering for a few seconds;
 4. runs the [health check](#health-check). When `install.sh` fails, or the kit is broken and was not before, the files of the release before come back and `install.sh` runs again.
 
-The row tells how far the update is, then offers to reload the page. When it fails, the reason is the title of "Update Failed", and in the journal:
+The row shows "Updating…", then **Reload**. When the update fails it shows **Retry Update**, whose title gives the reason. The reason is also in the journal:
 
 ```bash
 ssh "$NAS" 'cat /run/unas-kit-update.state; journalctl -u unas-kit-update -n 30 --no-pager'
