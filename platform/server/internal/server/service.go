@@ -7,6 +7,7 @@ import (
 	"github.com/tommy31/unas-pro-kit/platform/server/internal/backup"
 	"github.com/tommy31/unas-pro-kit/platform/server/internal/config"
 	"github.com/tommy31/unas-pro-kit/platform/server/internal/dashboard"
+	"github.com/tommy31/unas-pro-kit/platform/server/internal/drivelog"
 	"github.com/tommy31/unas-pro-kit/platform/server/internal/health"
 	"github.com/tommy31/unas-pro-kit/platform/server/internal/hostgroup"
 	"github.com/tommy31/unas-pro-kit/platform/server/internal/lio"
@@ -54,6 +55,8 @@ type service struct {
 	releases *release.Service
 	// updates leaves the request of an update and reads how far it is, when the releases are known.
 	updates *update.Requests
+	// journal tells the System Logs of Drive what changes a LUN or a host group, when it is set.
+	journal *drivelog.Recorder
 }
 
 // newService builds the subjects on a platform. A service that does not
@@ -89,7 +92,13 @@ func newService(work context.Context, c config.Config, p platform) service {
 
 // changes is the gate every change of Drive goes through.
 func (s service) changes() web.Changes {
-	return web.Changes{Roles: s.writeRoles, Lock: s.lio}
+	c := web.Changes{Roles: s.writeRoles, Lock: s.lio}
+	if s.journal != nil {
+		c.Watch = func(req *http.Request) func() {
+			return s.journal.Watch(drivelog.Actor{UserID: req.Header.Get("X-UserId")})
+		}
+	}
+	return c
 }
 
 // routes registers what Drive may call: the reads always, the changes when

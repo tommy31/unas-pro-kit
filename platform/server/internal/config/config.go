@@ -44,6 +44,8 @@ type Config struct {
 	UnifiCore  string
 	KitDir     string
 	Releases   string
+	DriveAPI   string
+	Psql       string
 	// Version is the release the binary was built from. The command sets
 	// it: it is not an option.
 	Version string
@@ -72,6 +74,8 @@ func Register(flags *flag.FlagSet) *Config {
 	flags.StringVar(&c.AlarmAgent, "alarm-manager", "http://127.0.0.1:11010", "internal API of the Alarm Manager of UniFi OS, told when a backup or a snapshot fails or the volume fills up; empty tells nothing")
 	flags.StringVar(&c.UnifiCore, "unifi-core", "http://127.0.0.1:11081", "internal API of UniFi OS that sends the push of an alarm")
 	flags.StringVar(&c.KitDir, "kit-dir", "/persistent/unas-kit", "directory of the kit on the NAS, whose modules, saved targets and versions the health check reads; empty skips the check")
+	flags.StringVar(&c.DriveAPI, "drive-api", "http://127.0.0.1:16080", "internal API of Drive, asked how it shows the iSCSI events of its System Logs")
+	flags.StringVar(&c.Psql, "psql", "/usr/bin/psql", "psql of the NAS, which adds to the System Logs of Drive what changes a LUN or a host group; empty writes nothing there")
 	flags.StringVar(&c.Releases, "releases-url", "https://api.github.com/repos/tommy31/unas-pro-kit/releases/latest", "HTTPS address that describes the latest release of the kit, asked a few times a day to tell when an update exists; empty asks nothing")
 	return c
 }

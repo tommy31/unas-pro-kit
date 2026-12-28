@@ -57,3 +57,30 @@ func TestChangesGate(t *testing.T) {
 		t.Error("the lock is still held after the changes")
 	}
 }
+
+// TestChangesWatch checks that a watched change is seen before it runs, and
+// told applied only when it was.
+func TestChangesWatch(t *testing.T) {
+	testkit.CaptureJournal(t)
+	var lock sync.Mutex
+	var seen []string
+	gate := web.Changes{Roles: []string{"owner"}, Lock: &lock, Watch: func(req *http.Request) func() {
+		seen = append(seen, "before "+req.PathValue("id"))
+		return func() { seen = append(seen, "applied "+req.PathValue("id")) }
+	}}
+	mux := http.NewServeMux()
+	mux.HandleFunc("POST /things/{id}", gate.Handle(func(_ context.Context, id string, _ json.RawMessage) (any, error) {
+		seen = append(seen, "change "+id)
+		if id == "taken" {
+			return nil, web.Conflict("thing %s is in use", id)
+		}
+		return struct{}{}, nil
+	}))
+	testkit.Call(t, mux, http.MethodPost, "/things/a1", `{}`, nil)
+	testkit.Call(t, mux, http.MethodPost, "/things/taken", `{}`, nil)
+	testkit.Call(t, mux, http.MethodPost, "/things/a2", `{}`, map[string]string{"X-UserRole": "viewer"})
+	want := "before a1, change a1, applied a1, before taken, change taken"
+	if got := strings.Join(seen, ", "); got != want {
+		t.Errorf("got %s\nwant %s", got, want)
+	}
+}

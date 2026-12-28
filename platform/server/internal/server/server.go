@@ -18,6 +18,7 @@ import (
 	"github.com/tommy31/unas-pro-kit/platform/server/internal/config"
 	"github.com/tommy31/unas-pro-kit/platform/server/internal/csi"
 	"github.com/tommy31/unas-pro-kit/platform/server/internal/dashboard"
+	"github.com/tommy31/unas-pro-kit/platform/server/internal/drivelog"
 	"github.com/tommy31/unas-pro-kit/platform/server/internal/health"
 	"github.com/tommy31/unas-pro-kit/platform/server/internal/hostgroup"
 	"github.com/tommy31/unas-pro-kit/platform/server/internal/lio"
@@ -67,6 +68,9 @@ func Run(ctx context.Context, c config.Config) error {
 	if svc.alarms != nil {
 		svc.alarms.Pending.Wait()
 	}
+	if svc.journal != nil {
+		svc.journal.Pending.Wait()
+	}
 	return err
 }
 
@@ -93,15 +97,34 @@ func assemble(work context.Context, c config.Config) (service, error) {
 	}
 	s := newService(work, c, p)
 	s.alarms, s.dashboard = alarms, dashboard.New(reader, c.Throughput)
+	if c.Writes() && c.Psql != "" {
+		s.journal = journalOf(c, p.lio)
+	}
 	if c.KitDir != "" {
 		s.health = health.OfNAS(c.KitDir, c.ConfigFS, c.LunDir)
 		s.health.NoteChanges()
+		if s.journal != nil {
+			s.health.SystemLogs = s.journal.Refused
+		}
 	}
 	if c.Releases != "" {
 		s.releases = release.New(c.Version, c.Releases)
 		s.updates = &update.Requests{Releases: s.releases, RequestFile: update.RequestFile, StateFile: update.StateFile, Now: time.Now}
 	}
 	return s, nil
+}
+
+// csiDriver is the author of the changes the Kubernetes CSI driver asks for.
+const csiDriver = "Kubernetes CSI driver"
+
+// journalOf returns what tells the System Logs of Drive the changes of
+// LIO, with the database and the internal APIs of the NAS.
+func journalOf(c config.Config, store *lio.Store) *drivelog.Recorder {
+	unifiOS, db := drivelog.UniFi{Core: c.UnifiCore, Drive: c.DriveAPI}, drivelog.Postgres{Bin: c.Psql}
+	return &drivelog.Recorder{
+		LIO: store, Author: unifiOS.FullName, Known: unifiOS.Known, Write: db.Write, Now: time.Now,
+		Pool: func(ctx context.Context) (string, error) { return db.PoolName(ctx, c.PoolID) },
+	}
 }
 
 // newServers returns the server of Drive and, when it is asked for, the one of the CSI driver.
@@ -114,10 +137,14 @@ func newServers(c config.Config, s service) ([]*http.Server, error) {
 	if err != nil {
 		return nil, err
 	}
-	return append(servers, csi.NewServer(c.CSIAddr, csi.API{
+	api := csi.API{
 		LIO: s.lio, Dir: c.LunDir, Volume: s.volume, Snapshots: s.snapshots, LUNs: s.luns,
 		Base: c.CSIIQNBase, Token: token,
-	})), nil
+	}
+	if s.journal != nil {
+		api.Watch = func() func() { return s.journal.Watch(drivelog.Actor{Program: csiDriver}) }
+	}
+	return append(servers, csi.NewServer(c.CSIAddr, api)), nil
 }
 
 // start runs the background work until ctx is cancelled: the figures of the

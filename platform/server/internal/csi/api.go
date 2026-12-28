@@ -85,6 +85,9 @@ type API struct {
 	Base string
 	// Token is what the driver must present.
 	Token []byte
+	// Watch, when it is set, is called before a change, under the lock of
+	// LIO, and returns what to call once the change is applied.
+	Watch func() (applied func())
 }
 
 // volumeChange is one operation of the CSI API: it returns the document to answer.
@@ -154,11 +157,16 @@ func (c API) handle(do volumeChange) http.HandlerFunc {
 		}
 		c.LIO.Lock()
 		defer c.LIO.Unlock()
+		applied := func() {}
+		if c.Watch != nil {
+			applied = c.Watch()
+		}
 		result, err := do(req.Context(), req, body)
 		if err != nil {
 			web.RespondError(w, req, err)
 			return
 		}
+		applied()
 		slog.Info("applied", "method", req.Method, "path", req.URL.Path)
 		web.WriteJSON(w, http.StatusOK, result)
 	}
