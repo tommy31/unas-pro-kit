@@ -6,11 +6,13 @@ A release of the kit is a tag `v<major>.<minor>.<patch>`. The [release workflow]
 
 | File | Holds |
 |---|---|
-| `unas-pro-kit-<version>.tar.gz` | what `deploy.sh` copies to a NAS: scripts, units, nginx rules, the service binary and the interface override, and `VERSION` |
+| `unas-pro-kit-<version>.tar.gz` | what `deploy.sh` copies to a NAS: scripts, units, nginx rules, the service binary and the interface override, `VERSION`, and `ui/MANIFEST`, the list of these files |
 | `SHA256SUMS` | the SHA-256 of the archive |
 | `SHA256SUMS.sig` | the Ed25519 signature of `SHA256SUMS` |
 
 The archive leaves out two things, which stay on the NAS: `settings.env`, the settings of one NAS, and the kernel modules, which are built for one kernel from files that are not published here. The optional Secrets service binary is not in it either.
+
+`ui/MANIFEST` names every file of the archive, one path a line, itself included. A NAS refuses an archive whose manifest is not exactly its files. It is what lets the release after this one remove what it no longer holds: see [What a version leaves behind](installation.md#what-a-version-leaves-behind). The manifest is under `ui/` because the releases up to v0.3.2 refuse an archive with a file at its root they do not know.
 
 The CSI driver has its own releases, on the tags `csi-driver-v*`.
 

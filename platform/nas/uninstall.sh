@@ -207,6 +207,14 @@ main() {
         *) fail "unknown argument '$1'; usage: uninstall.sh --keep-luns | --delete-luns" ;;
     esac
     [ "$(id -u)" -eq 0 ] || fail "must run as root"
+    # A unit an older version installed, and that this script no longer names, goes with the others.
+    # After a first run that failed late, the directory of the kit and its lists are already gone.
+    if [ -r "$BASE/kit-installed.sh" ]; then
+        # shellcheck source=platform/nas/kit-installed.sh
+        . "$BASE/kit-installed.sh"
+        # shellcheck disable=SC2086
+        UNITS="$UNITS $(units_unknown platform $NGINX_UNITS $UNITS mnt-iscsi.mount | tr '\n' ' ')" || exit 1
+    fi
     # The optional S3 server keeps its scripts, its certificate and its key pairs in the directory removed below.
     [ ! -e "$UNITDIR/unas-s3.service" ] || fail "the S3 server is still installed; run: bash $BASE/s3-uninstall.sh, then run again"
     # The optional secrets vault keeps its scripts and the binary of its API in the directory removed below.

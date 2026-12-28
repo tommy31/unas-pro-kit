@@ -221,6 +221,10 @@ wait_for_server() {
 # Check everything, then create what is missing, install the unit and start the server.
 main() {
     [ "$(id -u)" -eq 0 ] || fail "must run as root"
+    [ -r "$BASE/kit-installed.sh" ] || fail "missing $BASE/kit-installed.sh; copy the files again with deploy.sh"
+    # shellcheck source=platform/nas/kit-installed.sh
+    . "$BASE/kit-installed.sh"
+    units_recorded s3 > /dev/null
     check_settings
     check_system
     check_credentials
@@ -232,7 +236,9 @@ main() {
     [ -e "$CERT" ] || create_certificate
     [ -e "$AUTH" ] || create_key_pair
     install_unit
+    remove_units_left s3 "$UNIT"
     systemctl daemon-reload
+    record_units s3 "$UNIT"
     systemctl enable "$UNIT"
     systemctl restart "$UNIT"
     wait_for_server

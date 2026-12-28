@@ -158,7 +158,7 @@ new_case() {
     cp "$NAS"/units/* "$BASE/units/"
     # The archive comes from the cache of the test; the pinned SHA-256 of the script still judges it.
     sed "s#^BAO_URL=.*#BAO_URL=file://$ARCHIVE#" "$NAS/secrets-install.sh" > "$BASE/secrets-install.sh"
-    cp "$NAS/secrets-uninstall.sh" "$NAS/secrets-restore.sh" "$BASE/"
+    cp "$NAS/secrets-uninstall.sh" "$NAS/secrets-restore.sh" "$NAS/../../../platform/nas/kit-installed.sh" "$BASE/"
     printf '#!/bin/sh\nexec python3 -m http.server --bind 127.0.0.1 16092\n' > "$BASE/ui/unas-secretsd"
     chmod 755 "$BASE/ui/unas-secretsd"
     touch "$UNITDIR/unas-kit-nginx.service"

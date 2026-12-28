@@ -36,7 +36,7 @@ new_case() {
     mkdir -p "$BASE/ui" "$BASE/modules/$(uname -r)" "$UNITDIR" "$STATE" "$BIN"
     # The files deploy.sh gathers from the platform and from the features.
     mkdir -p "$BASE/units" "$BASE/nginx"
-    cp "$REPO/features/iscsi/nas/load-modules.sh" "$NAS/nginx-apply.sh" "$NAS/release-key.pub" "$BASE/"
+    cp "$REPO/features/iscsi/nas/load-modules.sh" "$NAS/nginx-apply.sh" "$NAS/release-key.pub" "$NAS/kit-installed.sh" "$BASE/"
     cp "$NAS"/units/* "$REPO"/features/*/nas/units/* "$BASE/units/"
     cp "$NAS"/nginx/* "$REPO"/features/*/nas/nginx/* "$BASE/nginx/"
     cp "$REPO/features/iscsi/nas/ui/lio_apply.py" "$BASE/ui/"
@@ -46,6 +46,10 @@ new_case() {
     printf '#!/bin/sh\n' > "$BASE/ui/unas-kitd"
     chmod 755 "$BASE/ui/unas-kitd"
     printf 'POOL_UUID=%s\n' "$UUID" > "$BASE/settings.env"
+    # The manifest deploy.sh writes: the files of the kit, not the settings nor the modules.
+    touch "$BASE/ui/MANIFEST"
+    (cd "$BASE" && find . -type f ! -name settings.env ! -path './modules/*' | sed 's#^\./##' | LC_ALL=C sort) > "$ROOT/manifest"
+    cp "$ROOT/manifest" "$BASE/ui/MANIFEST"
     : > "$CALLS"
     touch "$STATE/mounted" "$STATE/iscsi-subvolume"
     # The unit of the nginx rules fails when the case says that nginx refused some of them.
@@ -123,6 +127,10 @@ check "the update is left to its watch" never_called "unas-kit-update.service"
 check "the service may write its state, and no longer next to its binary" grep -qx "ReadWritePaths=/persistent/unas-kit/state /mnt/iscsi /sys/kernel/config /etc/rtslib-fb-target" "$UNITDIR/unas-kitd.service"
 check "state directory of the service created, mode 700" has_mode "$BASE/state" 700
 check "a service with no state to move is not stopped" never_called "^stop "
+check "the files of this version are kept as those installed" cmp -s "$BASE/ui/MANIFEST" "$BASE/MANIFEST.installed"
+check "the units installed are kept, one a line" test "$(tr '\n' ' ' < "$BASE/installed-units.platform")" = "$UNITS "
+check "a first install removes nothing" bash -c "! grep -q 'removed' '$ROOT/output'"
+check "nothing is disabled" never_called "^disable"
 check "API service restarted" called "restart unas-kitd.service"
 check "nginx rules applied last" [ "$(tail -n 1 "$CALLS")" = "restart unas-kit-nginx.service" ]
 check "the unit run by the Drive watch is left to it" never_called "unas-kit-drive-watch.service"
@@ -189,6 +197,77 @@ check "nothing of the state left next to the binary" test ! -e "$BASE/ui/through
 check "the service is stopped before its state moves" [ "$(head -n 1 "$CALLS")" = "stop unas-kitd.service" ]
 check "the drop-in of the volume API names the new place" grep -q -- "-throughput-file $BASE/state/throughput.json" "$UNITDIR/unas-kitd.service.d/10-csi.conf"
 check "the drop-in still runs the binary where it is" grep -q "ExecStart=$BASE/ui/unas-kitd" "$UNITDIR/unas-kitd.service.d/10-csi.conf"
+
+echo "== the version before had a file and a unit that this one no longer has"
+new_case
+run_install
+echo "#!/bin/sh" > "$BASE/old-tool.sh"
+echo "[Unit]" > "$BASE/units/unas-old.service"
+echo "[Unit]" > "$UNITDIR/unas-old.service"
+printf '%s\n' old-tool.sh units/unas-old.service already-gone.sh >> "$BASE/MANIFEST.installed"
+echo unas-old.service >> "$BASE/installed-units.platform"
+echo unas-gone-after-firmware.service >> "$BASE/installed-units.platform"
+: > "$CALLS"
+run_install
+check "exit status 0" succeeded
+check "the file this version no longer has is removed" test ! -e "$BASE/old-tool.sh"
+check "the unit template this version no longer has is removed" test ! -e "$BASE/units/unas-old.service"
+check "the unit this version no longer installs is stopped and disabled" called "disable --now unas-old.service"
+check "that unit is removed from systemd" test ! -e "$UNITDIR/unas-old.service"
+check "it is removed before systemd is reloaded" [ "$(grep -n -x -e 'disable --now unas-old.service' -e 'daemon-reload' "$CALLS" | head -n 1 | cut -d: -f2)" = "disable --now unas-old.service" ]
+check "a unit a firmware update already removed is left alone" never_called "unas-gone-after-firmware"
+check "says what it removed" grep -q "removed the unit unas-old.service" "$ROOT/output"
+check "the units of this version are all still installed" units_installed
+check "the settings are still there" test -r "$BASE/settings.env"
+check "the modules are still there" test -d "$BASE/modules/$(uname -r)"
+check "the lists no longer name what was removed" bash -c "! grep -q old '$BASE/MANIFEST.installed' '$BASE/installed-units.platform'"
+check "target restore never restarted nor stopped" never_called "^(restart|stop|try-restart|reload|disable) .*rtslib-fb-targetctl"
+
+echo "== a list that names something else than the kit"
+for line in settings.env saveconfig.json ../../etc/passwd modules/x.ko /etc/passwd state/throughput.json; do
+    new_case
+    echo "$line" >> "$BASE/MANIFEST.installed"
+    run_install
+    check "files, $line: stops, names the line" failed_with "lists '$line', which is not a file of the kit"
+    check "files, $line: nothing installed" nothing_installed
+    check "files, $line: the settings are still there" test -r "$BASE/settings.env"
+done
+for line in rtslib-fb-targetctl.service ssh.service ../unas-x.service unas-x.conf "unas-a.service unas-b.service"; do
+    new_case
+    touch "$UNITDIR/rtslib-fb-targetctl.service" "$UNITDIR/ssh.service"
+    echo "$line" >> "$BASE/installed-units.platform"
+    PATH="$BIN:$PATH" bash "$ROOT/install.sh" > "$ROOT/output" 2>&1
+    STATUS=$?
+    check "units, $line: stops, names the line" failed_with "names '$line', which is not a unit of the kit"
+    check "units, $line: systemd left alone" test ! -s "$CALLS"
+    check "units, $line: the units of others are still there" test -e "$UNITDIR/rtslib-fb-targetctl.service" -a -e "$UNITDIR/ssh.service"
+done
+new_case
+echo "settings.env" >> "$BASE/ui/MANIFEST"
+run_install
+check "a manifest of this version that names the settings stops the install" failed_with "which is not a file of the kit"
+check "nothing installed" nothing_installed
+
+echo "== a directory where the version before had a file"
+new_case
+run_install
+mkdir "$BASE/old-tool.sh"
+echo old-tool.sh >> "$BASE/MANIFEST.installed"
+run_install
+check "stops, says to remove it by hand" failed_with "old-tool.sh is not a plain file"
+check "the directory is left" test -d "$BASE/old-tool.sh"
+
+echo "== manifest or list script missing"
+new_case
+mv "$BASE/ui/MANIFEST" "$ROOT/manifest.moved"
+run_install
+check "no manifest: stops, names deploy.sh" failed_with "missing $BASE/ui/MANIFEST.*deploy.sh"
+check "no manifest: nothing installed" nothing_installed
+new_case
+mv "$BASE/kit-installed.sh" "$ROOT/lists.moved"
+run_install
+check "no list script: stops, names deploy.sh" failed_with "missing $BASE/kit-installed.sh.*deploy.sh"
+check "no list script: nothing installed" nothing_installed
 
 echo "== key of the releases missing"
 new_case

@@ -413,5 +413,29 @@ run_uninstall --keep-luns
 check "second run: exit status 0" succeeded
 check "second run: no file of the integration left" all_files_removed
 
+echo "== a unit an older version installed, that the script no longer names"
+new_case
+cp "$NAS/kit-installed.sh" "$BASE/"
+printf '%s\n' unas-kitd.service mnt-iscsi.mount unas-old.service unas-gone-after-firmware.service > "$BASE/installed-units.platform"
+touch "$UNITDIR/unas-old.service"
+unmount_storage
+mount_storage || { echo "cannot mount the test storage"; exit 2; }
+run_uninstall --keep-luns
+check "exit status 0" succeeded
+check "the unit of the older version is stopped and disabled" grep -qx "systemctl disable --now unas-old.service" "$CALLS"
+check "the unit of the older version is removed" test ! -e "$UNITDIR/unas-old.service"
+check "no file of the integration left" all_files_removed
+check "the mount of the LUNs is never disabled as a unit of an older version" bash -c "! grep -q 'disable --now mnt-iscsi.mount' '$CALLS'"
+check "unit of another service kept" test -e "$UNITDIR/ssh.service"
+
+echo "== a list of units that names something else than the kit"
+new_case
+cp "$NAS/kit-installed.sh" "$BASE/"
+echo ssh.service > "$BASE/installed-units.platform"
+run_uninstall --keep-luns
+check "stops, names the line" failed_with "names 'ssh.service', which is not a unit of the kit"
+check "nothing changed" nothing_changed
+check "unit of another service kept" test -e "$UNITDIR/ssh.service"
+
 echo "failures: $failures"
 [ "$failures" -eq 0 ]

@@ -95,6 +95,17 @@ check "unit removed" test ! -e "$UNITDIR/$UNIT"
 check "certificate, private key and key pairs removed with their directory" test ! -e "$S3DIR"
 check "objects, iSCSI unit, scripts and settings untouched" rest_untouched
 
+echo "== a unit an older version installed for the S3 server"
+new_case
+cp "$NAS/../../../platform/nas/kit-installed.sh" "$BASE/"
+printf '%s\n' "$UNIT" unas-s3-old.service > "$BASE/installed-units.s3"
+touch "$UNITDIR/unas-s3-old.service"
+run_uninstall
+check "exit status 0" [ "$STATUS" -eq 0 ]
+check "the unit of the older version is removed" test ! -e "$UNITDIR/unas-s3-old.service"
+check "the list of the units is removed" test ! -e "$BASE/installed-units.s3"
+check "the unit of another service is kept" test -e "$UNITDIR/unas-kitd.service"
+
 echo "== run again on the same NAS"
 : > "$CALLS"
 run_uninstall

@@ -28,6 +28,24 @@ remove_unit() {
     log "S3 server stopped and removed from systemd"
 }
 
+# Stop and remove the units an older version installed for the S3 server and that this script no
+# longer names, then the list that named them.
+remove_units_of_older_versions() {
+    local unit left
+    [ -r "$BASE/kit-installed.sh" ] || return 0
+    # shellcheck source=platform/nas/kit-installed.sh
+    . "$BASE/kit-installed.sh"
+    left=$(units_unknown s3 "$UNIT") || exit 1
+    for unit in $left; do
+        [ -e "$UNITDIR/$unit" ] || continue
+        systemctl disable --now "$unit" || fail "cannot stop $unit; check: systemctl status $unit"
+        rm -f -- "$UNITDIR/$unit"
+        log "$unit, installed by an older version, stopped and removed from systemd"
+    done
+    [ -z "$left" ] || systemctl daemon-reload
+    rm -f -- "$BASE/installed-units.s3"
+}
+
 # Remove the certificate, the private key and the key pairs, then their directory.
 remove_credentials() {
     local name
@@ -44,6 +62,7 @@ main() {
     [ $# -eq 0 ] || fail "usage: s3-uninstall.sh (no argument)"
     [ "$(id -u)" -eq 0 ] || fail "must run as root"
     remove_unit
+    remove_units_of_older_versions
     remove_credentials
     log "removed. The objects are still in the shared drive."
 }
