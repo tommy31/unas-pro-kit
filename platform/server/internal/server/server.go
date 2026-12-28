@@ -99,7 +99,7 @@ func assemble(work context.Context, c config.Config) (service, error) {
 	}
 	if c.Releases != "" {
 		s.releases = release.New(c.Version, c.Releases)
-		s.updates = &update.Requests{Releases: s.releases, RequestFile: update.RequestFile, StateFile: update.StateFile, Now: time.Now}
+		s.updates = &update.Requests{Releases: s.releases, RequestFile: update.RequestFile, StateFile: update.StateFile, Now: time.Now, Dir: c.KitDir}
 	}
 	return s, nil
 }
