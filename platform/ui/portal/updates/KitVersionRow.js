@@ -41,29 +41,23 @@ kit.portal("portal/updates/KitVersionRow", function (portal) {
     return found ? found[1] : String(release || "");
   }
 
-  // Says what the status column shows: its text, the page of the release it leads to, and what the
-  // person can do from there.
+  // Says what the status column shows: a text, or what the person can do, and a title that tells
+  // the rest. The column is as narrow as "Up to Date" needs: a longer status is cut, and what is
+  // cut cannot be clicked. So the status is one short text or one short link, never both.
   function stateOf(answer, run) {
-    if (run && run.state === "running") return { text: "Updating to " + numbersOf(run.version) + "…" };
-    if (run && run.state === "done") return { text: "Updated to " + numbersOf(run.version), action: "Reload", act: reload };
+    if (run && run.state === "running") return { text: "Updating…", title: "Updating to " + numbersOf(run.version) + (run.step ? ": " + run.step : "") };
+    if (run && run.state === "done") return { action: "Reload", act: reload, title: "Updated to " + numbersOf(run.version) + ": reload the page to run it" };
     if (answer === null || answer === undefined) return { text: "Checking…" };
     if (!answer.latest) return { text: "Unknown" };
     if (!answer.updateAvailable) return { text: "Up to Date" };
-    var link = String(answer.url || "").indexOf(RELEASES) === 0 ? answer.url : "";
-    if (run && run.state === "failed") return { text: "Update Failed", title: run.error, action: "Retry", act: install };
-    return { text: "Update Available: " + numbersOf(answer.latest), link: link, action: "Install", act: install };
+    if (run && run.state === "failed") return { action: "Retry Update", act: install, title: "The update failed: " + run.error };
+    return { action: "Update to " + numbersOf(answer.latest), act: install, title: "Install the release " + numbersOf(answer.latest) + " of unas-pro-kit" };
   }
 
-  // Returns a link of the status column: to a page, or to something the row does.
+  // Returns a link of the status column that makes the row do something.
   function linkOf(document, text, target) {
     var link = document.createElement("a");
     link.textContent = text;
-    if (typeof target === "string") {
-      link.href = target;
-      link.target = "_blank";
-      link.rel = "noopener noreferrer";
-      return link;
-    }
     link.href = "#";
     link.setAttribute("role", "button");
     link.addEventListener("click", function (event) {
@@ -87,13 +81,10 @@ kit.portal("portal/updates/KitVersionRow", function (portal) {
     var text = textOf(cellOf(row, "statusData"));
     if (!text) return;
     text.textContent = "";
-    // Why an update failed is one pointer away, as the NAS tells it.
+    // What the short status leaves out is one pointer away: the release, the step, why an update failed.
     if (state.title) text.setAttribute("title", state.title);
     else text.removeAttribute("title");
-    text.appendChild(state.link ? linkOf(document, state.text, state.link) : document.createTextNode(state.text));
-    if (!state.act) return;
-    text.appendChild(document.createTextNode(" · "));
-    text.appendChild(linkOf(document, state.action, state.act));
+    text.appendChild(state.act ? linkOf(document, state.action, state.act) : document.createTextNode(state.text));
   }
 
   // Writes the row again, if the page still has it.
@@ -135,8 +126,9 @@ kit.portal("portal/updates/KitVersionRow", function (portal) {
   function install(document) {
     var version = status && status.latest;
     if (!version) return;
+    var notes = String(status.url || "").indexOf(RELEASES) === 0 ? "\n\nRelease notes: " + status.url : "";
     var question = "Install unas-pro-kit " + numbersOf(version) + "?\n\nThe NAS verifies the signature of the release first. " +
-      "The iSCSI targets keep serving. The pages of the kit stop answering for a few seconds.";
+      "The iSCSI targets keep serving. The pages of the kit stop answering for a few seconds." + notes;
     if (!window.confirm(question)) return;
     update = { version: version, state: "running" };
     refresh(document);

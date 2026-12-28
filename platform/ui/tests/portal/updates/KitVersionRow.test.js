@@ -53,13 +53,13 @@ test("the Updates page gets a row for the kit, with its release and the newer on
   assert.equal(rows.length, 2);
   const row = document.querySelector(MARK);
   assert.equal(row, rows[1]);
-  assert.deepEqual(texts(row), ["unas-pro-kit", "Update Available: 0.3.0 · Install", "Official", "0.2.0", "", "", ""]);
+  assert.deepEqual(texts(row), ["unas-pro-kit", "Update to 0.3.0", "Official", "0.2.0", "", "", ""]);
   assert.equal(row.querySelector('td[data-column-id="currentVersion"] [title]').title, "v0.2.0-3-gfc1d1e6");
   assert.equal(row.querySelector('td[data-column-id="releaseChannel"] button'), null);
-  assert.equal(row.querySelectorAll("a").length, 2);
-  const link = row.querySelector("a");
-  assert.equal(link.href, "https://github.com/tommy31/unas-pro-kit/releases/tag/v0.3.0");
-  assert.equal(link.rel, "noopener noreferrer");
+  // One short link and nothing else: the column cuts a longer status, and what is cut cannot be clicked.
+  assert.equal(row.querySelectorAll("a").length, 1);
+  assert.equal(row.querySelector("a").getAttribute("role"), "button");
+  assert.equal(row.querySelector('td[data-column-id="statusData"] [title]').title, "Install the release 0.3.0 of unas-pro-kit");
   const logo = row.querySelector('td[data-column-id="id"] svg');
   assert.equal(logo.getAttribute("class"), "Logo-module_logo__2wFoO");
   assert.equal(logo.children.length, 1);
@@ -139,18 +139,19 @@ test("Install asks the NAS for the latest release once the person agreed, and th
   const { errors } = load({ nas: kit });
   const document = dom.window.document;
   await settle();
-  assert.equal(action(document).textContent, "Install");
+  assert.equal(action(document).textContent, "Update to 0.3.0");
   click(document);
-  assert.match(questions[0], /Install unas-pro-kit 0\.3\.0\?[\s\S]*verifies the signature/);
-  assert.equal(status(document).textContent, "Updating to 0.3.0…");
+  assert.match(questions[0], /Install unas-pro-kit 0\.3\.0\?[\s\S]*verifies the signature[\s\S]*Release notes: https:\/\/github\.com\/tommy31\/unas-pro-kit\/releases\/tag\/v0\.3\.0$/);
+  assert.equal(status(document).textContent, "Updating…");
   assert.equal(action(document), null);
   await settle();
   assert.deepEqual(kit.sent, [{ method: "POST", path: "ext/kit/update", body: { version: "v0.3.0" }, token: "token-of-the-session" }]);
   // The first answer is the end of an update before this one: the row keeps waiting.
   await polls(1);
-  assert.equal(status(document).textContent, "Updating to 0.3.0…");
+  assert.equal(status(document).textContent, "Updating…");
   await polls(2);
-  assert.equal(status(document).textContent, "Updated to 0.3.0 · Reload");
+  assert.equal(status(document).textContent, "Reload");
+  assert.equal(status(document).querySelector("[title]").title, "Updated to 0.3.0: reload the page to run it");
   let reloaded = 0;
   globalThis.location = { pathname: "/drive/settings/updates", reload: () => { reloaded++; } };
   click(document);
@@ -172,13 +173,13 @@ test("an update is not asked without an agreement, and a refusal of the NAS is t
   click(document);
   await settle();
   assert.deepEqual(kit.sent, []);
-  assert.equal(status(document).textContent, "Update Available: 0.3.0 · Install");
+  assert.equal(status(document).textContent, "Update to 0.3.0");
   agreed = true;
   click(document);
   await settle();
   assert.equal(kit.sent.length, 1);
-  assert.equal(status(document).textContent, "Update Failed · Retry");
-  assert.equal(status(document).querySelector("[title]").title, "the update to v0.3.0 is in progress");
+  assert.equal(status(document).textContent, "Retry Update");
+  assert.equal(status(document).querySelector("[title]").title, "The update failed: the update to v0.3.0 is in progress");
 });
 
 test("a page opened during an update tells how far it is, until the update ends", async () => {
@@ -188,9 +189,9 @@ test("a page opened during an update tells how far it is, until the update ends"
     "ext/kit/update": () => ({ status: 200, body: { version: "v0.3.0", state: reads++ === 0 ? "running" : "failed", error: "not signed", step: "download", at: "2026-12-26T10:00:05Z" } }),
   });
   await settle();
-  assert.equal(status(document).textContent, "Updating to 0.3.0…");
+  assert.equal(status(document).textContent, "Updating…");
   assert.equal(action(document), null);
   await polls(1);
-  assert.equal(status(document).textContent, "Update Failed · Retry");
-  assert.equal(status(document).querySelector("[title]").title, "not signed");
+  assert.equal(status(document).textContent, "Retry Update");
+  assert.equal(status(document).querySelector("[title]").title, "The update failed: not signed");
 });
