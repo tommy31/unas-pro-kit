@@ -107,6 +107,8 @@ The row shows "Updating…", then **Reload**. When the update fails it shows **R
 ssh "$NAS" 'cat /run/unas-kit-update.state; journalctl -u unas-kit-update -n 30 --no-pager'
 ```
 
+What it removes is told in [What a version leaves behind](#what-a-version-leaves-behind).
+
 What an update does not do:
 
 - It keeps `settings.env`, the kernel modules and the saved targets as they are. A release that needs new modules is installed by hand: steps 2, 3 and 6.
@@ -114,6 +116,24 @@ What an update does not do:
 - It installs the latest release only, never a pre-release, and never an older one. To go back by hand, copy the files of `previous/` over those of `/persistent/unas-kit/` and run `install.sh`.
 
 The service that answers the pages cannot install anything: it leaves the name of the release in `/run/unas-kitd/update-request`, and `unas-kit-update.service` does the rest, after its own checks. A NAS installed before this feature needs `deploy.sh` and `install.sh` once more: they bring the key and the units of the update.
+
+### What a version leaves behind
+
+A version of the kit says which files it holds, and `install.sh` keeps what it put on the NAS. The next version removes what it no longer has, whether it comes from the Updates page or from `deploy.sh`.
+
+| List, in `/persistent/unas-kit/` | Written by | Holds |
+|---|---|---|
+| `ui/MANIFEST` | `package.sh` and `deploy.sh` | the files of the kit this version holds |
+| `MANIFEST.installed` | `install.sh` | the files of the kit at the last install |
+| `installed-units.platform`, `installed-units.s3`, `installed-units.secrets` | `install.sh`, `s3-install.sh`, `secrets-install.sh` | the systemd units each of them installed |
+
+`install.sh` removes the files of `MANIFEST.installed` that `ui/MANIFEST` no longer names, then stops, disables and removes the units of `installed-units.platform` that it no longer installs. `s3-install.sh` and `secrets-install.sh` do the same for their units. The three uninstall scripts also remove the units an older version installed and that they no longer name.
+
+A list is never trusted for a name. A file must be a script, `VERSION` or `release-key.pub` at the root of the kit, or be under `units/`, `nginx/` or `ui/`; a unit must be named `unas-*` or `mnt-*` and end with `.service`, `.path` or `.mount`. Any other line stops the script before it removes anything, and the error names the line. So the settings, the kernel modules, the saved targets, the state of the service, the credentials of S3 and the units of UniFi OS are never removed this way.
+
+The first `install.sh` of a NAS that has no `MANIFEST.installed` removes nothing and writes the lists. When an update is taken back, the files the new release had removed come back with the others, and the `install.sh` of the release before installs its units again.
+
+The nginx rules need no list: nginx empties their directory each time it starts, and only the rules of the version in place are put back.
 
 ### After an update of Drive
 
