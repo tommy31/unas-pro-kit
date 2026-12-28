@@ -25,7 +25,7 @@ test("the script holds the engine, then what the kit draws, then the screens of 
     "drive/dashboard/AllDrivesAndSnapshots.js", "drive/dashboard/Dashboard.js", "drive/dashboard/FileServices.js", "drive/dashboard/IscsiMetrics.js", "drive/dashboard/MainGraph.js",
     "drive/dashboard/StorageInfo.js", "drive/dashboard/styles.js", "drive/iscsi/Controls.js", "drive/iscsi/EditLunPanel.js",
     "drive/iscsi/HostGroupEditor.js", "drive/iscsi/RemoveLunDialog.js", "drive/layout/RootLayout.js", "drive/layout/SideNav.js",
-    "portal/updates/KitVersionRow.js", "portal/updates/RevertPanel.js",
+    "portal/updates/KitVersionRow.js", "portal/updates/RevertPanel.js", "portal/updates/UpdatePrompt.js",
     "core/start.js",
   ]);
 });
