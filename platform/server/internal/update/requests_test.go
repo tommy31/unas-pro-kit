@@ -22,6 +22,12 @@ func (p published) Status() release.Status {
 	return release.Status{Installed: "v0.3.0", Latest: p.latest, UpdateAvailable: release.Newer(p.latest, "v0.3.0")}
 }
 
+// installed is a kit that runs this release and knows no newer one.
+type installed string
+
+// Status tells the release installed alone.
+func (i installed) Status() release.Status { return release.Status{Installed: string(i)} }
+
 // pageOf returns the routes of the update for a kit whose latest release is
 // given, and the requests behind them.
 func pageOf(t *testing.T, latest string) (http.Handler, *Requests) {

@@ -4,12 +4,16 @@
 // request: the release must be newer than the one installed, its sums signed
 // by the key of the releases, and its archive the one the sums name. A
 // release that does not install, or that breaks the kit, is taken back.
+// The same unit goes back to the release before, when the page asks: that
+// release is downloaded and verified as an update is.
 package update
 
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
+	"io/fs"
 	"log/slog"
 	"net/http"
 	"os"
@@ -52,6 +56,8 @@ type State struct {
 	Step    string    `json:"step,omitempty"`
 	Error   string    `json:"error,omitempty"`
 	At      time.Time `json:"at"`
+	// Revert tells a way back to the release before, not an update.
+	Revert bool `json:"revert,omitempty"`
 }
 
 // Updater installs a release in the directory of the kit.
@@ -72,6 +78,8 @@ type Updater struct {
 	// StateFile is where the update tells how far it is.
 	StateFile string
 	Now       func() time.Time
+	// reverting tells that the request is a way back.
+	reverting bool
 }
 
 // OfNAS returns the update of the kit of a NAS: it reads the published
@@ -111,14 +119,15 @@ func TakeRequest(path string) (string, error) {
 	return strings.TrimSpace(string(data)), nil
 }
 
-// Run installs a release and tells how it ended.
-func (u *Updater) Run(ctx context.Context, version string) error {
-	if !versionPattern.MatchString(version) {
-		err := fmt.Errorf("the request does not name a release: %.32q", version)
+// Run answers a request and tells how it ended: it installs the release the
+// request names, or goes back to the release before.
+func (u *Updater) Run(ctx context.Context, asked string) error {
+	version, err := u.target(asked)
+	if err != nil {
 		u.tell(State{State: Failed, Error: err.Error()})
 		return err
 	}
-	slog.Info("update asked", "installed", u.Installed, "version", version)
+	slog.Info("update asked", "installed", u.Installed, "version", version, "revert", u.reverting)
 	if err := u.update(ctx, version); err != nil {
 		u.tell(State{Version: version, State: Failed, Error: err.Error()})
 		return err
@@ -131,7 +140,7 @@ func (u *Updater) Run(ctx context.Context, version string) error {
 // update downloads a release next to the kit, then installs it. What was
 // downloaded is removed whatever happens.
 func (u *Updater) update(ctx context.Context, version string) error {
-	if !release.Newer(version, u.Installed) {
+	if !u.reverting && !release.Newer(version, u.Installed) {
 		return fmt.Errorf("the release %s is not newer than the one installed, %s", version, u.Installed)
 	}
 	staging := filepath.Join(u.Dir, stagingDir)
@@ -230,9 +239,20 @@ func unpacked(packed, files, version string) error {
 }
 
 // install puts the files of a release in place and installs them. A release
-// that does not install, or that breaks a kit that was not broken, is taken back.
-func (u *Updater) install(ctx context.Context, version string, next payload) error {
+// that does not install, or that breaks a kit that was not broken, is taken
+// back, and the release before it stays the one the kit can go back to.
+func (u *Updater) install(ctx context.Context, version string, next payload) (err error) {
 	previous := filepath.Join(u.Dir, previousDir)
+	record := filepath.Join(previous, VersionFile)
+	before, err := os.ReadFile(record)
+	if err != nil && !errors.Is(err, fs.ErrNotExist) {
+		return fmt.Errorf("read the release before: %w", err)
+	}
+	defer func() {
+		if err != nil && before != nil {
+			keepBefore(record, before)
+		}
+	}()
 	if err := emptyDir(previous); err != nil {
 		return err
 	}
@@ -275,7 +295,7 @@ func (u *Updater) takeBack(ctx context.Context, version string, placed *swap, ca
 // tell writes how far the update is. A state that cannot be written is
 // logged: the update goes on.
 func (u *Updater) tell(state State) {
-	state.At = u.Now().UTC()
+	state.At, state.Revert = u.Now().UTC(), u.reverting
 	slog.Info("update", "version", state.Version, "state", state.State, "step", state.Step)
 	data, err := json.Marshal(state)
 	if err == nil {

@@ -5,9 +5,13 @@
 // status, a channel, and a version made of three numbers.
 // When a newer release is published, the status offers to install it: the NAS verifies its signature
 // before it installs anything, and the row tells how far the update is.
+// When an update replaced a release, the row offers "Revert Options", in the column UniFi OS has for
+// it: a panel that goes back to that release, which the NAS downloads and verifies as an update.
 kit.portal("portal/updates/KitVersionRow", function (portal) {
   var MARK = "portal/updates/KitVersionRow";
   var RELEASES = "https://github.com/";
+  // Where the notes of a release of the kit are.
+  var NOTES = "https://github.com/tommy31/unas-pro-kit/releases/tag/";
   var SVG = "http://www.w3.org/2000/svg";
   // The releases of the kit have one channel: the signed releases of its repository.
   var CHANNEL = "Official";
@@ -23,6 +27,10 @@ kit.portal("portal/updates/KitVersionRow", function (portal) {
   var POLL_MS = 2000;
   var POLL_LIMIT_MS = 20 * 60 * 1000;
   var following = false;
+  // The release the kit can go back to, as ext/kit/update tells it: empty when there is none.
+  var revertTo = "";
+  // The panel "Revert Options" while it is open.
+  var panel = null;
 
   // Returns the element that holds the text of a cell, as UniFi OS marks it.
   function textOf(cell) {
@@ -45,12 +53,13 @@ kit.portal("portal/updates/KitVersionRow", function (portal) {
   // the rest. The column is as narrow as "Up to Date" needs: a longer status is cut, and what is
   // cut cannot be clicked. So the status is one short text or one short link, never both.
   function stateOf(answer, run) {
+    if (run && run.state === "running" && run.revert) return { text: "Reverting…", title: "Going back to " + numbersOf(run.version) + (run.step ? ": " + run.step : "") };
     if (run && run.state === "running") return { text: "Updating…", title: "Updating to " + numbersOf(run.version) + (run.step ? ": " + run.step : "") };
-    if (run && run.state === "done") return { action: "Reload", act: reload, title: "Updated to " + numbersOf(run.version) + ": reload the page to run it" };
+    if (run && run.state === "done") return { action: "Reload", act: reload, title: (run.revert ? "Reverted to " : "Updated to ") + numbersOf(run.version) + ": reload the page to run it" };
     if (answer === null || answer === undefined) return { text: "Checking…" };
     if (!answer.latest) return { text: "Unknown" };
     if (!answer.updateAvailable) return { text: "Up to Date" };
-    if (run && run.state === "failed") return { action: "Retry Update", act: install, title: "The update failed: " + run.error };
+    if (run && run.state === "failed" && !run.revert) return { action: "Retry Update", act: install, title: "The update failed: " + run.error };
     return { action: "Update to " + numbersOf(answer.latest), act: install, title: "Install the release " + numbersOf(answer.latest) + " of unas-pro-kit" };
   }
 
@@ -85,6 +94,47 @@ kit.portal("portal/updates/KitVersionRow", function (portal) {
     if (state.title) text.setAttribute("title", state.title);
     else text.removeAttribute("title");
     text.appendChild(state.act ? linkOf(document, state.action, state.act) : document.createTextNode(state.text));
+    fillRevert(row);
+    if (panel) panel.tell(update && update.revert ? update : null);
+  }
+
+  // Writes "Revert Options" in its column when the kit has a release to go back to and nothing runs.
+  function fillRevert(row) {
+    var cell = cellOf(row, "revertOptions");
+    var inner = cell && cell.firstElementChild;
+    if (!inner) return;
+    inner.textContent = "";
+    if (!revertTo || (update && update.state === "running")) return;
+    var link = linkOf(row.ownerDocument, "Revert Options", openRevert);
+    link.setAttribute("title", "Go back to the release " + numbersOf(revertTo) + " of unas-pro-kit");
+    inner.appendChild(link);
+  }
+
+  // Opens the panel of the way back, with the release that runs and the one before it.
+  function openRevert(document) {
+    var installed = (status && status.installed) || "";
+    var target = revertTo;
+    var current = { numbers: numbersOf(installed), notes: /^v[0-9]+\.[0-9]+\.[0-9]+$/.test(installed) ? NOTES + installed : "" };
+    panel = portal.use("portal/updates/RevertPanel").open(document, {
+      name: "unas-pro-kit", current: current, target: { numbers: numbersOf(target), notes: NOTES + target },
+      act: function () { revert(document, target); },
+    });
+  }
+
+  // Asks the NAS to go back to the release before. The NAS finds that release itself, and refuses
+  // when it is not the one the panel named.
+  function revert(document, version) {
+    update = { version: version, state: "running", revert: true };
+    refresh(document);
+    portal.api.send("POST", "ext/kit/revert", { version: version }).then(function (answer) {
+      update = answer;
+      askedAt = Date.parse(answer.at) || 0;
+      follow(document);
+    }).catch(function (error) {
+      update = { version: version, state: "failed", error: error.message, revert: true };
+    }).then(function () {
+      refresh(document);
+    });
   }
 
   // Writes the row again, if the page still has it.
@@ -157,10 +207,12 @@ kit.portal("portal/updates/KitVersionRow", function (portal) {
       // A NAS whose kit cannot update itself does not answer: the row then offers nothing more.
       return portal.api.read("ext/kit/update");
     }).then(function (answer) {
-      if (!answer || answer.state !== "running" || following) return;
-      update = answer;
+      revertTo = (answer && answer.revertTo) || "";
+      if (answer && answer.state === "running" && !following) {
+        update = answer;
+        follow(document);
+      }
       refresh(document);
-      follow(document);
     }).catch(function () {});
   }
 

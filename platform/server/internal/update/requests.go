@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"io/fs"
+	"log/slog"
 	"os"
 	"strings"
 	"time"
@@ -26,6 +27,37 @@ type Requests struct {
 	// RequestFile is where the request is left, StateFile where the update tells how far it is.
 	RequestFile, StateFile string
 	Now                    func() time.Time
+	// Dir is the directory of the kit, where an update keeps the release
+	// before. Without it the kit never goes back.
+	Dir string
+}
+
+// RevertTo returns the release the kit can go back to, or nothing.
+func (r *Requests) RevertTo() string {
+	if r.Dir == "" {
+		return ""
+	}
+	before, err := Before(r.Dir, r.Releases.Status().Installed)
+	if err != nil {
+		slog.Warn("the release before cannot be read", "err", err)
+	}
+	return before
+}
+
+// Revert leaves the request of a way back to the release before, which the
+// page names to tell what its user saw. The request itself names no release.
+func (r *Requests) Revert(version string) (State, error) {
+	before := r.RevertTo()
+	if before == "" || version != before {
+		return State{}, web.Conflict("the kit cannot go back to the release %.32q", version)
+	}
+	if now := r.Current(); now.State == Running {
+		return State{}, web.Conflict("the update to %s is in progress", now.Version)
+	}
+	if err := storage.ReplaceFile(r.RequestFile, []byte(RevertRequest+"\n")); err != nil {
+		return State{}, fmt.Errorf("leave the request of the way back: %w", err)
+	}
+	return State{Version: before, State: Running, Step: stepAsked, At: r.Now().UTC(), Revert: true}, nil
 }
 
 // Ask leaves a request for a release. Only the latest release published is
@@ -53,6 +85,9 @@ func (r *Requests) Ask(version string) (State, error) {
 func (r *Requests) Current() State {
 	if asked, err := os.ReadFile(r.RequestFile); err == nil {
 		version := strings.TrimSpace(string(asked))
+		if version == RevertRequest {
+			return State{Version: r.RevertTo(), State: Running, Step: stepAsked, At: r.Now().UTC(), Revert: true}
+		}
 		if !versionPattern.MatchString(version) {
 			version = ""
 		}

@@ -16,6 +16,8 @@ The binary of the Secrets API, `ui/unas-secretsd`, is in every release, also for
 
 `ui/MANIFEST` names every file of the archive, one path a line, itself included. A NAS refuses an archive whose manifest is not exactly its files. It is what lets the release after this one remove what it no longer holds: see [What a version leaves behind](installation.md#what-a-version-leaves-behind). The manifest is under `ui/` because the releases up to v0.3.2 refuse an archive with a file at its root they do not know.
 
+A NAS can go back from a release to the one before it ([Go back to the release before](installation.md#go-back-to-the-release-before)). When a release writes something the release before cannot read, say so in its notes.
+
 The CSI driver has its own releases, on the tags `csi-driver-v*`.
 
 ## Usage
