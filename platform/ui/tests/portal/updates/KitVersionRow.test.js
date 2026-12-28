@@ -195,3 +195,119 @@ test("a page opened during an update tells how far it is, until the update ends"
   assert.equal(status(document).textContent, "Retry Update");
   assert.equal(status(document).querySelector("[title]").title, "The update failed: not signed");
 });
+
+const UP_TO_DATE = { status: 200, body: { installed: "v0.3.4", latest: "v0.3.4", updateAvailable: false } };
+const PANEL = '[data-unas-kit="portal/updates/RevertPanel"]';
+const revertCell = (document) => document.querySelector(MARK + ' td[data-column-id="revertOptions"]');
+const press = (element) => element.dispatchEvent(new element.ownerDocument.defaultView.Event("click", { bubbles: true, cancelable: true }));
+const buttons = (document) => Array.from(document.querySelectorAll(PANEL + " button"), (button) => button.textContent);
+const button = (document, text) => Array.from(document.querySelectorAll(PANEL + " button")).find((found) => found.textContent === text);
+
+test("a kit with no release to go back to offers no Revert Options", async () => {
+  const none = open("/drive/settings/updates", { "ext/kit/version": UP_TO_DATE, "ext/kit/update": { status: 200, body: { state: "", revertTo: "" } } });
+  await settle();
+  assert.equal(revertCell(none.document).textContent, "");
+  // A kit that cannot update itself does not answer for its update at all.
+  const old = open("/drive/settings/updates", { "ext/kit/version": UP_TO_DATE });
+  await settle();
+  assert.equal(revertCell(old.document).textContent, "");
+  assert.equal(old.document.querySelector(PANEL), null);
+});
+
+test("Revert Options opens a panel with the two releases, which Cancel, the cross and Escape close", async () => {
+  const { document, errors } = open("/drive/settings/updates", { "ext/kit/version": UP_TO_DATE, "ext/kit/update": { status: 200, body: { state: "", revertTo: "v0.3.3" } } });
+  await settle();
+  const link = revertCell(document).querySelector('a[role="button"]');
+  assert.equal(link.textContent, "Revert Options");
+  assert.equal(link.title, "Go back to the release 0.3.3 of unas-pro-kit");
+  assert.equal(status(document).textContent, "Up to Date");
+  press(link);
+  const panel = document.querySelector(PANEL);
+  assert.equal(panel.getAttribute("role"), "dialog");
+  assert.match(panel.textContent, /^unas-pro-kit✕Version 0\.3\.4Current Version:0\.3\.4Notes→Revert to:0\.3\.3NotesRevert NowCancel/);
+  assert.match(panel.textContent, /verifies its signature/);
+  assert.deepEqual(Array.from(panel.querySelectorAll("a"), (a) => a.href), [
+    "https://github.com/tommy31/unas-pro-kit/releases/tag/v0.3.4", "https://github.com/tommy31/unas-pro-kit/releases/tag/v0.3.3",
+  ]);
+  assert.deepEqual(buttons(document), ["✕", "Revert Now", "Cancel"]);
+  press(button(document, "Cancel"));
+  assert.equal(document.querySelector(PANEL), null);
+  press(link);
+  press(link);
+  assert.equal(document.querySelectorAll(PANEL).length, 1);
+  press(button(document, "✕"));
+  assert.equal(document.querySelector(PANEL), null);
+  press(link);
+  document.dispatchEvent(new document.defaultView.KeyboardEvent("keydown", { key: "Escape" }));
+  assert.equal(document.querySelector(PANEL), null);
+  assert.deepEqual(errors, []);
+});
+
+test("Revert Now asks the NAS for the release before, the panel and the row follow, then offer to reload", async () => {
+  const told = [{ version: "v0.3.3", state: "running", step: "install", revert: true, at: "2026-12-26T10:00:05Z" }];
+  const done = { version: "v0.3.3", state: "done", revert: true, at: "2026-12-26T10:00:20Z", revertTo: "" };
+  let reads = 0;
+  const kit = nas({
+    "ext/kit/version": UP_TO_DATE,
+    "ext/kit/update": () => ({ status: 200, body: reads++ === 0 ? { state: "", revertTo: "v0.3.3" } : told.shift() || done }),
+    "POST ext/kit/revert": (body) => ({ status: 200, body: { version: body.version, state: "running", step: "asked", revert: true, at: "2026-12-26T10:00:00Z" } }),
+  });
+  const dom = new JSDOM("<!doctype html><html>" + PAGE + "</html>");
+  globalThis.document = dom.window.document;
+  globalThis.MutationObserver = dom.window.MutationObserver;
+  globalThis.location = { pathname: "/drive/settings/updates", hostname: "nas.example" };
+  const { errors } = load({ nas: kit });
+  const document = dom.window.document;
+  await settle();
+  press(revertCell(document).querySelector("a"));
+  press(button(document, "Revert Now"));
+  assert.equal(status(document).textContent, "Reverting…");
+  assert.equal(revertCell(document).textContent, "");
+  assert.equal(button(document, "Revert Now").disabled, true);
+  assert.match(document.querySelector(PANEL + ' [role="status"]').textContent, /^Reverting…/);
+  await settle();
+  assert.deepEqual(kit.sent, [{ method: "POST", path: "ext/kit/revert", body: { version: "v0.3.3" }, token: "token-of-the-session" }]);
+  await polls(2);
+  assert.equal(status(document).textContent, "Reload");
+  assert.equal(status(document).querySelector("[title]").title, "Reverted to 0.3.3: reload the page to run it");
+  assert.equal(document.querySelector(PANEL + ' [role="status"]').textContent, "Reverted to 0.3.3. Reload the page to run it.");
+  assert.deepEqual(buttons(document), ["✕", "Reload", "Cancel"]);
+  assert.deepEqual(errors, []);
+});
+
+test("a way back the NAS refuses is told in the panel, with a way to ask again, and never as an update", async () => {
+  const kit = nas({
+    "ext/kit/version": { status: 200, body: { installed: "v0.3.4", latest: "v0.3.5", updateAvailable: true } },
+    "ext/kit/update": { status: 200, body: { state: "", revertTo: "v0.3.3" } },
+    "POST ext/kit/revert": { status: 409, body: { err: { msg: "the kit cannot go back to the release \"v0.3.3\"" } } },
+  });
+  const dom = new JSDOM("<!doctype html><html>" + PAGE + "</html>");
+  globalThis.document = dom.window.document;
+  globalThis.MutationObserver = dom.window.MutationObserver;
+  globalThis.location = { pathname: "/drive/settings/updates", hostname: "nas.example" };
+  load({ nas: kit });
+  const document = dom.window.document;
+  await settle();
+  press(revertCell(document).querySelector("a"));
+  press(button(document, "Revert Now"));
+  await settle();
+  assert.equal(document.querySelector(PANEL + ' [role="status"]').textContent, 'The way back failed: the kit cannot go back to the release "v0.3.3"');
+  assert.equal(button(document, "Revert Now").disabled, false);
+  assert.equal(status(document).textContent, "Update to 0.3.5");
+  assert.equal(revertCell(document).textContent, "Revert Options");
+});
+
+test("a page opened during a way back tells it, in words of its own", async () => {
+  let reads = 0;
+  const { document } = open("/drive/settings/updates", {
+    "ext/kit/version": UP_TO_DATE,
+    // The way back ends at the second answer: a row that follows one asks until it ends.
+    "ext/kit/update": () => ({ status: 200, body: { version: "v0.3.3", state: reads++ === 0 ? "running" : "done", step: "download", revert: true, at: "2026-12-26T10:00:05Z", revertTo: "v0.3.3" } }),
+  });
+  await settle();
+  assert.equal(status(document).textContent, "Reverting…");
+  assert.equal(status(document).querySelector("[title]").title, "Going back to 0.3.3: download");
+  assert.equal(revertCell(document).textContent, "");
+  await polls(1);
+  assert.equal(status(document).textContent, "Reload");
+});
