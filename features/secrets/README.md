@@ -19,7 +19,7 @@ Status: prototype.
 
 ### Install
 
-**1. Workstation: build the Secrets API.** It is written to `out/ui/`, next to the service of the kit.
+**1. Workstation: build the Secrets API.** It is written to `out/ui/`, next to the service of the kit. This step and the copy of step 2 are for a kit deployed from the sources. A release holds this binary since v0.3.4: a NAS that runs such a release already has it in `/persistent/unas-kit/ui/`, and only needs the settings of step 2, written in `/persistent/unas-kit/settings.env` on the NAS, then step 3.
 
 ```bash
 mkdir -p out/ui && docker run --rm -v "$PWD/features/secrets/server:/src:ro" -v "$PWD/out/ui:/out" golang:1 sh -c 'cp -r /src /tmp/s && cd /tmp/s && CGO_ENABLED=0 GOOS=linux GOARCH=arm64 go build -trimpath -ldflags="-s -w" -o /out/unas-secretsd .'
@@ -155,6 +155,7 @@ kubectl -n external-secrets get secretstore,externalsecret
 | bring the key back by hand | write the 32 bytes of the key to `/persistent/unas-secrets/vault/unseal.key` (owner `unas-bao`, group `unas-secrets`, mode 640), put `init.json` back in `/persistent/unas-secrets/`, then run `secrets-install.sh`: it creates a new token for the Secrets API |
 | replace the token of the Secrets API | put `init.json` back in `/persistent/unas-secrets/`, remove `secretsd-token` there, run `secrets-install.sh` again, then take `init.json` away again. The old token stays valid until it is revoked with `bao token revoke` |
 | change the names, or renew the certificate after ten years | remove `tls.crt` and `tls.key` from `/persistent/unas-secrets/vault/`, run `secrets-install.sh` again, give the new certificate to every client |
+| update the Secrets API | update the kit, from its [Updates row](../../docs/installation.md#update-the-kit) or with `deploy.sh`, then run `secrets-install.sh` again: the vault keeps running the binary that script copied until then |
 | update OpenBao | change `BAO_VERSION` and `BAO_SHA256` in `features/secrets/nas/secrets-install.sh` to those of the new release (`checksums.txt` of its release page), then run `deploy.sh` and `secrets-install.sh` again |
 | recover after a firmware update | run `secrets-install.sh` again: it creates the users and the units again and keeps the vault. Experimental |
 | know why the vault does not start | `systemctl status mnt-secrets.mount unas-bao`. The vault needs the Drive volume mounted: it does not start while the pool is absent |
