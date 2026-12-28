@@ -98,6 +98,14 @@ units_and_rules_deployed() {
     done
 }
 
+# Tell whether the manifest on the NAS lists exactly the files of the kit copied there: everything but
+# the settings of the NAS and its kernel modules, which belong to no release.
+manifest_lists_the_kit() {
+    local copied
+    copied=$(cd "$BASE" && find . -type f ! -name settings.env ! -path './modules/*' | sed 's#^\./##' | LC_ALL=C sort)
+    [ -n "$copied" ] && [ "$copied" = "$(cat "$BASE/ui/MANIFEST")" ]
+}
+
 # Tell whether the modules on the NAS match their checksums and come from this case.
 modules_deployed() { (cd "$BASE/modules/$KERNEL" && sha256sum --quiet -c SHA256SUMS) && grep -q "$TREE" "$BASE/modules/$KERNEL/target_core_mod.ko"; }
 
@@ -185,6 +193,9 @@ check "LIO helper copied" cmp -s "$TREE/features/iscsi/nas/ui/lio_apply.py" "$BA
 check "Python cache not copied" test ! -e "$BASE/ui/__pycache__"
 check "modules copied, checksums match" modules_deployed
 check "settings example not copied" test ! -e "$BASE/settings.env.example"
+check "the manifest lists every file of the kit copied, and nothing else" manifest_lists_the_kit
+check "the manifest names itself" grep -qx "ui/MANIFEST" "$BASE/ui/MANIFEST"
+check "the manifest names neither the settings nor a module" bash -c "! grep -qE 'settings\.env|modules/|\.ko\$' '$BASE/ui/MANIFEST'"
 check "helper tests not copied" test ! -e "$BASE/ui/test_lio_apply.py"
 check "says what to run next" grep -q "create-lun-storage.sh (first install only), then bash $BASE/install.sh" "$TREE/output"
 
@@ -196,6 +207,8 @@ run_deploy root@nas
 check "exit status 0" succeeded
 check "binary of the Secrets API copied, executable" root_with_mode "$BASE/ui/unas-secretsd" 755
 check "it is the one that was built" cmp -s "$TREE/out/ui/unas-secretsd" "$BASE/ui/unas-secretsd"
+check "the manifest lists it" grep -qx "ui/unas-secretsd" "$BASE/ui/MANIFEST"
+check "the manifest lists every file of the kit copied, and nothing else" manifest_lists_the_kit
 
 echo "== a module damaged on the way"
 new_case

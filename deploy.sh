@@ -54,8 +54,13 @@ MODULES=$HERE/out/modules/$KERNEL
 SECRETS_BINARY=""
 [ ! -x "$HERE/out/ui/unas-secretsd" ] || SECRETS_BINARY=unas-secretsd
 
+# What this copy holds, for install.sh to remove what a copy before it held and this one does not.
+mkdir -p "$HERE/out/manifest/ui" || fail "cannot write in out/"
+# shellcheck disable=SC2086
+write_manifest "$HERE/out/manifest/$MANIFEST" ui/unas-kitd $(printf 'ui/%s ' $OVERRIDE) ${SECRETS_BINARY:+ui/$SECRETS_BINARY}
+
 remote "mkdir -p '$BASE' && chmod 700 '$BASE' && mkdir -p '$BASE/ui' '$BASE/modules/$KERNEL'"
-send "$BASE" "${MEMBERS[@]}" -C "$(dirname "$SETTINGS")" settings.env
+send "$BASE" "${MEMBERS[@]}" -C "$(dirname "$SETTINGS")" settings.env -C "$HERE/out/manifest" "$MANIFEST"
 # shellcheck disable=SC2086
 send "$BASE/ui" -C "$HERE/out/ui" unas-kitd $OVERRIDE $SECRETS_BINARY
 send "$BASE/modules/$KERNEL" -C "$MODULES" .

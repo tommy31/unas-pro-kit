@@ -15,6 +15,36 @@ type swap struct {
 	dir, previous string
 	// replaced are the files that had a version before, added those that had none.
 	replaced, added []string
+	// leaving are the files the release no longer lists: its installation
+	// removes them, so a copy is kept to put them back.
+	leaving []string
+}
+
+// keep keeps a copy of the files the release no longer lists and that are
+// still there. The files stay in place: removing them is left to install.sh,
+// which also removes what it installed from them.
+func (s *swap) keep(names []string) error {
+	for _, name := range names {
+		from, kept := filepath.Join(s.dir, name), filepath.Join(s.previous, name)
+		info, err := os.Lstat(from)
+		if errors.Is(err, fs.ErrNotExist) {
+			continue
+		}
+		if err != nil {
+			return fmt.Errorf("keep %s: %w", name, err)
+		}
+		if !info.Mode().IsRegular() {
+			return fmt.Errorf("keep %s: what is there is not a plain file", name)
+		}
+		if err := os.MkdirAll(filepath.Dir(kept), 0o700); err != nil {
+			return fmt.Errorf("keep %s: %w", name, err)
+		}
+		if err := os.Link(from, kept); err != nil {
+			return fmt.Errorf("keep %s: %w", name, err)
+		}
+		s.leaving = append(s.leaving, name)
+	}
+	return nil
 }
 
 // apply moves every file under staged to its place in the directory of the
@@ -67,8 +97,8 @@ func (s *swap) place(staged, name string) error {
 	return nil
 }
 
-// undo puts back every file that was replaced and removes those that were
-// added. It goes on after a failure, and returns them all.
+// undo puts back every file that was replaced or removed, and removes those
+// that were added. It goes on after a failure, and returns them all.
 func (s *swap) undo() error {
 	var failures []error
 	for _, name := range s.replaced {
@@ -79,6 +109,12 @@ func (s *swap) undo() error {
 	for _, name := range s.added {
 		if err := os.Remove(filepath.Join(s.dir, name)); err != nil && !errors.Is(err, fs.ErrNotExist) {
 			failures = append(failures, fmt.Errorf("remove %s: %w", name, err))
+		}
+	}
+	for _, name := range s.leaving {
+		// Still there when the installation stopped before it removed anything.
+		if err := os.Link(filepath.Join(s.previous, name), filepath.Join(s.dir, name)); err != nil && !errors.Is(err, fs.ErrExist) {
+			failures = append(failures, fmt.Errorf("put back %s: %w", name, err))
 		}
 	}
 	return errors.Join(failures...)

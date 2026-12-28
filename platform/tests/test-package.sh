@@ -59,6 +59,10 @@ check "the interface override and its mark are in ui/" holds ui/unas-kit-overrid
 check "the helper of LIO is in ui/" holds ui/lio_apply.py
 check "the key that verifies the next release is at the root" holds release-key.pub
 check "the units of the update are in units/" holds units/unas-kit-update.path
+# The files of the archive, without its directories, as its manifest must list them.
+files_of_the_archive() { listing | grep -v '/$' | LC_ALL=C sort; }
+check "the manifest lists every file of the archive, itself included, and nothing else" test "$(tar -xzOf "$OUT/unas-pro-kit-v1.2.3.tar.gz" ui/MANIFEST)" = "$(files_of_the_archive)"
+check "the manifest names itself and the release" bash -c "tar -xzOf '$OUT/unas-pro-kit-v1.2.3.tar.gz' ui/MANIFEST | grep -cxE 'ui/MANIFEST|VERSION' | grep -qx 2"
 check "the archive tells its release" test "$(tar -xzOf "$OUT/unas-pro-kit-v1.2.3.tar.gz" VERSION)" = v1.2.3
 check "the settings of one NAS are left out" holds_no 'settings\.env$'
 check "the kernel modules are left out" holds_no '^modules/|\.ko$'

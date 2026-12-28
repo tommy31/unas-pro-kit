@@ -36,6 +36,9 @@ collect
 mkdir -p "$OUT" || fail "cannot create $OUT"
 ARCHIVE=unas-pro-kit-$VERSION.tar.gz
 printf '%s\n' "$VERSION" > "$OUT/VERSION" || fail "cannot write in $OUT"
+mkdir -p "$OUT/ui" || fail "cannot write in $OUT"
+# shellcheck disable=SC2086
+write_manifest "$OUT/$MANIFEST" ui/unas-kitd $(printf 'ui/%s ' $OVERRIDE) VERSION
 
 # Every file belongs to root in the archive and carries one date, SOURCE_DATE_EPOCH or else the
 # date of the commit: two builds of the same commit give the same archive.
@@ -43,7 +46,7 @@ STAMP=${SOURCE_DATE_EPOCH:-$(git -C "$HERE" log -1 --format=%ct 2>/dev/null)} ||
 [[ $STAMP =~ ^[0-9]+$ ]] || fail "SOURCE_DATE_EPOCH must be a number of seconds, got: $STAMP"
 # shellcheck disable=SC2086
 tar --owner=0 --group=0 --numeric-owner --mtime="@$STAMP" --exclude __pycache__ --exclude .DS_Store -cf - \
-    "${MEMBERS[@]}" -C "$HERE/out" ui/unas-kitd $(printf 'ui/%s ' $OVERRIDE) -C "$OUT" VERSION \
+    "${MEMBERS[@]}" -C "$HERE/out" ui/unas-kitd $(printf 'ui/%s ' $OVERRIDE) -C "$OUT" VERSION "$MANIFEST" \
     | gzip -n > "$OUT/$ARCHIVE" || fail "could not write $OUT/$ARCHIVE"
 (cd "$OUT" && sha256sum "$ARCHIVE" > SHA256SUMS) || fail "could not write $OUT/SHA256SUMS"
 
