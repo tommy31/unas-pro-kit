@@ -94,6 +94,8 @@ Reload Drive in the browser: an iSCSI entry appears in its menu. Then reboot the
 
 Settings > Updates, in Drive, has a row for unas-pro-kit: the release that runs and, when a newer one is published, a link **Update to** with its version. The service looks for a release every 6 hours.
 
+Nothing is installed without that link: the kit has no automatic update, and the Auto-Update column of its row stays empty. The owner of the NAS decides when a release is installed.
+
 The link asks for a confirmation, which gives the address of the release notes, then the NAS:
 
 1. downloads the release from GitHub, over HTTPS: its archive, `SHA256SUMS` and `SHA256SUMS.sig`;
@@ -115,7 +117,15 @@ What an update does not do:
 - It runs `install.sh` only. With S3 or the secrets vault, run `s3-install.sh` or `secrets-install.sh` afterwards when the notes of the release say so. A release brings the binary of the Secrets API to `/persistent/unas-kit/ui/`; the vault keeps running the one `secrets-install.sh` copied, until that script runs again.
 - It installs the latest release only, never a pre-release, and never an older one. To go back by hand, copy the files of `previous/` over those of `/persistent/unas-kit/` and run `install.sh`.
 
-The service that answers the pages cannot install anything: it leaves the name of the release in `/run/unas-kitd/update-request`, and `unas-kit-update.service` does the rest, after its own checks. A NAS installed before this feature needs `deploy.sh` and `install.sh` once more: they bring the key and the units of the update.
+The service that answers the pages cannot install anything: it leaves the name of the release in `/run/unas-kitd/update-request`, and `unas-kit-update.service` does the rest, after its own checks.
+
+Which release a NAS runs decides how it gets the next one:
+
+| Release on the NAS | Next release |
+|---|---|
+| v0.3.0 or older | `deploy.sh` and `install.sh` once more: they bring the key and the units of the update |
+| v0.3.1 | `deploy.sh` and `install.sh` once more: its row cuts the link of the update, which cannot be clicked |
+| v0.3.2 or newer | the link **Update to** |
 
 ### What a version leaves behind
 
