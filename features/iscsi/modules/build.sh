@@ -1,19 +1,15 @@
 #!/bin/bash
-# Build the LIO iSCSI target modules for the UNAS Pro kernel (5.10.216-alpine-unas, arm64).
+# Build the LIO iSCSI target modules for the kernel of a UNAS Pro (arm64). The kernel release is read from
+# the headers of the NAS; tried with 5.10.216-alpine-unas and 6.12.100-alpine-unas.
 # Runs inside a debian:trixie arm64 container. Inputs: /in (read-only, files copied from the UNAS).
 # Outputs: /out/*.ko, /out/undefined-symbols.txt, and in /out/modules/<kernel release>/ the three modules
 # the NAS loads, stripped, with their SHA256SUMS. Nothing is sent to the UNAS.
 set -euo pipefail
 
-KVER=5.10.216
-LOCALVER=-alpine-unas
-SRC=/work/linux-${KVER}
-TARBALL=/work/linux-${KVER}.tar.xz
-URL=https://cdn.kernel.org/pub/linux/kernel/v5.x/linux-${KVER}.tar.xz
-
 for f in /in/kheaders.tar.xz /in/config.gz; do
     [ -r "$f" ] || { echo "ERROR: missing input $f" >&2; exit 1; }
 done
+
 mkdir -p /out /work
 
 export DEBIAN_FRONTEND=noninteractive
@@ -21,14 +17,29 @@ apt-get update -qq
 apt-get install -y -qq --no-install-recommends \
     build-essential bc flex bison libssl-dev libelf-dev xz-utils wget ca-certificates kmod cpio python3 >/dev/null
 
-if [ ! -d "$SRC" ]; then
-    [ -s "$TARBALL" ] || wget -q --timeout=60 -O "$TARBALL" "$URL"
-    tar -C /work -xf "$TARBALL"
-fi
+# The release of the running kernel, as its headers give it: the vanilla version, then Ubiquiti's suffix.
+RELEASE=$(tar -xOf /in/kheaders.tar.xz ./include/generated/utsrelease.h | sed -n 's/^#define UTS_RELEASE "\(.*\)"$/\1/p')
+[[ "$RELEASE" =~ ^([0-9]+)\.[0-9]+\.[0-9]+ ]] \
+    || { echo "ERROR: no kernel release in /in/kheaders.tar.xz (got '$RELEASE'); copy it again from the NAS" >&2; exit 1; }
+KVER=${BASH_REMATCH[0]}
+LOCALVER=${RELEASE#"$KVER"}
+SRC=/work/linux-${KVER}
+TARBALL=/work/linux-${KVER}.tar.xz
+URL=https://cdn.kernel.org/pub/linux/kernel/v${BASH_REMATCH[1]}.x/linux-${KVER}.tar.xz
+echo "=== building for $RELEASE ==="
+
+[ -s "$TARBALL" ] || wget -q --timeout=60 -O "$TARBALL" "$URL"
+[ -d "$SRC" ] || tar -C /work -xf "$TARBALL"
 cd "$SRC"
 
 # Ubiquiti's real headers win over vanilla ones: struct layouts must match the running kernel.
 tar -xf /in/kheaders.tar.xz
+# The headers of the NAS come without their comments, and a kernel that keeps its generated atomic headers
+# in their own directory refuses them without the checksum their last comment holds: take them back from
+# the vanilla sources.
+if [ -d include/linux/atomic ]; then
+    tar -xf "$TARBALL" --strip-components=1 "linux-${KVER}/include/linux/atomic"
+fi
 
 zcat /in/config.gz > .config
 ./scripts/config --module TARGET_CORE --module TCM_IBLOCK --module TCM_FILEIO --module ISCSI_TARGET \
@@ -52,15 +63,23 @@ tar -xf /in/kheaders.tar.xz ./include/generated/autoconf.h
 for opt in TARGET_CORE TCM_IBLOCK TCM_FILEIO ISCSI_TARGET; do
     printf '#define CONFIG_%s_MODULE 1\n' "$opt" >> include/generated/autoconf.h
 done
-zcat /in/config.gz | grep -E '^CONFIG_' | while IFS= read -r line; do
+# A recent kernel writes the text options of auto.conf without their quotes, and a quoted one breaks the
+# shell tests of its Makefile: write them the way this kernel does.
+UNQUOTE='s/^([^=]+)="(.*)"$/\1=\2/'
+! grep -q '^CONFIG_CC_VERSION_TEXT="' include/config/auto.conf || UNQUOTE=''
+zcat /in/config.gz | grep -E '^CONFIG_' | sed -E "$UNQUOTE" | while IFS= read -r line; do
     grep -qxF "$line" include/config/auto.conf || echo "$line" >> include/config/auto.conf
 done
 
-# Ubiquiti's kernel uses ftrace CALL_OPS (CONFIG_DYNAMIC_FTRACE_WITH_CALL_OPS=y, CONFIG_FUNCTION_ALIGNMENT=8),
-# which vanilla 5.10 Makefiles do not know: two NOPs before each 8-byte-aligned function entry and two after.
-# Without these flags the kernel logs "Misaligned patch-site" and disables ftrace when the module loads.
-make -j"$(nproc)" LOCALVERSION=${LOCALVER} KBUILD_MODPOST_WARN=1 M=drivers/target \
-    CC_FLAGS_FTRACE=-fpatchable-function-entry=4,2 KCFLAGS=-fmin-function-alignment=8 modules
+# Ubiquiti's kernel uses ftrace CALL_OPS (CONFIG_DYNAMIC_FTRACE_WITH_CALL_OPS=y, CONFIG_FUNCTION_ALIGNMENT=8):
+# two NOPs before each 8-byte-aligned function entry and two after. Vanilla sources that do not know the
+# option need the flags by hand, or the kernel logs "Misaligned patch-site" and disables ftrace when the
+# module loads.
+FTRACE_FLAGS=()
+if grep -qx 'CONFIG_DYNAMIC_FTRACE_WITH_CALL_OPS=y' <(zcat /in/config.gz) && ! grep -q DYNAMIC_FTRACE_WITH_CALL_OPS arch/arm64/Kconfig; then
+    FTRACE_FLAGS=(CC_FLAGS_FTRACE=-fpatchable-function-entry=4,2 KCFLAGS=-fmin-function-alignment=8)
+fi
+make -j"$(nproc)" LOCALVERSION=${LOCALVER} KBUILD_MODPOST_WARN=1 M=drivers/target "${FTRACE_FLAGS[@]}" modules
 
 find drivers/target -name '*.ko' -exec cp -v {} /out/ \;
 echo "=== vermagic ==="

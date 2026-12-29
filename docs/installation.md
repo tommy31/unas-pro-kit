@@ -10,6 +10,7 @@ A UNAS Pro with one btrfs storage pool, on these versions. Anything else is not 
 |---|---|---|
 | 6.0.20 | 4.6.4, 4.7.13 | `5.10.216-alpine-unas` |
 | 6.1.12 | 4.7.13 | `5.10.216-alpine-unas` |
+| 6.2.6 | 4.7.13 | `6.12.100-alpine-unas` |
 
 ## Requirements
 
@@ -28,7 +29,7 @@ git clone https://github.com/tommy31/unas-pro-kit.git && cd unas-pro-kit
 export NAS=root@192.168.1.106
 ```
 
-**2. Workstation: copy the kernel headers and configuration from the NAS.** The last command must answer `5.10.216-alpine-unas`.
+**2. Workstation: copy the kernel headers and configuration from the NAS.** The last command must answer a kernel of the table above: `5.10.216-alpine-unas` or `6.12.100-alpine-unas`.
 
 ```bash
 mkdir -p from-unas
@@ -37,7 +38,7 @@ ssh "$NAS" 'cat /proc/config.gz' > from-unas/config.gz
 ssh "$NAS" 'uname -r'
 ```
 
-**3. Workstation: build the kernel modules.** They are written to `out/modules/`.
+**3. Workstation: build the kernel modules.** The script reads the kernel release in the headers copied at step 2 and downloads the sources of that kernel. The modules are written to `out/modules/<kernel release>/`.
 
 ```bash
 docker run --rm --platform linux/arm64 -v "$PWD/from-unas:/in:ro" -v "$PWD/out:/out" -v unas-iscsi-work:/work -v "$PWD/features/iscsi/modules/build.sh:/build.sh:ro" debian:trixie bash /build.sh
@@ -224,7 +225,7 @@ Read in the image of UniFi OS 6.1.12 (`UNASPRO.al324.v6.1.12.8afe4c5.261217.2049
 
 Seen on UniFi OS 6.0.20 and on the update to 6.1.12: a firmware update keeps `/etc`, so the units of the kit and the saved targets, and `/persistent`; it removes the packages installed since, so `targetcli-fb`, and no target is restored at the next boot. The LIO modules, the service, S3 and the vault start by themselves. UniFi OS installs its updates by itself, weekly by default: turn that off in its settings to choose when. Run the health check first: it names the steps to redo.
 
-1. Run the `uname -r` of step 2. If the kernel release changed, adapt `KVER` and `LOCALVER` in `features/iscsi/modules/build.sh`, then redo steps 2, 3 and 6. The old modules refuse to load on another kernel.
+1. Run the `uname -r` of step 2. If the kernel release changed, redo steps 2, 3 and 6: the build follows the kernel of the headers. The old modules refuse to load on another kernel, and the repair below waits for the new ones. Seen on the update from 6.1.12 to 6.2.6, which brings the kernel `6.12.100-alpine-unas`.
 2. Redo steps 7 and 9. `install.sh` brings back the saved targets.
 3. With S3 or the secrets vault, run `s3-install.sh` or `secrets-install.sh` again: each keeps what it created.
 
