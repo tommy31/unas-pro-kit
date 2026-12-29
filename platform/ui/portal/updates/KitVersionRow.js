@@ -264,6 +264,14 @@ kit.portal("portal/updates/KitVersionRow", function (portal) {
       if (cell && cell.firstElementChild) cell.firstElementChild.textContent = "";
     });
     var name = cellOf(row, "id");
+    // When Drive has an update, its status is a button and not a text: the row of the kit gets a
+    // text of its own, so it never shows the update of Drive.
+    var state = cellOf(row, "statusData");
+    var model = textOf(state) || textOf(name);
+    if (state && state.firstElementChild && model) {
+      state.firstElementChild.textContent = "";
+      state.firstElementChild.appendChild(model.cloneNode(false));
+    }
     var logo = name && name.querySelector("svg");
     if (logo) drawLogo(logo);
     if (textOf(name)) textOf(name).textContent = "unas-pro-kit";
