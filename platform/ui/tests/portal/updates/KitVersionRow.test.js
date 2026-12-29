@@ -87,6 +87,24 @@ test("a kit that runs the latest release is up to date in plain text, and the ro
   assert.equal(file.hits, 2);
 });
 
+test("a UniFi OS or a Drive that was not tried with the kit is told in the row, unless an update is offered", async () => {
+  const versions = { id: "versions", state: "warning", detail: "UniFi OS 6.2.6, Drive 4.7.13: UniFi OS 6.2.6 was not tried with this kit", remedy: "Check the pages of the kit in Drive, and the other checks." };
+  const health = { status: 200, body: { state: "warning", checks: [{ id: "lio", state: "ok", detail: "loaded" }, versions] } };
+  const release = (updateAvailable) => ({ status: 200, body: { installed: "v0.3.0", latest: updateAvailable ? "v0.3.1" : "v0.3.0", updateAvailable } });
+  const current = open("/drive/settings/updates", { "ext/kit/version": release(false), "ext/health": health });
+  await settle();
+  const status = current.document.querySelector(MARK + ' td[data-column-id="statusData"] [title]');
+  assert.equal(status.textContent, "Untested");
+  assert.equal(status.title, "UniFi OS 6.2.6, Drive 4.7.13: UniFi OS 6.2.6 was not tried with this kit. Check the pages of the kit in Drive, and the other checks.");
+  assert.deepEqual(current.errors, []);
+  const behind = open("/drive/settings/updates", { "ext/kit/version": release(true), "ext/health": health });
+  await settle();
+  assert.equal(texts(behind.document.querySelector(MARK))[1], "Update to 0.3.1");
+  const tried = open("/drive/settings/updates", { "ext/kit/version": release(false), "ext/health": { status: 200, body: { state: "ok", checks: [{ id: "versions", state: "ok", detail: "UniFi OS 6.0.20, Drive 4.7.13" }] } } });
+  await settle();
+  assert.equal(texts(tried.document.querySelector(MARK))[1], "Up to Date");
+});
+
 test("a NAS that cannot tell the latest release shows the one installed, or nothing", async () => {
   const unknown = open("/drive/settings/updates", { "ext/kit/version": { status: 200, body: { installed: "dev", error: "the server answered 403" } } });
   await settle();
