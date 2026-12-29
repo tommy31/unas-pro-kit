@@ -10,7 +10,7 @@ A UNAS Pro with one btrfs storage pool, on these versions. Anything else is not 
 |---|---|---|
 | 6.0.20 | 4.6.4, 4.7.13 | `5.10.216-alpine-unas` |
 | 6.1.12 | 4.7.13 | `5.10.216-alpine-unas` |
-| 6.2.6 | 4.7.13 | `6.12.100-alpine-unas` |
+| 6.2.6 | 4.7.13, 4.7.16 | `6.12.100-alpine-unas` |
 
 ## Requirements
 

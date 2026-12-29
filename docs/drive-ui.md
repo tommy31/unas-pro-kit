@@ -85,4 +85,4 @@ Expected: `extension active` with the name of the main script of Drive. Then rel
 - It relies on internals of Drive that Ubiquiti does not document: its webpack list, React 18, and the names of its components. An update of Drive can remove any of them. The file concerned is then off, and Drive is intact.
 - Drive reports errors to Ubiquiti (Sentry), with the message of the error, the address of the page and of each call, and the `id`, `class`, `title`, `name` and `aria-label` of clicked elements. Keep private data out of all of these.
 - Take a component from Drive rather than writing a look by hand, and catch nothing silently: an error must reach `unasProKit.files`.
-- Supported: Drive 4.7.13.
+- Supported: Drive 4.7.13 and 4.7.16.
