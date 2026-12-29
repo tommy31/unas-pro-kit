@@ -171,11 +171,42 @@ spec:
     volumeSnapshotContentName: data-nightly
 ```
 
+### Name the LUN of a claim
+
+A LUN is named after its volume, `pvc-<uid>`. A claim can ask for another name with the annotation `iscsi.csi.unas.lan/lun-name`: the LUN is then `pvc-` followed by that name.
+
+```yaml
+apiVersion: v1
+kind: PersistentVolumeClaim
+metadata:
+  name: sonarr-config
+  annotations:
+    iscsi.csi.unas.lan/lun-name: sonarr-config   # LUN pvc-sonarr-config
+spec:
+  accessModes: ["ReadWriteOnce"]
+  storageClassName: unas-iscsi
+  resources:
+    requests:
+      storage: 10Gi
+```
+
+| Case | What the claim gets |
+|---|---|
+| No LUN has that name | a new LUN |
+| A LUN has that name and the size asked | that LUN, with its data: this is how a claim takes back a LUN kept by `reclaimPolicy: Retain` |
+| A LUN has that name and another size | nothing: the claim waits, its events say why |
+| Another PersistentVolume of the cluster points to that LUN | nothing, until that volume is deleted: two volumes on one LUN would write over each other |
+
+- The name is lowercase letters, digits and `-`, 59 characters at most with what follows `pvc-`.
+- The annotation is read when the volume is created. Changing it afterwards renames nothing.
+- A claim made from a snapshot that names a LUN that exists gets that LUN as it is, not the data of the snapshot. Delete the LUN first.
+
 ## Warnings and recommendations
 
 Security:
 
 - Whoever holds the token creates and deletes volumes from the network, without a UniFi OS account. The API only reaches objects named `pvc-…`: it cannot touch what was created in Drive.
+- Whoever can create a claim on the `StorageClass` can read and write a LUN named `pvc-…` that no PersistentVolume holds, from any namespace: it only takes its name and its size. Delete the LUNs you do not keep, and give the right to create claims to those you trust with them.
 - The targets of the volumes have no CHAP: a host of the network that takes the IQN of an allowed node can attach the volume. Keep iSCSI on a trusted network.
 - The node plugin runs privileged, with the root of the host mounted.
 
