@@ -36,7 +36,7 @@ const (
 
 // Versions the kit was tried with: another one is told, not refused.
 var (
-	testedFirmware = []string{"6.0.20", "6.1.12", "6.2.6"}
+	testedFirmware = []string{"6.0.20", "6.1.12", "6.2.6", "6.2.7"}
 	testedDrive    = []string{"4.6.4", "4.7.13", "4.7.16"}
 
 	firmwarePattern = regexp.MustCompile(`\.v(\d+\.\d+\.\d+)\.`)
