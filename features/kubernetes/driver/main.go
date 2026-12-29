@@ -40,6 +40,7 @@ type settings struct {
 	controller        bool
 	node              bool
 	nas               nasSettings
+	cluster           clusterSettings
 	chrootDir         string
 	iscsiadmPath      string
 	initiatorNameFile string
@@ -57,6 +58,9 @@ func parseFlags(args []string) (settings, error) {
 	flags.StringVar(&s.nas.tokenFile, "nas-token-file", "", "file that holds the bearer token of the NAS")
 	flags.StringVar(&s.nas.caFile, "nas-ca-file", "", "PEM certificate that signs the NAS certificate; no other authority is trusted")
 	flags.StringVar(&s.nas.serverName, "nas-tls-server-name", "", "name expected in the NAS certificate, when it differs from the host of -nas-url")
+	flags.StringVar(&s.cluster.url, "kube-url", "https://kubernetes.default.svc", "API of Kubernetes, where the controller reads the name a claim asks for its LUN")
+	flags.StringVar(&s.cluster.tokenFile, "kube-token-file", "/var/run/secrets/kubernetes.io/serviceaccount/token", "file that holds the token of the service account")
+	flags.StringVar(&s.cluster.caFile, "kube-ca-file", "/var/run/secrets/kubernetes.io/serviceaccount/ca.crt", "PEM certificate that signs the certificate of the API of Kubernetes")
 	flags.StringVar(&s.chrootDir, "chroot-dir", "/host", "where the root of the host is mounted")
 	flags.StringVar(&s.iscsiadmPath, "iscsiadm-path", "/usr/local/sbin/iscsiadm", "iscsiadm of the host, as a path inside -chroot-dir")
 	flags.StringVar(&s.initiatorNameFile, "initiator-name-file", "/etc/iscsi/initiatorname.iscsi", "initiator name of the host, as a path inside -chroot-dir")
@@ -117,7 +121,11 @@ func newServer(s settings) (*grpc.Server, error) {
 		if err != nil {
 			return nil, err
 		}
-		csi.RegisterControllerServer(srv, &controllerServer{nas: nas, locks: newInFlight()})
+		cluster, err := newClusterClient(s.cluster)
+		if err != nil {
+			return nil, err
+		}
+		csi.RegisterControllerServer(srv, &controllerServer{nas: nas, cluster: cluster, locks: newInFlight()})
 	}
 	if s.node {
 		node, err := newNode(s)

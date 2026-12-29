@@ -45,6 +45,10 @@ func TestParseFlags(t *testing.T) {
 		defaults.initiatorNameFile != "/etc/iscsi/initiatorname.iscsi" || defaults.stateDir != "/csi/state" || defaults.controller || defaults.node {
 		t.Fatalf("defaults %+v", defaults)
 	}
+	inPod := clusterSettings{url: "https://kubernetes.default.svc", tokenFile: "/var/run/secrets/kubernetes.io/serviceaccount/token", caFile: "/var/run/secrets/kubernetes.io/serviceaccount/ca.crt"}
+	if defaults.cluster != inPod {
+		t.Fatalf("defaults of the cluster %+v", defaults.cluster)
+	}
 	s, err := parseFlags([]string{"-controller", "-node", "-nas-url=https://nas/x", "-nas-token-file=/t", "-nas-ca-file=/c", "-nas-tls-server-name=unifi.local"})
 	if err != nil || !s.controller || !s.node || s.nas != (nasSettings{url: "https://nas/x", tokenFile: "/t", caFile: "/c", serverName: "unifi.local"}) {
 		t.Fatalf("parseFlags: %+v, %v", s, err)
@@ -143,7 +147,7 @@ func TestRun(t *testing.T) {
 	host := fakeHost(t)
 	socket := filepath.Join(t.TempDir(), "csi.sock")
 	s := settings{
-		endpoint: "unix://" + socket, controller: true, node: true, nas: nas.settings(t),
+		endpoint: "unix://" + socket, controller: true, node: true, nas: nas.settings(t), cluster: newFakeCluster(t).settings(t),
 		chrootDir: host, iscsiadmPath: "/usr/local/sbin/iscsiadm", initiatorNameFile: "/etc/iscsi/initiatorname.iscsi",
 		stateDir: filepath.Join(host, "state"),
 	}

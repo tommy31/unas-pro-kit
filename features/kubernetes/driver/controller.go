@@ -22,6 +22,14 @@ const (
 	paramWriteCache   = "writeCache"
 	// orchestratorPrefix marks the StorageClass parameters meant for the sidecars.
 	orchestratorPrefix = "csi.storage.k8s.io/"
+	// The claim of a new volume, as the provisioner names it with --extra-create-metadata.
+	paramClaimName      = orchestratorPrefix + "pvc/name"
+	paramClaimNamespace = orchestratorPrefix + "pvc/namespace"
+
+	// annotationLUNName is where a claim names its LUN. The LUN gets that name
+	// after volumePrefix, which every volume of this driver starts with.
+	annotationLUNName = driverName + "/lun-name"
+	volumePrefix      = "pvc-"
 
 	contextPortal    = "portal"
 	contextTargetIQN = "targetIqn"
@@ -31,8 +39,9 @@ const (
 // controllerServer creates, deletes and attaches volumes by calling the NAS.
 type controllerServer struct {
 	csi.UnimplementedControllerServer
-	nas   *nasClient
-	locks *inFlight
+	nas     *nasClient
+	cluster *clusterClient
+	locks   *inFlight
 }
 
 // volumeParams are the StorageClass parameters of a new volume.
@@ -58,11 +67,16 @@ func (c *controllerServer) ControllerGetCapabilities(context.Context, *csi.Contr
 	return resp, nil
 }
 
-// CreateVolume asks the NAS for one LUN behind its own target, named after
-// the claim, blank or with the data of a snapshot.
+// CreateVolume asks the NAS for one LUN behind its own target, blank or with
+// the data of a snapshot. The LUN has the name its claim asks for, or the one
+// Kubernetes gave the volume. A LUN that already has that name and that size
+// is taken as it is, with its data.
 func (c *controllerServer) CreateVolume(ctx context.Context, req *csi.CreateVolumeRequest) (*csi.CreateVolumeResponse, error) {
-	name := req.GetName()
 	params, spec, err := createRequest(req)
+	if err != nil {
+		return nil, err
+	}
+	name, err := c.lunName(ctx, req)
 	if err != nil {
 		return nil, err
 	}
@@ -87,6 +101,39 @@ func (c *controllerServer) CreateVolume(ctx context.Context, req *csi.CreateVolu
 			contextLUN:       strconv.Itoa(vol.LUN),
 		},
 	}}, nil
+}
+
+// lunName returns the name of the LUN of a new volume: the one its claim asks
+// for in the annotation annotationLUNName, or the name Kubernetes gave the
+// volume. It refuses a name that another PersistentVolume already points to:
+// two volumes on one LUN would write over each other.
+func (c *controllerServer) lunName(ctx context.Context, req *csi.CreateVolumeRequest) (string, error) {
+	namespace, claim := req.GetParameters()[paramClaimNamespace], req.GetParameters()[paramClaimName]
+	if namespace == "" || claim == "" {
+		return req.GetName(), nil
+	}
+	annotations, err := c.cluster.claimAnnotations(ctx, namespace, claim)
+	if err != nil {
+		return "", status.Errorf(codes.Unavailable, "claim %s/%s not read: %v", namespace, claim, err)
+	}
+	asked, named := annotations[annotationLUNName]
+	if !named {
+		return req.GetName(), nil
+	}
+	name := volumePrefix + asked
+	if !volumeIDPattern.MatchString(name) {
+		return "", status.Errorf(codes.InvalidArgument, "annotation %s of claim %s/%s is %.80q: once after %q, it must match %s", annotationLUNName, namespace, claim, asked, volumePrefix, volumeIDPattern)
+	}
+	holders, err := c.cluster.volumesOn(ctx, name)
+	if err != nil {
+		return "", status.Errorf(codes.Unavailable, "volumes of the cluster not read: %v", err)
+	}
+	for _, holder := range holders {
+		if holder != req.GetName() {
+			return "", status.Errorf(codes.AlreadyExists, "the LUN %s belongs to the PersistentVolume %s: delete that volume, or name another LUN in claim %s/%s", name, holder, namespace, claim)
+		}
+	}
+	return name, nil
 }
 
 // createRequest validates a creation and returns what to ask the NAS.

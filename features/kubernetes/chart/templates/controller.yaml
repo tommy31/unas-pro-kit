@@ -76,6 +76,9 @@ spec:
             - --timeout={{ .Values.controller.timeout }}
             - --leader-election
             - --leader-election-namespace=$(NAMESPACE)
+            # Tells the driver which claim a volume is for: the driver reads there
+            # the name the claim asks for its LUN.
+            - --extra-create-metadata
             {{- if not .Values.snapshots.enabled }}
             # Without snapshots there is nothing to sweep, and no right to list them.
             - --snapshot-orphan-sweep-interval=0
