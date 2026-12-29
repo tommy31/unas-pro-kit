@@ -91,7 +91,7 @@ test("the menu holds LUN Backup after the Backup of Drive, and its address lists
   assert.deepEqual(errors, []);
 });
 
-test("an alert tells each check of the kit that an update left broken, with what to do", async () => {
+test("an alert tells each check of the kit that an update left broken, with what to do, but not the versions", async () => {
   const fine = await openBackup(answers({ "ext/health": ok({ state: "ok", checks: [{ id: "lio", state: "ok", detail: "loaded" }] }) }));
   assert.deepEqual(alerts(fine.renderer), []);
   const hurt = await openBackup(answers({ "ext/health": ok({ state: "broken", checks: [
@@ -101,7 +101,6 @@ test("an alert tells each check of the kit that an update left broken, with what
   ] }) }));
   assert.deepEqual(alerts(hurt.renderer), [
     "danger: unas-pro-kit, lio-tools: the package targetcli-fb is gone. Install it again and run install.sh.",
-    "warning: unas-pro-kit, versions: Drive 4.8.0 was not tried with this kit.",
   ]);
 });
 

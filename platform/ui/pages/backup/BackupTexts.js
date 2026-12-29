@@ -85,9 +85,10 @@ kit.define("pages/backup/BackupTexts", function () {
 
   // Returns the alerts of what an update of UniFi OS or of Drive left broken, one { type, text } per
   // check that is not ok. health: the answer of GET ext/health, null on a NAS whose kit has no check.
+  // The check of the versions is not one of them: the row of the kit tells it, on the Updates page.
   function healthAlerts(health) {
     if (!health) return [];
-    return health.checks.filter(function (check) { return check.state !== "ok"; }).map(function (check) {
+    return health.checks.filter(function (check) { return check.state !== "ok" && check.id !== "versions"; }).map(function (check) {
       return { type: check.state === "broken" ? "danger" : "warning", text: "unas-pro-kit, " + check.id + ": " + check.detail + "." + (check.remedy ? " " + check.remedy : "") };
     });
   }

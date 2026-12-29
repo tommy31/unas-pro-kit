@@ -7,6 +7,7 @@
 // before it installs anything, and the row tells how far the update is.
 // When an update replaced a release, the row offers "Revert Options", in the column UniFi OS has for
 // it: a panel that goes back to that release, which the NAS downloads and verifies as an update.
+// With no update to offer, the status tells when UniFi OS or Drive was not tried with the kit.
 kit.portal("portal/updates/KitVersionRow", function (portal) {
   var MARK = "portal/updates/KitVersionRow";
   var RELEASES = "https://github.com/";
@@ -31,6 +32,8 @@ kit.portal("portal/updates/KitVersionRow", function (portal) {
   var revertTo = "";
   // The panel "Revert Options" while it is open.
   var panel = null;
+  // The check "versions" of ext/health when it is not ok: UniFi OS or Drive was not tried with the kit.
+  var untried;
 
   // Returns the element that holds the text of a cell, as UniFi OS marks it.
   function textOf(cell) {
@@ -52,11 +55,12 @@ kit.portal("portal/updates/KitVersionRow", function (portal) {
   // Says what the status column shows: a text, or what the person can do, and a title that tells
   // the rest. The column is as narrow as "Up to Date" needs: a longer status is cut, and what is
   // cut cannot be clicked. So the status is one short text or one short link, never both.
-  function stateOf(answer, run) {
+  function stateOf(answer, run, check) {
     if (run && run.state === "running" && run.revert) return { text: "Reverting…", title: "Going back to " + numbersOf(run.version) + (run.step ? ": " + run.step : "") };
     if (run && run.state === "running") return { text: "Updating…", title: "Updating to " + numbersOf(run.version) + (run.step ? ": " + run.step : "") };
     if (run && run.state === "done") return { action: "Reload", act: reload, title: (run.revert ? "Reverted to " : "Updated to ") + numbersOf(run.version) + ": reload the page to run it" };
     if (answer === null || answer === undefined) return { text: "Checking…" };
+    if (check && !answer.updateAvailable) return { text: "Untested", title: check.detail + "." + (check.remedy ? " " + check.remedy : "") };
     if (!answer.latest) return { text: "Unknown" };
     if (!answer.updateAvailable) return { text: "Up to Date" };
     if (run && run.state === "failed" && !run.revert) return { action: "Retry Update", act: install, title: "The update failed: " + run.error };
@@ -80,7 +84,7 @@ kit.portal("portal/updates/KitVersionRow", function (portal) {
   // Writes the release and its state in the row of the kit.
   function fill(row) {
     var document = row.ownerDocument;
-    var state = stateOf(status, update);
+    var state = stateOf(status, update, untried);
     var version = textOf(cellOf(row, "currentVersion"));
     var installed = (status && status.installed) || "";
     if (version) {
@@ -202,10 +206,20 @@ kit.portal("portal/updates/KitVersionRow", function (portal) {
     });
   }
 
+  // Asks the NAS whether its UniFi OS and its Drive were tried with the kit. A NAS whose kit has no
+  // check does not answer: the row then tells nothing about it.
+  function askVersions(document) {
+    portal.api.read("ext/health").then(function (answer) {
+      untried = ((answer && answer.checks) || []).filter(function (check) { return check.id === "versions" && check.state !== "ok"; })[0];
+      refresh(document);
+    }).catch(function () {});
+  }
+
   // Asks the NAS for the release, and for an update that would be in progress, then writes them in
   // the row if the row is still there.
   function ask(document) {
     if (status === undefined) status = null;
+    askVersions(document);
     portal.api.read("ext/kit/version").then(function (answer) {
       status = answer || {};
     }).catch(function (error) {
