@@ -241,6 +241,20 @@ const press = (element) => element.dispatchEvent(new element.ownerDocument.defau
 const buttons = (document) => Array.from(document.querySelectorAll(PANEL + " button"), (button) => button.textContent);
 const button = (document, text) => Array.from(document.querySelectorAll(PANEL + " button")).find((found) => found.textContent === text);
 
+test("when Drive has an update, the row of the kit tells its own state and not the update of Drive", async () => {
+  // The status of Drive is then a button, as the bundle of UniFi OS 6.2.6 writes it, and no text.
+  const button = '<span data-uic-component="Tooltip.Trigger"><button type="button" class="button__aTn3yHkB button-inline__aTn3yHkB">Update to 4.7.16</button></span>';
+  const { document } = open("/drive/settings/updates", {
+    "ext/kit/version": { status: 200, body: { installed: "v0.4.0", latest: "v0.4.0", updateAvailable: false } },
+  }, PAGE.replace(text("Up to Date"), button));
+  await settle();
+  const rows = document.querySelectorAll("tbody tr");
+  assert.equal(texts(rows[0])[1], "Update to 4.7.16");
+  assert.deepEqual(texts(rows[1]).slice(0, 4), ["unas-pro-kit", "Up to Date", "Official", "0.4.0"]);
+  assert.equal(rows[1].querySelector("button"), null);
+  assert.equal(status(document).querySelectorAll('[data-uic-component="Text"]').length, 1);
+});
+
 test("a kit with no release to go back to offers no Revert Options", async () => {
   const none = open("/drive/settings/updates", { "ext/kit/version": UP_TO_DATE, "ext/kit/update": { status: 200, body: { state: "", revertTo: "" } } });
   await settle();
